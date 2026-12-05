@@ -1,4 +1,4 @@
-# rubiks_cube_tool_v67.py
+# rubiks_cube_tool_v68.py
 
 import csv
 import ctypes
@@ -49,7 +49,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "6.7"
+APP_VERSION = "6.8"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -368,19 +368,19 @@ PLL_SETS = {
 
 PLAY_SOURCES = [
     ("Original Algorithm", "orig"),
+    ("Swapped L/R (Original Position)", "mirror_orig"),
+    ("True Undo / Inverse (Original Position)", "undo_orig"),
     ("Re-oriented (Translated Position)", "reoriented"),
     ("Swapped L/R (Translated Position)", "mirror_sel"),
-    ("Swapped L/R (Original Position)", "mirror_orig"),
-    ("Reverse Order", "rev_order"),
-    ("True Undo / Inverse", "undo"),
+    ("True Undo / Inverse (Translated Position)", "undo_sel"),
 ]
 
 OUTPUT_META = [
+    ("mirror_orig", "Swapped L/R (Original Position):"),
+    ("undo_orig",   "True Undo / Inverse (Original Position):"),
     ("reoriented",  "Re-oriented (Translated Position):"),
     ("mirror_sel",  "Swapped L/R (Translated Position):"),
-    ("mirror_orig", "Swapped L/R (Original Position):"),
-    ("rev_order",   "Reverse Order (→ U' R' U R):"),
-    ("undo",        "True Undo / Inverse (→ U R U' R'):"),
+    ("undo_sel",    "True Undo / Inverse (Translated Position):"),
 ]
 
 HELP_CONTROLS = """
@@ -417,11 +417,11 @@ ORIGINAL POSITION vs TRANSLATED POSITION
 • Original Position (and the Original Position cube on the right) defines the starting orientation for your Original Algorithm. Changing it only updates the right-side cube and recalculates translations—it does not rotate the Main Cube.
 • Rotating the Main Cube selects the Translated Position. As Current View updates during rotation, Translated Position and Translated Algorithms update live.
 • Output transformations under Translated Algorithms:
-  1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.
-  2. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.
-  3. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.
-  4. Reverse Order: Reverses move order without inverting turns.
-  5. True Undo / Inverse: Reverses order AND inverts every turn.
+  1. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.
+  2. True Undo / Inverse (Original Position): Reverses order AND inverts every turn in Original Position.
+  3. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.
+  4. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.
+  5. True Undo / Inverse (Translated Position): Reverses order AND inverts every turn in the Main Cube's view.
 
 LIBRARY & PLAYBACK FILES
 • Built-in Basics, OLL (with 2-Look OLL listed first), and PLL (5 sets) are locked references. Click 'Save Copy to Custom' to save variations.
@@ -744,9 +744,6 @@ def mirror_left_right_tokens(tokens):
         out.append((f"{prefix}{new_core}", invert_modifier(mod) if flip else mod))
     return out
 
-def reverse_order_lines(lines_of_tokens):
-    return [list(reversed(toks)) for toks in reversed(lines_of_tokens) if toks or len(lines_of_tokens) == 1]
-
 def reverse_inverse_lines(lines_of_tokens):
     return [
         [(b, invert_modifier(m)) for b, m in reversed(toks)]
@@ -903,7 +900,6 @@ class NxNCubeState:
                 intact[norm] = orig_f
         return intact
 
-
 # ==============================================================================
 # SECTION 3: cube_io (Settings, Algorithm Libraries, csTimer, Colour Helpers)
 # UI-agnostic — zero tkinter / Qt imports.
@@ -955,7 +951,18 @@ def load_settings_file(path=SETTINGS_FILE):
                 loaded = json.load(f)
             for k in d:
                 if k in loaded:
-                    if isinstance(loaded[k], dict) and isinstance(d[k], dict):
+                    if k == "output_visible" and isinstance(loaded[k], dict):
+                        ov = loaded[k]
+                        cleaned = {}
+                        for out_k, _ in OUTPUT_META:
+                            if out_k in ov:
+                                cleaned[out_k] = bool(ov[out_k])
+                            elif out_k == "undo_orig" and "undo" in ov:
+                                cleaned[out_k] = bool(ov["undo"])
+                            else:
+                                cleaned[out_k] = True
+                        d["output_visible"] = cleaned
+                    elif isinstance(loaded[k], dict) and isinstance(d[k], dict):
                         d[k].update(loaded[k])
                     else:
                         d[k] = loaded[k]
@@ -1852,31 +1859,55 @@ class CubeRenderer:
 # SECTION 6: cube_dialogs (Secondary Windows & Toolkit Window Helpers)
 # ==============================================================================
 
-def center_window_on_parent(win, parent, width=None, height=None):
-    win.update_idletasks()
-    parent.update_idletasks()
-    req_w = win.winfo_reqwidth()
-    req_h = win.winfo_reqheight()
-    ww = max(width, req_w) if width else req_w
-    wh = max(height, req_h) if height else (req_h + 8)
-    pw = parent.winfo_width()
-    ph = parent.winfo_height()
-    px = parent.winfo_rootx()
-    py = parent.winfo_rooty()
-    x = px + (pw - ww) // 2
-    y = py + (ph - wh) // 2
-    sw = win.winfo_screenwidth()
-    sh = win.winfo_screenheight()
-    x = max(10, min(x, sw - ww - 10))
-    y = max(10, min(y, sh - wh - 30))
-    win.geometry(f"{ww}x{wh}+{x}+{y}")
+class _WinRECT(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+class _WinMONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_ulong),
+        ("rcMonitor", _WinRECT),
+        ("rcWork", _WinRECT),
+        ("dwFlags", ctypes.c_ulong),
+    ]
+
+def _get_monitor_work_area(parent):
+    """Return (left, top, right, bottom) of the monitor currently holding parent."""
+    if sys.platform == "win32":
+        try:
+            parent.update_idletasks()
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetParent(parent.winfo_id()) or parent.winfo_id()
+            hmon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+            if hmon:
+                mi = _WinMONITORINFO()
+                mi.cbSize = ctypes.sizeof(_WinMONITORINFO)
+                if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    rc = mi.rcWork
+                    return (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+        except Exception:
+            pass
+
+    vx = parent.winfo_vrootx()
+    vy = parent.winfo_vrooty()
+    vw = parent.winfo_vrootwidth()
+    vh = parent.winfo_vrootheight()
+    sw = parent.winfo_screenwidth()
+    sh = parent.winfo_screenheight()
+    if vw > sw or vh > sh:
+        return (vx, vy, vx + vw, vy + vh)
+    return (0, 0, sw, sh)
 
 def set_windows_titlebar_dark(window, is_dark):
     if sys.platform != "win32":
         return
     try:
         window.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
         val = ctypes.c_int(1 if is_dark else 0)
         res = ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
         if res != 0:
@@ -1884,13 +1915,46 @@ def set_windows_titlebar_dark(window, is_dark):
     except Exception:
         pass
 
+def center_window_on_parent(win, parent, width=None, height=None):
+    win.update_idletasks()
+    parent.update_idletasks()
+    req_w = win.winfo_reqwidth()
+    req_h = win.winfo_reqheight()
+    ww = max(width, req_w) if width else req_w
+    wh = max(height, req_h) if height else (req_h + 8)
+
+    pw = parent.winfo_width()
+    ph = parent.winfo_height()
+    px = parent.winfo_rootx()
+    py = parent.winfo_rooty()
+
+    mon_l, mon_t, mon_r, mon_b = _get_monitor_work_area(parent)
+    x = px + (pw - ww) // 2
+    y = py + (ph - wh) // 2
+
+    min_x = mon_l + 8
+    max_x = max(min_x, mon_r - ww - 8)
+    min_y = mon_t + 8
+    max_y = max(min_y, mon_b - wh - 8)
+    x = max(min_x, min(x, max_x))
+    y = max(min_y, min(y, max_y))
+
+    # Explicit '+' before x and y ensures negative multi-monitor coords serialize as "+-1200"
+    win.geometry(f"{ww}x{wh}+{x}+{y}")
+    win.deiconify()
+    win.lift()
+    try:
+        set_windows_titlebar_dark(win, is_color_dark(win.cget("bg")))
+    except Exception:
+        pass
+
 
 class CsTimerSolveDialog(tk.Toplevel):
     def __init__(self, parent, solves, app):
         super().__init__(parent)
+        self.withdraw()
         self.title("Load Solve / Scramble from csTimer JSON")
         self.transient(parent)
-        self.grab_set()
         self.solves = solves
         self.result = None
         self.configure(bg=app.get_active_scheme()["bg"])
@@ -1941,6 +2005,7 @@ class CsTimerSolveDialog(tk.Toplevel):
         ttk.Button(btns, text="Load into Playback", command=self._on_load).pack(side=tk.RIGHT)
 
         center_window_on_parent(self, app.root, 760, 480)
+        self.grab_set()
 
     def _on_load(self):
         sel = self.tree.selection()
@@ -1960,10 +2025,10 @@ class CsTimerSolveDialog(tk.Toplevel):
 class CubeViewDialog(tk.Toplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
+        self.withdraw()
         self.title("Cube View")
         self.resizable(False, False)
         self.transient(parent)
-        self.grab_set()
         self.app = app
         self.configure(bg=app.get_active_scheme()["bg"])
 
@@ -2026,6 +2091,7 @@ class CubeViewDialog(tk.Toplevel):
 
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         center_window_on_parent(self, app.root, width=580)
+        self.grab_set()
 
     def _on_angle_slide(self, which, val):
         if self._syncing:
@@ -2137,9 +2203,9 @@ class CubeViewDialog(tk.Toplevel):
 class SkinsDialog(tk.Toplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
+        self.withdraw()
         self.title("Cube Skins")
         self.transient(parent)
-        self.grab_set()
         self.app = app
         self.configure(bg=app.get_active_scheme()["bg"])
 
@@ -2220,6 +2286,7 @@ class SkinsDialog(tk.Toplevel):
         ttk.Button(s, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
         self._refresh_save_btn_state()
         center_window_on_parent(self, app.root, width=780)
+        self.grab_set()
 
     def _refresh_save_btn_state(self):
         self.save_skin_btn.config(state=tk.NORMAL if self.app.skins.has_any_skin() else tk.DISABLED)
@@ -2291,9 +2358,9 @@ class SkinsDialog(tk.Toplevel):
 class PreferencesDialog(tk.Toplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
+        self.withdraw()
         self.title("Preferences")
         self.transient(parent)
-        self.grab_set()
         self.app = app
         self.configure(bg=app.get_active_scheme()["bg"])
 
@@ -2313,6 +2380,7 @@ class PreferencesDialog(tk.Toplevel):
         ttk.Button(bottom, text="Close", command=self.destroy).pack(side=tk.RIGHT)
 
         center_window_on_parent(self, app.root, width=640)
+        self.grab_set()
 
     def _build_files_tab(self):
         f = self.tab_files
@@ -2443,6 +2511,7 @@ class PreferencesDialog(tk.Toplevel):
 class HelpDialog(tk.Toplevel):
     def __init__(self, parent, initial_tab=0, app=None):
         super().__init__(parent)
+        self.withdraw()
         self.title("Documentation & Help")
         self.transient(parent)
         sc = app.get_active_scheme() if app else None
@@ -2479,10 +2548,10 @@ class HelpDialog(tk.Toplevel):
 class AboutDialog(tk.Toplevel):
     def __init__(self, parent, theme_dict):
         super().__init__(parent)
+        self.withdraw()
         self.title(f"About — Version {APP_VERSION}")
         self.resizable(False, False)
         self.transient(parent)
-        self.grab_set()
         self.configure(bg=theme_dict["bg"])
 
         box = ttk.Frame(self, padding=20)
@@ -2536,6 +2605,7 @@ class AboutDialog(tk.Toplevel):
 
         ttk.Button(box, text="OK", width=12, command=self.destroy).pack()
         center_window_on_parent(self, parent)
+        self.grab_set()
 
 
 # ==============================================================================
@@ -2717,7 +2787,7 @@ class RubiksCubeApp:
     def _import_library_from_path(self, path, replace=False):
         ok, custom_in, basics_in, err = read_library_file(path)
         if not ok:
-            messagebox.showerror("Import Error", f"Could not read file:\n{err}")
+            messagebox.showerror("Import Error", f"Could not read file:\n{err}", parent=self.root)
             return
         if replace:
             self.custom_algs = custom_in
@@ -2741,7 +2811,7 @@ class RubiksCubeApp:
     def _export_library_to_path(self, path):
         ok, err = write_library_file(path, self.custom_algs, self.user_basics)
         if not ok:
-            messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{err}")
+            messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{err}", parent=self.root)
 
     # --- UI Themes (Brightness-Based Contrast) & Fixed 10pt Fonts ---
     def get_active_scheme(self):
@@ -3018,7 +3088,7 @@ class RubiksCubeApp:
 
         self.play_source_combo = ttk.Combobox(
             src_row, textvariable=self.play_source_var,
-            values=[lbl for lbl, _ in PLAY_SOURCES], state="readonly", width=28,
+            values=[lbl for lbl, _ in PLAY_SOURCES], state="readonly", width=34,
         )
         self.play_source_combo.pack(side=tk.LEFT, padx=(6, 6))
         self.play_source_combo.bind("<<ComboboxSelected>>", self._on_play_source_changed)
@@ -3614,6 +3684,7 @@ class RubiksCubeApp:
 
     def _import_algs_dialog(self):
         path = filedialog.askopenfilename(
+            parent=self.root,
             title="Import Algorithms",
             filetypes=[("Supported files", "*.json *.txt *.csv *.md"), ("All files", "*.*")],
         )
@@ -3622,21 +3693,26 @@ class RubiksCubeApp:
         self._import_library_from_path(path, replace=False)
         self.save_custom_library()
         self._rebuild_alg_menu()
-        messagebox.showinfo("Import Complete", f"Imported algorithms from {os.path.basename(path)}.")
+        messagebox.showinfo("Import Complete", f"Imported algorithms from {os.path.basename(path)}.", parent=self.root)
 
     def _export_algs_dialog(self):
         ext = self.settings.get("alg_format", "json")
         path = filedialog.asksaveasfilename(
+            parent=self.root,
             title="Export Custom Algorithms",
             defaultextension=f".{ext}",
             filetypes=[("JSON", "*.json"), ("Plain Text", "*.txt"), ("CSV", "*.csv"), ("Markdown", "*.md")],
         )
         if path:
             self._export_library_to_path(path)
-            messagebox.showinfo("Export Complete", f"Exported to {os.path.basename(path)}.")
+            messagebox.showinfo("Export Complete", f"Exported to {os.path.basename(path)}.", parent=self.root)
 
     def _reset_custom_library(self):
-        if messagebox.askyesno("Set Algorithms to Default", "Reset your Custom & user-added Basic algorithms back to default?"):
+        if messagebox.askyesno(
+            "Set Algorithms to Default",
+            "Reset your Custom & user-added Basic algorithms back to default?",
+            parent=self.root,
+        ):
             self.custom_algs = [{"name": "My Example Alg", "alg": "R U R' U'\nR' F R F'"}]
             self.user_basics = []
             self.save_custom_library()
@@ -3645,6 +3721,7 @@ class RubiksCubeApp:
 
     def _load_playback_file(self):
         path = filedialog.askopenfilename(
+            parent=self.root,
             title="Load Playback File (csTimer JSON / Alg File)",
             filetypes=[("Supported files", "*.json *.txt *.csv *.md"), ("All files", "*.*")],
         )
@@ -3658,7 +3735,7 @@ class RubiksCubeApp:
                 if isinstance(data, dict) and any(k.startswith("session") for k in data.keys()):
                     solves = extract_cstimer_solves(data)
                     if not solves:
-                        messagebox.showinfo("csTimer JSON", "No solves found in this csTimer file.")
+                        messagebox.showinfo("csTimer JSON", "No solves found in this csTimer file.", parent=self.root)
                         return
                     dlg = CsTimerSolveDialog(self.root, solves, self)
                     self.root.wait_window(dlg)
@@ -3695,7 +3772,7 @@ class RubiksCubeApp:
                 self._set_alg_input_text(raw)
                 self._update_outputs()
         except Exception as exc:
-            messagebox.showerror("Load Error", f"Failed to load playback file:\n{exc}")
+            messagebox.showerror("Load Error", f"Failed to load playback file:\n{exc}", parent=self.root)
 
     def _load_cstimer_solve_into_playback(self, solve_info):
         self._pause_playback(snap_anim=True)
@@ -3841,29 +3918,29 @@ class RubiksCubeApp:
         self.parse_warn_var.set(f"Ignored ({puzzle}): {' '.join(invalid)}" if invalid else "")
         self._update_dynamic_status_labels()
 
+        mirror_orig_lines = [mirror_left_right_tokens(toks) for toks in lines_tokens]
+        undo_orig_lines = reverse_inverse_lines(lines_tokens)
         reoriented_lines = [reorient_tokens_between(toks, orig_f, orig_t, trans_f, trans_t) for toks in lines_tokens]
         mirror_sel_lines = [mirror_left_right_tokens(toks) for toks in reoriented_lines]
-        mirror_orig_lines = [mirror_left_right_tokens(toks) for toks in lines_tokens]
-        rev_order_lines = reverse_order_lines(lines_tokens)
-        undo_lines = reverse_inverse_lines(lines_tokens)
+        undo_sel_lines = reverse_inverse_lines(reoriented_lines)
 
         flatten = lambda lns: [tok for toks in lns for tok in toks]
 
         self._computed_tokens = {
             "orig":        (flatten(lines_tokens),      (orig_f, orig_t)),
+            "mirror_orig": (flatten(mirror_orig_lines), (orig_f, orig_t)),
+            "undo_orig":   (flatten(undo_orig_lines),   (orig_f, orig_t)),
             "reoriented":  (flatten(reoriented_lines),  (trans_f, trans_t)),
             "mirror_sel":  (flatten(mirror_sel_lines),  (trans_f, trans_t)),
-            "mirror_orig": (flatten(mirror_orig_lines), (orig_f, orig_t)),
-            "rev_order":   (flatten(rev_order_lines),   (orig_f, orig_t)),
-            "undo":        (flatten(undo_lines),        (orig_f, orig_t)),
+            "undo_sel":    (flatten(undo_sel_lines),    (trans_f, trans_t)),
         }
 
         outputs_text = {
+            "mirror_orig": format_multiline(mirror_orig_lines),
+            "undo_orig":   format_multiline(undo_orig_lines),
             "reoriented":  format_multiline(reoriented_lines),
             "mirror_sel":  format_multiline(mirror_sel_lines),
-            "mirror_orig": format_multiline(mirror_orig_lines),
-            "rev_order":   format_multiline(rev_order_lines),
-            "undo":        format_multiline(undo_lines),
+            "undo_sel":    format_multiline(undo_sel_lines),
         }
         for k, val in outputs_text.items():
             w = self.output_widgets[k]
