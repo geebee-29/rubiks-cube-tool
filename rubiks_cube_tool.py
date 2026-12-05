@@ -26,7 +26,6 @@ FACE_DEFS = {
 
 FACE_ORDER = ["F", "U", "R", "L", "D", "B"]
 
-# Local tangent axes (u, v) for any integer normal vector
 CUBIE_BASIS = {
     (0, 0, 1):  ((1, 0, 0),  (0, 1, 0)),
     (0, 0, -1): ((-1, 0, 0), (0, 1, 0)),
@@ -36,7 +35,6 @@ CUBIE_BASIS = {
     (-1, 0, 0): ((0, 0, 1),  (0, 1, 0)),
 }
 
-# Axis vector (in starting cube coordinates) for every move's right-hand-rule CW axis
 MOVE_AXIS_ORIG = {
     "R": (1, 0, 0),  "r": (1, 0, 0),  "Rw": (1, 0, 0),  "x": (1, 0, 0),
     "L": (-1, 0, 0), "l": (-1, 0, 0), "Lw": (-1, 0, 0), "M": (-1, 0, 0),
@@ -46,23 +44,13 @@ MOVE_AXIS_ORIG = {
     "B": (0, 0, -1), "b": (0, 0, -1), "Bw": (0, 0, -1),
 }
 
-ARROW_2D = [
-    (-0.11, -0.52),
-    ( 0.11, -0.52),
-    ( 0.11,  0.14),
-    ( 0.30,  0.14),
-    ( 0.00,  0.60),
-    (-0.30,  0.14),
-    (-0.11,  0.14),
-]
-
 MOVE_REGEX = re.compile(r"([RLUDFB]w?|[rludfbMESxyz])(2'?|['’])?")
 
 DEFAULT_ALGORITHMS = [
     {"name": "Sexy Move", "alg": "R U R' U'"},
-    {"name": "Sune", "alg": "R U R' U R U2 R'"},
-    {"name": "T-Perm", "alg": "R U R' U' R' F R2 U' R' U' R U R' F'"},
-    {"name": "H-Perm", "alg": "M2 U M2 U2 M2 U M2"},
+    {"name": "Sune", "alg": "R U R' U\nR U2 R'"},
+    {"name": "T-Perm", "alg": "R U R' U'\nR' F R2 U'\nR' U' R U\nR' F'"},
+    {"name": "H-Perm", "alg": "M2 U M2 U2\nM2 U M2"},
 ]
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rubiks_algorithms.json")
@@ -114,7 +102,6 @@ def rot_z(rad):
     return [[c, -s, 0], [s, c, 0], [0, 0, 1]]
 
 def rotate_axis_angle(v, axis, angle_rad):
-    """Rodrigues' rotation formula for vector v around unit axis by angle_rad."""
     c = math.cos(angle_rad)
     s = math.sin(angle_rad)
     k_dot_v = vec_dot(axis, v)
@@ -126,13 +113,9 @@ def rotate_axis_angle(v, axis, angle_rad):
     )
 
 def rotate_int_90(v, axis, cw_quarters):
-    """Exact integer 90-degree rotation around integer unit axis.
-    cw_quarters: +1 = -90 deg (CW looking at axis), -1 = +90 deg, 2 = 180 deg.
-    """
     q = cw_quarters % 4
     res = v
     for _ in range(q):
-        # -90 deg around axis: A*(A·v) - (A x v)
         d = vec_dot(axis, res)
         cr = vec_cross(axis, res)
         res = (
@@ -173,7 +156,7 @@ def rotation_to_axis_angle(M):
 
 
 # ==============================================================================
-# Cube Orientation & Algorithm Logic
+# Cube Orientation & Multi-line Algorithm Logic
 # ==============================================================================
 
 def _apply_cube_rot_to_vec(v, move):
@@ -215,7 +198,7 @@ def build_orientation_table():
 ORIENTATION_TABLE = build_orientation_table()
 
 
-def parse_algorithm(text):
+def parse_algorithm_line(text):
     tokens = []
     pos = 0
     invalid = []
@@ -237,8 +220,23 @@ def parse_algorithm(text):
     return tokens, invalid
 
 
+def parse_algorithm_multiline(text):
+    lines = text.splitlines() if text else []
+    parsed_lines = []
+    all_invalid = []
+    for line in lines:
+        toks, inv = parse_algorithm_line(line)
+        parsed_lines.append(toks)
+        all_invalid.extend(inv)
+    return parsed_lines, all_invalid
+
+
 def format_tokens(tokens):
     return " ".join(f"{b}{m}" for b, m in tokens)
+
+
+def format_multiline(lines_of_tokens):
+    return "\n".join(format_tokens(toks) for toks in lines_of_tokens)
 
 
 def invert_modifier(mod):
@@ -320,21 +318,21 @@ def mirror_left_right_tokens(tokens):
     return out
 
 
-def reverse_order_tokens(tokens):
-    """Reverse sequence order without inverting turns (R U R' U' -> U' R' U R)."""
-    return list(reversed(tokens))
+def reverse_order_lines(lines_of_tokens):
+    """Reverse move order across all lines while preserving line chunking."""
+    return [list(reversed(toks)) for toks in reversed(lines_of_tokens) if toks or len(lines_of_tokens) == 1]
 
 
-def reverse_inverse_tokens(tokens):
-    """True mathematical inverse / undo (R U R' U' -> U R U' R')."""
-    return [(b, invert_modifier(m)) for b, m in reversed(tokens)]
+def reverse_inverse_lines(lines_of_tokens):
+    """True mathematical inverse (undo) across all lines while preserving line chunking."""
+    return [
+        [(b, invert_modifier(m)) for b, m in reversed(toks)]
+        for toks in reversed(lines_of_tokens)
+        if toks or len(lines_of_tokens) == 1
+    ]
 
 
 def move_to_rotation_spec(base, mod, frame_front, frame_top):
-    """
-    Return (axis, layer_predicate, cw_quarters, anim_angle_rad) for a move
-    evaluated in the given (frame_front, frame_top) orientation.
-    """
     v_F = FACE_DEFS[frame_front]["normal"]
     v_U = FACE_DEFS[frame_top]["normal"]
     v_R = vec_cross(v_U, v_F)
@@ -388,7 +386,6 @@ def move_to_rotation_spec(base, mod, frame_front, frame_top):
 # ==============================================================================
 
 class CubeState:
-    """Exact integer-grid 26-cubie Rubik's Cube representation."""
     def __init__(self):
         self.cubies = []
         self.reset()
@@ -436,30 +433,24 @@ class RubiksCubeApp:
     def __init__(self, root):
         self.root = root
         self.root.title("3D Rubik's Cube Orientation, Library & Animator")
-        self.root.geometry("1260x810")
-        self.root.minsize(1050, 700)
+        self.root.geometry("1260x830")
+        self.root.minsize(1000, 680)
 
-        # Saved algorithms library
         self.saved_algs = self._load_algorithms()
-        self.selected_alg_index = 1 if self.saved_algs else 0  # 0 = "Add Algorithm"
+        self.selected_alg_index = 1 if self.saved_algs else 0
 
         # Orientation & display flags
         self.front_var = tk.StringVar(value="F")
         self.top_var = tk.StringVar(value="U")
-        self.show_arrows_var = tk.BooleanVar(value=True)
+        self.show_labels_var = tk.BooleanVar(value=True)
         self.show_letters_var = tk.BooleanVar(value=True)
+        self.rear_split_var = tk.IntVar(value=30)  # discrete 0..60% in steps of 5
+        self.split_label_var = tk.StringVar(value="Rear 30% | Main 70%")
 
-        # Editable Name & Algorithm fields
+        # Editable Name & Algorithm state
         self.alg_name_var = tk.StringVar()
-        self.alg_var = tk.StringVar()
         self.save_status_var = tk.StringVar()
-
-        # Computed output strings
-        self.reoriented_var = tk.StringVar()
-        self.mirrored_selected_var = tk.StringVar()
-        self.mirrored_orig_var = tk.StringVar()
-        self.rev_order_var = tk.StringVar()
-        self.undo_var = tk.StringVar()
+        self._updating_alg_widget = False
 
         # Telemetry strings
         self.euler_var = tk.StringVar()
@@ -479,10 +470,9 @@ class RubiksCubeApp:
         self.play_frame = ("F", "U")
         self.play_step = 0
         self.is_playing = False
-        self.play_dir = 1  # +1 forward, -1 backward
-        self.anim_state = None  # active single-move animation dict
+        self.play_dir = 1
+        self.anim_state = None
         self.anim_after_id = None
-        self.pending_steps = deque()
 
         # 3D camera state
         self.rot_matrix = self._tilted_matrix_for("F", "U")
@@ -490,11 +480,14 @@ class RubiksCubeApp:
         self.drag_mode = None
         self.last_mouse = (0, 0)
 
+        self.output_widgets = {}
+
         self._build_ui()
         self._refresh_alg_dropdown(select_index=self.selected_alg_index)
         self._update_top_options()
         self._update_outputs()
-        self._render_cube()
+        self._layout_viewports()
+        self._render_cubes()
 
     # --------------------------------------------------------------------------
     # Persistence
@@ -532,34 +525,63 @@ class RubiksCubeApp:
     # --------------------------------------------------------------------------
 
     def _build_ui(self):
-        main = ttk.Frame(self.root, padding=10)
+        main = ttk.Frame(self.root, padding=8)
         main.pack(fill=tk.BOTH, expand=True)
 
-        # LEFT COLUMN: 3D Viewport + Playback + Live Telemetry
+        # LEFT SIDE: Top Discrete Split Slider + Dual 3D Viewports + Playback + Telemetry
         left = ttk.Frame(main)
-        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 12))
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
 
-        self.canvas = tk.Canvas(left, bg="#181926", highlightthickness=1, highlightbackground="#313244")
-        self.canvas.pack(fill=tk.BOTH, expand=True)
-        self.canvas.bind("<Configure>", lambda e: self._render_cube())
-        self.canvas.bind("<ButtonPress-1>", self._on_left_press)
-        self.canvas.bind("<B1-Motion>", self._on_mouse_drag)
-        self.canvas.bind("<ButtonPress-3>", self._on_right_press)
-        self.canvas.bind("<B3-Motion>", self._on_mouse_drag)
-        self.canvas.bind("<ButtonPress-2>", self._on_right_press)
-        self.canvas.bind("<B2-Motion>", self._on_mouse_drag)
-        self.canvas.bind("<MouseWheel>", self._on_mouse_wheel)
-        self.canvas.bind("<Button-4>", lambda e: self._adjust_zoom(1.08))
-        self.canvas.bind("<Button-5>", lambda e: self._adjust_zoom(0.92))
+        # Discrete Top Slider Bar for Rear / Main View sizing
+        split_bar = ttk.Frame(left)
+        split_bar.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(split_bar, text="View Split:", font=("TkDefaultFont", 8)).pack(side=tk.LEFT)
+        self.split_scale = tk.Scale(
+            split_bar,
+            from_=0,
+            to=60,
+            resolution=5,
+            orient=tk.HORIZONTAL,
+            variable=self.rear_split_var,
+            showvalue=False,
+            sliderlength=16,
+            width=10,
+            bd=0,
+            highlightthickness=0,
+            command=self._on_split_changed,
+        )
+        self.split_scale.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 8))
+        ttk.Label(split_bar, textvariable=self.split_label_var, font=("Consolas", 8), width=20, anchor="e").pack(side=tk.RIGHT)
+
+        # Dual 3D Viewport Container
+        self.viewport_frame = tk.Frame(left, bg="#313244", bd=1, relief=tk.SOLID)
+        self.viewport_frame.pack(fill=tk.BOTH, expand=True)
+        self.viewport_frame.bind("<Configure>", lambda _e: (self._layout_viewports(), self._render_cubes()))
+
+        self.rear_canvas = tk.Canvas(self.viewport_frame, bg="#141520", highlightthickness=0)
+        self.divider_line = tk.Frame(self.viewport_frame, bg="#313244", width=2)
+        self.main_canvas = tk.Canvas(self.viewport_frame, bg="#181926", highlightthickness=0)
+
+        for cvs in (self.rear_canvas, self.main_canvas):
+            cvs.bind("<ButtonPress-1>", self._on_left_press)
+            cvs.bind("<B1-Motion>", self._on_mouse_drag)
+            cvs.bind("<ButtonPress-3>", self._on_right_press)
+            cvs.bind("<B3-Motion>", self._on_mouse_drag)
+            cvs.bind("<ButtonPress-2>", self._on_right_press)
+            cvs.bind("<B2-Motion>", self._on_mouse_drag)
+            cvs.bind("<MouseWheel>", self._on_mouse_wheel)
+            cvs.bind("<Button-4>", lambda _e: self._adjust_zoom(1.08))
+            cvs.bind("<Button-5>", lambda _e: self._adjust_zoom(0.92))
 
         ttk.Label(
             left,
-            text="Mouse: Left-drag = Orbit  |  Right-drag (or Shift+Left-drag) = Roll  |  Scroll = Zoom",
+            text="Mouse (either view): Left-drag = Orbit  |  Right-drag (or Shift+Left-drag) = Roll  |  Scroll = Zoom",
             foreground="#666",
+            font=("TkDefaultFont", 8),
         ).pack(anchor="w", pady=(3, 4))
 
         # Playback & Step Controls
-        play_box = ttk.LabelFrame(left, text="Algorithm Playback & Step Controls", padding=8)
+        play_box = ttk.LabelFrame(left, text="Algorithm Playback & Step Controls", padding=7)
         play_box.pack(fill=tk.X, pady=(0, 6))
 
         src_row = ttk.Frame(play_box)
@@ -570,14 +592,13 @@ class RubiksCubeApp:
             textvariable=self.play_source_var,
             values=[label for label, _ in PLAY_SOURCES],
             state="readonly",
-            width=28,
+            width=26,
         )
         self.play_source_combo.pack(side=tk.LEFT, padx=(6, 12))
         self.play_source_combo.bind("<<ComboboxSelected>>", lambda _e: self._sync_playback_sequence(reset_cube=True))
 
         ttk.Label(src_row, textvariable=self.step_status_var, font=("Consolas", 10, "bold")).pack(side=tk.RIGHT)
 
-        # Token progress strip
         self.token_text = tk.Text(
             play_box,
             height=2,
@@ -598,142 +619,226 @@ class RubiksCubeApp:
 
         ctrl_row = ttk.Frame(play_box)
         ctrl_row.pack(fill=tk.X)
-        ttk.Button(ctrl_row, text="|< Reset", width=8, command=self._reset_cube_playback).pack(side=tk.LEFT, padx=(0, 3))
+        ttk.Button(ctrl_row, text="|< Reset", width=8, command=self._reset_cube_playback).pack(side=tk.LEFT, padx=(0, 2))
         ttk.Button(ctrl_row, text="< Step", width=7, command=self._step_backward).pack(side=tk.LEFT, padx=2)
         ttk.Button(ctrl_row, text="◀ Play Back", width=11, command=self._play_backward).pack(side=tk.LEFT, padx=2)
         ttk.Button(ctrl_row, text="⏸ Pause", width=8, command=self._pause_playback).pack(side=tk.LEFT, padx=2)
         ttk.Button(ctrl_row, text="Play Fwd ▶", width=11, command=self._play_forward).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="Step >", width=7, command=self._step_forward).pack(side=tk.LEFT, padx=(2, 10))
+        ttk.Button(ctrl_row, text="Step >", width=7, command=self._step_forward).pack(side=tk.LEFT, padx=(2, 8))
 
         ttk.Label(ctrl_row, text="Speed:").pack(side=tk.LEFT)
-        speed_scale = ttk.Scale(
-            ctrl_row, from_=0.2, to=4.0, variable=self.speed_var, orient=tk.HORIZONTAL, length=90,
+        ttk.Scale(
+            ctrl_row, from_=0.2, to=4.0, variable=self.speed_var, orient=tk.HORIZONTAL, length=85,
             command=lambda _v: self.speed_label_var.set(f"{self.speed_var.get():.1f}x"),
-        )
-        speed_scale.pack(side=tk.LEFT, padx=(4, 4))
+        ).pack(side=tk.LEFT, padx=(4, 4))
         ttk.Label(ctrl_row, textvariable=self.speed_label_var, width=5, font=("Consolas", 9)).pack(side=tk.LEFT)
 
         # Live Telemetry
-        telem = ttk.LabelFrame(left, text="Live Cube Angle & View Telemetry", padding=8)
+        telem = ttk.LabelFrame(left, text="Live Cube Angle & View Telemetry", padding=7)
         telem.pack(fill=tk.X)
 
         ttk.Label(telem, text="Euler (Pitch / Yaw / Roll):").grid(row=0, column=0, sticky="w")
-        ttk.Label(telem, textvariable=self.euler_var, font=("Consolas", 10, "bold")).grid(row=0, column=1, sticky="w", padx=8)
+        ttk.Label(telem, textvariable=self.euler_var, font=("Consolas", 9, "bold")).grid(row=0, column=1, sticky="w", padx=8)
 
         ttk.Label(telem, text="Total Rotation (Angle & Axis):").grid(row=1, column=0, sticky="w", pady=(2, 0))
-        ttk.Label(telem, textvariable=self.axis_angle_var, font=("Consolas", 10)).grid(row=1, column=1, sticky="w", padx=8, pady=(2, 0))
+        ttk.Label(telem, textvariable=self.axis_angle_var, font=("Consolas", 9)).grid(row=1, column=1, sticky="w", padx=8, pady=(2, 0))
 
         ttk.Label(telem, text="Current View Facing:").grid(row=2, column=0, sticky="w", pady=(2, 0))
         view_row = ttk.Frame(telem)
         view_row.grid(row=2, column=1, sticky="ew", padx=8, pady=(2, 0))
-        ttk.Label(view_row, textvariable=self.view_facing_var, font=("Consolas", 10, "bold")).pack(side=tk.LEFT)
+        ttk.Label(view_row, textvariable=self.view_facing_var, font=("Consolas", 9, "bold")).pack(side=tk.LEFT)
         ttk.Button(view_row, text="Set Selected from View", command=self._set_selected_from_view).pack(side=tk.RIGHT, padx=(8, 0))
         telem.columnconfigure(1, weight=1)
 
-        # RIGHT COLUMN: Orientation + Algorithm Library + Outputs
-        right = ttk.Frame(main, width=470)
-        right.pack(side=tk.RIGHT, fill=tk.Y)
-        right.pack_propagate(False)
+        # RIGHT SIDE: Thinner (~325px) Scrollable Column
+        right_outer = ttk.Frame(main, width=332)
+        right_outer.pack(side=tk.RIGHT, fill=tk.Y)
+        right_outer.pack_propagate(False)
+
+        right_canvas = tk.Canvas(right_outer, highlightthickness=0, bd=0)
+        right_scroll = ttk.Scrollbar(right_outer, orient=tk.VERTICAL, command=right_canvas.yview)
+        right = ttk.Frame(right_canvas)
+
+        right.bind("<Configure>", lambda _e: right_canvas.configure(scrollregion=right_canvas.bbox("all")))
+        right_win_id = right_canvas.create_window((0, 0), window=right, anchor="nw")
+        right_canvas.bind("<Configure>", lambda e: right_canvas.itemconfig(right_win_id, width=e.width))
+        right_canvas.configure(yscrollcommand=right_scroll.set)
+
+        right_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        right_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Allow mouse-wheel scrolling when hovering over the right panel
+        def _on_right_wheel(event):
+            right_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        right.bind("<Enter>", lambda _e: right_canvas.bind_all("<MouseWheel>", _on_right_wheel))
+        right.bind("<Leave>", lambda _e: right_canvas.unbind_all("<MouseWheel>"))
 
         # 1. Orientation Selection
-        orient_box = ttk.LabelFrame(right, text="1. Reference Front & Top Faces", padding=8)
-        orient_box.pack(fill=tk.X, pady=(0, 6))
+        orient_box = ttk.LabelFrame(right, text="1. Reference FRONT & TOP", padding=6)
+        orient_box.pack(fill=tk.X, pady=(0, 5), padx=(0, 3))
 
         face_choices = [f"{k} — {FACE_DEFS[k]['name']}" for k in FACE_ORDER]
 
-        ttk.Label(orient_box, text="Front Face:").grid(row=0, column=0, sticky="w")
-        self.front_combo = ttk.Combobox(orient_box, values=face_choices, state="readonly", width=22)
+        ttk.Label(orient_box, text="Front:").grid(row=0, column=0, sticky="w")
+        self.front_combo = ttk.Combobox(orient_box, values=face_choices, state="readonly", width=18)
         self.front_combo.current(0)
-        self.front_combo.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+        self.front_combo.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self.front_combo.bind("<<ComboboxSelected>>", self._on_front_selected)
 
-        ttk.Label(orient_box, text="Top Face:").grid(row=1, column=0, sticky="w", pady=(4, 0))
-        self.top_combo = ttk.Combobox(orient_box, state="readonly", width=22)
-        self.top_combo.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=(4, 0))
+        ttk.Label(orient_box, text="Top:").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.top_combo = ttk.Combobox(orient_box, state="readonly", width=18)
+        self.top_combo.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
         self.top_combo.bind("<<ComboboxSelected>>", self._on_top_selected)
 
         btn_row = ttk.Frame(orient_box)
         btn_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 2))
-        ttk.Button(btn_row, text="Snap View (3/4)", command=lambda: self._snap_view(flat=False)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
+        ttk.Button(btn_row, text="Snap 3/4", command=lambda: self._snap_view(flat=False)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
         ttk.Button(btn_row, text="Snap Flat", command=lambda: self._snap_view(flat=True)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(btn_row, text="Reset View", command=self._reset_default).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
+        ttk.Button(btn_row, text="Reset", command=self._reset_default).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
 
         chk_row = ttk.Frame(orient_box)
         chk_row.grid(row=3, column=0, columnspan=2, sticky="w", pady=(2, 0))
-        ttk.Checkbutton(chk_row, text="Mark Front/Top with Arrows", variable=self.show_arrows_var, command=self._render_cube).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Checkbutton(chk_row, text="Show Center Letters", variable=self.show_letters_var, command=self._render_cube).pack(side=tk.LEFT)
+        ttk.Checkbutton(chk_row, text="FRONT/TOP Labels", variable=self.show_labels_var, command=self._render_cubes).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Checkbutton(chk_row, text="Center Letters", variable=self.show_letters_var, command=self._render_cubes).pack(side=tk.LEFT)
         orient_box.columnconfigure(1, weight=1)
 
         # 2. Relative to Start
-        rel_box = ttk.LabelFrame(right, text="2. Orientation Relative to Start (F=Green, U=White)", padding=8)
-        rel_box.pack(fill=tk.X, pady=(0, 6))
+        rel_box = ttk.LabelFrame(right, text="2. vs Start (F=Green, U=White)", padding=6)
+        rel_box.pack(fill=tk.X, pady=(0, 5), padx=(0, 3))
 
-        ttk.Label(rel_box, text="Rotation from Start:").grid(row=0, column=0, sticky="w")
-        ttk.Label(rel_box, textvariable=self.rot_seq_var, font=("Consolas", 10, "bold"), foreground="#0051BA").grid(row=0, column=1, sticky="w", padx=6)
+        ttk.Label(rel_box, text="Rotation:").grid(row=0, column=0, sticky="w")
+        ttk.Label(rel_box, textvariable=self.rot_seq_var, font=("Consolas", 9, "bold"), foreground="#0051BA").grid(row=0, column=1, sticky="w", padx=4)
 
-        ttk.Label(rel_box, text="Face Mapping:").grid(row=1, column=0, sticky="w", pady=(2, 0))
-        ttk.Label(rel_box, textvariable=self.face_map_var, font=("Consolas", 9)).grid(row=1, column=1, sticky="w", padx=6, pady=(2, 0))
+        ttk.Label(rel_box, text="Mapping:").grid(row=1, column=0, sticky="w", pady=(2, 0))
+        ttk.Label(rel_box, textvariable=self.face_map_var, font=("Consolas", 8), wraplength=220).grid(row=1, column=1, sticky="w", padx=4, pady=(2, 0))
         rel_box.columnconfigure(1, weight=1)
 
-        # 3. Algorithm Library & Outputs
-        alg_box = ttk.LabelFrame(right, text="3. Algorithm Library & Transformed Outputs", padding=8)
-        alg_box.pack(fill=tk.BOTH, expand=True)
+        # 3. Algorithm Library & Multi-line Outputs
+        alg_box = ttk.LabelFrame(right, text="3. Algorithms (Multi-line) & Outputs", padding=6)
+        alg_box.pack(fill=tk.BOTH, expand=True, padx=(0, 3))
 
-        # Dropdown row
-        lib_row = ttk.Frame(alg_box)
-        lib_row.pack(fill=tk.X, pady=(0, 4))
-        ttk.Label(lib_row, text="Select Alg:").pack(side=tk.LEFT)
-        self.alg_dropdown = ttk.Combobox(lib_row, state="readonly", width=26)
-        self.alg_dropdown.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 6))
+        sel_row = ttk.Frame(alg_box)
+        sel_row.pack(fill=tk.X, pady=(0, 3))
+        ttk.Label(sel_row, text="Select:").pack(side=tk.LEFT)
+        self.alg_dropdown = ttk.Combobox(sel_row, state="readonly")
+        self.alg_dropdown.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
         self.alg_dropdown.bind("<<ComboboxSelected>>", self._on_alg_dropdown_selected)
 
-        self.save_btn = ttk.Button(lib_row, text="Update Alg", width=11, command=self._on_save_or_update_alg)
-        self.save_btn.pack(side=tk.LEFT, padx=(0, 3))
-        self.del_btn = ttk.Button(lib_row, text="Delete", width=7, command=self._on_delete_alg)
-        self.del_btn.pack(side=tk.LEFT)
+        btn_lib_row = ttk.Frame(alg_box)
+        btn_lib_row.pack(fill=tk.X, pady=(0, 4))
+        self.save_btn = ttk.Button(btn_lib_row, text="Update Alg", command=self._on_save_or_update_alg)
+        self.save_btn.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
+        self.del_btn = ttk.Button(btn_lib_row, text="Delete", width=8, command=self._on_delete_alg)
+        self.del_btn.pack(side=tk.RIGHT, padx=(2, 0))
 
-        # Separate editable Name & Alg fields
-        edit_grid = ttk.Frame(alg_box)
-        edit_grid.pack(fill=tk.X, pady=(2, 2))
-        ttk.Label(edit_grid, text="Alg Name:").grid(row=0, column=0, sticky="w")
-        self.name_entry = ttk.Entry(edit_grid, textvariable=self.alg_name_var, font=("TkDefaultFont", 10))
-        self.name_entry.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        name_row = ttk.Frame(alg_box)
+        name_row.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(name_row, text="Name:").pack(side=tk.LEFT)
+        self.name_entry = ttk.Entry(name_row, textvariable=self.alg_name_var, font=("TkDefaultFont", 9))
+        self.name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
-        ttk.Label(edit_grid, text="Algorithm:").grid(row=1, column=0, sticky="w", pady=(4, 0))
-        self.alg_entry = ttk.Entry(edit_grid, textvariable=self.alg_var, font=("Consolas", 10))
-        self.alg_entry.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
-        edit_grid.columnconfigure(1, weight=1)
-
+        ttk.Label(alg_box, text="Algorithm (up to 4 lines, e.g. 4–6 moves/line):").pack(anchor="w")
+        self.alg_text_widget = tk.Text(
+            alg_box,
+            height=4,
+            wrap=tk.WORD,
+            font=("Consolas", 9),
+            relief=tk.SOLID,
+            bd=1,
+            padx=4,
+            pady=3,
+        )
+        self.alg_text_widget.pack(fill=tk.X, pady=(2, 2))
+        self.alg_text_widget.bind("<<Modified>>", self._on_alg_widget_modified)
         self.alg_name_var.trace_add("write", lambda *_: self._check_dirty_state())
-        self.alg_var.trace_add("write", lambda *_: self._on_alg_text_changed())
 
-        status_row = ttk.Frame(alg_box)
-        status_row.pack(fill=tk.X)
-        ttk.Label(status_row, textvariable=self.save_status_var, foreground="#0051BA", font=("TkDefaultFont", 8)).pack(side=tk.LEFT)
-        ttk.Label(status_row, textvariable=self.parse_warn_var, foreground="#C41E3A", font=("TkDefaultFont", 8)).pack(side=tk.RIGHT)
+        ttk.Label(alg_box, textvariable=self.save_status_var, foreground="#0051BA", font=("TkDefaultFont", 8), wraplength=280).pack(anchor="w")
+        ttk.Label(alg_box, textvariable=self.parse_warn_var, foreground="#C41E3A", font=("TkDefaultFont", 8), wraplength=280).pack(anchor="w")
 
-        # Output fields
-        self._add_output_field(alg_box, "Re-oriented (for Selected Front & Top):", self.reoriented_var)
-        self._add_output_field(alg_box, "Swapped Left & Right (for Selected Front & Top):", self.mirrored_selected_var)
-        self._add_output_field(alg_box, "Swapped Left & Right (Original Orientation):", self.mirrored_orig_var)
-        self._add_output_field(alg_box, "Reverse Order (e.g. R U R' U' → U' R' U R):", self.rev_order_var)
-        self._add_output_field(alg_box, "True Undo / Inverse (e.g. R U R' U' → U R U' R'):", self.undo_var)
+        self._add_multiline_output(alg_box, "reoriented", "Re-oriented (Selected F/T):", height=3)
+        self._add_multiline_output(alg_box, "mirror_sel", "Swapped L/R (Selected F/T):", height=3)
+        self._add_multiline_output(alg_box, "mirror_orig", "Swapped L/R (Original):", height=3)
+        self._add_multiline_output(alg_box, "rev_order", "Reverse Order (R U R' U' → U' R' U R):", height=3)
+        self._add_multiline_output(alg_box, "undo", "True Undo / Inverse (→ U R U' R'):", height=3)
 
-    def _add_output_field(self, parent, label, text_var):
-        ttk.Label(parent, text=label).pack(anchor="w", pady=(5, 1))
-        row = ttk.Frame(parent)
-        row.pack(fill=tk.X)
-        entry = ttk.Entry(row, textvariable=text_var, state="readonly", font=("Consolas", 9))
-        entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(row, text="Copy", width=6, command=lambda v=text_var: self._copy_text(v.get())).pack(side=tk.RIGHT, padx=(4, 0))
+    def _add_multiline_output(self, parent, key, label, height=3):
+        hdr = ttk.Frame(parent)
+        hdr.pack(fill=tk.X, pady=(5, 1))
+        ttk.Label(hdr, text=label, font=("TkDefaultFont", 8, "bold")).pack(side=tk.LEFT)
+        ttk.Button(hdr, text="Copy", width=5, command=lambda k=key: self._copy_output(k)).pack(side=tk.RIGHT)
 
-    def _copy_text(self, text):
+        txt = tk.Text(
+            parent,
+            height=height,
+            wrap=tk.WORD,
+            font=("Consolas", 9),
+            bg="#F4F5F7",
+            relief=tk.SOLID,
+            bd=1,
+            padx=4,
+            pady=2,
+            state=tk.DISABLED,
+        )
+        txt.pack(fill=tk.X)
+        self.output_widgets[key] = txt
+
+    def _set_output_text(self, key, value):
+        w = self.output_widgets[key]
+        w.config(state=tk.NORMAL)
+        w.delete("1.0", tk.END)
+        w.insert("1.0", value)
+        w.config(state=tk.DISABLED)
+
+    def _copy_output(self, key):
+        w = self.output_widgets[key]
+        text = w.get("1.0", "end-1c")
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
 
     # --------------------------------------------------------------------------
+    # Viewport Split Layout
+    # --------------------------------------------------------------------------
+
+    def _on_split_changed(self, _val=None):
+        pct = self.rear_split_var.get()
+        if pct == 0:
+            self.split_label_var.set("Rear Off | Main 100%")
+        else:
+            self.split_label_var.set(f"Rear {pct}% | Main {100 - pct}%")
+        self._layout_viewports()
+        self._render_cubes()
+
+    def _layout_viewports(self):
+        pct = self.rear_split_var.get()
+        if pct <= 0:
+            self.rear_canvas.place_forget()
+            self.divider_line.place_forget()
+            self.main_canvas.place(relx=0.0, rely=0.0, relwidth=1.0, relheight=1.0)
+        else:
+            r = pct / 100.0
+            self.rear_canvas.place(relx=0.0, rely=0.0, relwidth=r, relheight=1.0)
+            self.divider_line.place(relx=r, rely=0.0, width=2, relheight=1.0)
+            self.main_canvas.place(relx=r, rely=0.0, relwidth=1.0 - r, relheight=1.0)
+
+    # --------------------------------------------------------------------------
     # Saved Algorithm Library Management
     # --------------------------------------------------------------------------
+
+    def _get_alg_input_text(self):
+        return self.alg_text_widget.get("1.0", "end-1c")
+
+    def _set_alg_input_text(self, val):
+        self._updating_alg_widget = True
+        self.alg_text_widget.delete("1.0", tk.END)
+        self.alg_text_widget.insert("1.0", val)
+        self.alg_text_widget.edit_modified(False)
+        self._updating_alg_widget = False
+
+    def _on_alg_widget_modified(self, _event=None):
+        if self.alg_text_widget.edit_modified():
+            self.alg_text_widget.edit_modified(False)
+            if not self._updating_alg_widget:
+                self._on_alg_text_changed()
 
     def _refresh_alg_dropdown(self, select_index=0):
         values = ["Add Algorithm"] + [item["name"] for item in self.saved_algs]
@@ -751,26 +856,27 @@ class RubiksCubeApp:
     def _apply_dropdown_selection(self, idx):
         if idx == 0:
             self.alg_name_var.set("")
-            self.alg_var.set("")
+            self._set_alg_input_text("")
             self.save_btn.config(text="Add Alg")
             self.del_btn.config(state=tk.DISABLED)
-            self.save_status_var.set("Enter a Name and Algorithm, then click 'Add Alg'.")
+            self.save_status_var.set("Enter Name & Algorithm, then click 'Add Alg'.")
             self.name_entry.focus_set()
         else:
             item = self.saved_algs[idx - 1]
             self.alg_name_var.set(item["name"])
-            self.alg_var.set(item["alg"])
+            self._set_alg_input_text(item["alg"])
             self.save_btn.config(text="Update Alg")
             self.del_btn.config(state=tk.NORMAL)
             self.save_status_var.set("")
+        self._update_outputs()
 
     def _check_dirty_state(self):
         idx = self.selected_alg_index
         if idx == 0:
             return
         item = self.saved_algs[idx - 1]
-        dirty = (self.alg_name_var.get() != item["name"]) or (self.alg_var.get() != item["alg"])
-        self.save_status_var.set("* Unsaved edits — click 'Update Alg' to save" if dirty else "")
+        dirty = (self.alg_name_var.get() != item["name"]) or (self._get_alg_input_text() != item["alg"])
+        self.save_status_var.set("* Unsaved edits — click 'Update Alg'" if dirty else "")
 
     def _on_alg_text_changed(self):
         self._check_dirty_state()
@@ -778,7 +884,7 @@ class RubiksCubeApp:
 
     def _on_save_or_update_alg(self):
         name = self.alg_name_var.get().strip()
-        alg = self.alg_var.get().strip()
+        alg = self._get_alg_input_text().strip()
         if not name:
             self.save_status_var.set("Please enter an algorithm name.")
             self.name_entry.focus_set()
@@ -828,16 +934,16 @@ class RubiksCubeApp:
         self.front_var.set(self.front_combo.get()[0])
         self._update_top_options()
         self._update_outputs()
-        self._render_cube()
+        self._render_cubes()
 
     def _on_top_selected(self, _event=None):
         self.top_var.set(self.top_combo.get()[0])
         self._update_outputs()
-        self._render_cube()
+        self._render_cubes()
 
     def _snap_view(self, flat=False):
         self.rot_matrix = self._tilted_matrix_for(self.front_var.get(), self.top_var.get(), flat=flat)
-        self._render_cube()
+        self._render_cubes()
 
     def _reset_default(self):
         self.front_var.set("F")
@@ -847,7 +953,7 @@ class RubiksCubeApp:
         self.zoom = 1.0
         self.rot_matrix = self._tilted_matrix_for("F", "U", flat=False)
         self._update_outputs()
-        self._render_cube()
+        self._render_cubes()
 
     def _detect_view_faces(self):
         best_front = max(FACE_ORDER, key=lambda f: mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"])[2])
@@ -863,14 +969,14 @@ class RubiksCubeApp:
         self.top_var.set(vt)
         self._update_top_options()
         self._update_outputs()
-        self._render_cube()
+        self._render_cubes()
 
     def _update_outputs(self):
         front = self.front_var.get()
         top = self.top_var.get()
 
         rot_seq = ORIENTATION_TABLE[(front, top)]
-        self.rot_seq_var.set(" ".join(rot_seq) if rot_seq else "Start (Identity / 0°)")
+        self.rot_seq_var.set(" ".join(rot_seq) if rot_seq else "Start (0°)")
 
         v_F = FACE_DEFS[front]["normal"]
         v_U = FACE_DEFS[top]["normal"]
@@ -886,29 +992,31 @@ class RubiksCubeApp:
             mappings.append(f"{orig_f}→{new_f}")
         self.face_map_var.set("  ".join(mappings))
 
-        tokens, invalid = parse_algorithm(self.alg_var.get())
+        lines_tokens, invalid = parse_algorithm_multiline(self._get_alg_input_text())
         self.parse_warn_var.set(f"Ignored: {' '.join(invalid)}" if invalid else "")
 
-        reoriented = reorient_tokens(tokens, front, top)
-        mirrored_sel = mirror_left_right_tokens(reoriented)
-        mirrored_orig = mirror_left_right_tokens(tokens)
-        rev_order = reverse_order_tokens(tokens)
-        undo = reverse_inverse_tokens(tokens)
+        reoriented_lines = [reorient_tokens(toks, front, top) for toks in lines_tokens]
+        mirror_sel_lines = [mirror_left_right_tokens(toks) for toks in reoriented_lines]
+        mirror_orig_lines = [mirror_left_right_tokens(toks) for toks in lines_tokens]
+        rev_order_lines = reverse_order_lines(lines_tokens)
+        undo_lines = reverse_inverse_lines(lines_tokens)
+
+        flatten = lambda lns: [tok for toks in lns for tok in toks]
 
         self._computed_tokens = {
-            "orig": (tokens, ("F", "U")),
-            "reoriented": (reoriented, (front, top)),
-            "mirror_sel": (mirrored_sel, (front, top)),
-            "mirror_orig": (mirrored_orig, ("F", "U")),
-            "rev_order": (rev_order, ("F", "U")),
-            "undo": (undo, ("F", "U")),
+            "orig": (flatten(lines_tokens), ("F", "U")),
+            "reoriented": (flatten(reoriented_lines), (front, top)),
+            "mirror_sel": (flatten(mirror_sel_lines), (front, top)),
+            "mirror_orig": (flatten(mirror_orig_lines), ("F", "U")),
+            "rev_order": (flatten(rev_order_lines), ("F", "U")),
+            "undo": (flatten(undo_lines), ("F", "U")),
         }
 
-        self.reoriented_var.set(format_tokens(reoriented))
-        self.mirrored_selected_var.set(format_tokens(mirrored_sel))
-        self.mirrored_orig_var.set(format_tokens(mirrored_orig))
-        self.rev_order_var.set(format_tokens(rev_order))
-        self.undo_var.set(format_tokens(undo))
+        self._set_output_text("reoriented", format_multiline(reoriented_lines))
+        self._set_output_text("mirror_sel", format_multiline(mirror_sel_lines))
+        self._set_output_text("mirror_orig", format_multiline(mirror_orig_lines))
+        self._set_output_text("rev_order", format_multiline(rev_order_lines))
+        self._set_output_text("undo", format_multiline(undo_lines))
 
         self._sync_playback_sequence(reset_cube=True)
 
@@ -929,7 +1037,7 @@ class RubiksCubeApp:
         else:
             self.play_step = min(self.play_step, len(self.play_tokens))
         self._update_token_display()
-        self._render_cube()
+        self._render_cubes()
 
     def _update_token_display(self):
         n = len(self.play_tokens)
@@ -957,11 +1065,10 @@ class RubiksCubeApp:
         self.cube.reset()
         self.play_step = 0
         self._update_token_display()
-        self._render_cube()
+        self._render_cubes()
 
     def _pause_playback(self, snap_anim=False):
         self.is_playing = False
-        self.pending_steps.clear()
         if snap_anim and self.anim_state is not None:
             if self.anim_after_id is not None:
                 self.root.after_cancel(self.anim_after_id)
@@ -970,14 +1077,12 @@ class RubiksCubeApp:
 
     def _step_forward(self):
         self.is_playing = False
-        self.pending_steps.clear()
         self._finish_if_animating()
         if self.play_step < len(self.play_tokens):
             self._enqueue_step(+1)
 
     def _step_backward(self):
         self.is_playing = False
-        self.pending_steps.clear()
         self._finish_if_animating()
         if self.play_step > 0:
             self._enqueue_step(-1)
@@ -989,7 +1094,6 @@ class RubiksCubeApp:
             self._reset_cube_playback()
         self.is_playing = True
         self.play_dir = 1
-        self.pending_steps.clear()
         if self.anim_state is None:
             self._advance_autoplay()
 
@@ -998,7 +1102,6 @@ class RubiksCubeApp:
             return
         self.is_playing = True
         self.play_dir = -1
-        self.pending_steps.clear()
         if self.anim_state is None:
             self._advance_autoplay()
 
@@ -1050,10 +1153,9 @@ class RubiksCubeApp:
         elapsed = time.perf_counter() - self.anim_state["start_time"]
         dur = self.anim_state["duration"]
         t = min(1.0, elapsed / dur) if dur > 0 else 1.0
-        # Smoothstep easing
         eased = t * t * (3.0 - 2.0 * t)
         self.anim_state["current_angle"] = self.anim_state["target_angle"] * eased
-        self._render_cube()
+        self._render_cubes()
 
         if t < 1.0:
             self.anim_after_id = self.root.after(16, self._tick_animation)
@@ -1071,7 +1173,7 @@ class RubiksCubeApp:
         self.cube.apply_move(st["axis"], st["pred"], st["cw_q"])
         self.play_step = st["next_step"]
         self._update_token_display()
-        self._render_cube()
+        self._render_cubes()
 
     # --------------------------------------------------------------------------
     # Mouse Drag & Zoom
@@ -1100,7 +1202,7 @@ class RubiksCubeApp:
             rz = rot_z(-dx * sens)
             self.rot_matrix = mat_mul(rz, self.rot_matrix)
 
-        self._render_cube()
+        self._render_cubes()
 
     def _on_mouse_wheel(self, event):
         factor = 1.08 if event.delta > 0 else 0.92
@@ -1108,10 +1210,10 @@ class RubiksCubeApp:
 
     def _adjust_zoom(self, factor):
         self.zoom = max(0.5, min(2.0, self.zoom * factor))
-        self._render_cube()
+        self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # 3D Rendering
+    # Dual 3D Rendering (Main View + Complementary Rear View)
     # --------------------------------------------------------------------------
 
     def _project(self, pt3, cx, cy, scale):
@@ -1120,8 +1222,8 @@ class RubiksCubeApp:
         persp = cam_dist / (cam_dist - z)
         return cx + x * scale * persp, cy - y * scale * persp
 
-    def _render_cube(self):
-        # Update live telemetry
+    def _render_cubes(self):
+        # Update live telemetry from Main View
         pitch, yaw, roll = rotation_to_euler_deg(self.rot_matrix)
         self.euler_var.set(f"P: {pitch:+6.1f}°   Y: {yaw:+6.1f}°   R: {roll:+6.1f}°")
 
@@ -1131,31 +1233,42 @@ class RubiksCubeApp:
         vf, vt = self._detect_view_faces()
         self.view_facing_var.set(f"Front: {FACE_DEFS[vf]['name']}  |  Top: {FACE_DEFS[vt]['name']}")
 
-        self.canvas.delete("all")
-        w = self.canvas.winfo_width()
-        h = self.canvas.winfo_height()
+        # Render Main View (Right)
+        self._render_single_cube(self.main_canvas, self.rot_matrix, title="MAIN VIEW" if self.rear_split_var.get() > 0 else None)
+
+        # Render Rear View (Left — exact remaining 3 faces via 180° Y rotation)
+        if self.rear_split_var.get() > 0:
+            rear_matrix = mat_mul(rot_y(math.pi), self.rot_matrix)
+            self._render_single_cube(self.rear_canvas, rear_matrix, title="REAR VIEW (Opposite 3 Faces)")
+
+    def _render_single_cube(self, canvas, rot_mat, title=None):
+        canvas.delete("all")
+        w = canvas.winfo_width()
+        h = canvas.winfo_height()
         if w < 20 or h < 20:
             return
 
         cx, cy = w / 2.0, h / 2.0
-        scale = min(w, h) * 0.23 * self.zoom
+        scale = min(w, h) * 0.24 * self.zoom
         cam_pos = (0.0, 0.0, 6.2)
 
         half_cubie = 1.0 / 3.0
         sticker_half = half_cubie - 0.05
 
+        sel_front = self.front_var.get()
+        sel_top = self.top_var.get()
+        v_F = FACE_DEFS[sel_front]["normal"]
+        v_U = FACE_DEFS[sel_top]["normal"]
+        labels_on = self.show_labels_var.get()
+
         anim = self.anim_state
-        draw_faces = []  # (depth_key, base_pts, sticker_info)
+        draw_faces = []
 
         for cubie in self.cube.cubies:
             ix, iy, iz = cubie["pos"]
             center = (ix * 2.0 / 3.0, iy * 2.0 / 3.0, iz * 2.0 / 3.0)
             is_moving = anim is not None and anim["pred"](cubie["pos"])
-
-            if is_moving:
-                c_pos = rotate_axis_angle(center, anim["axis"], anim["current_angle"])
-            else:
-                c_pos = center
+            c_pos = rotate_axis_angle(center, anim["axis"], anim["current_angle"]) if is_moving else center
 
             for norm, (u_vec, v_vec) in CUBIE_BASIS.items():
                 if is_moving:
@@ -1165,25 +1278,23 @@ class RubiksCubeApp:
                 else:
                     fn, fu, fv = norm, u_vec, v_vec
 
-                fn_cam = mat_vec(self.rot_matrix, fn)
+                fn_cam = mat_vec(rot_mat, fn)
                 face_center_cube = vec_add(c_pos, vec_scale(fn, half_cubie))
-                fc_cam = mat_vec(self.rot_matrix, face_center_cube)
+                fc_cam = mat_vec(rot_mat, face_center_cube)
 
                 to_cam = (cam_pos[0] - fc_cam[0], cam_pos[1] - fc_cam[1], cam_pos[2] - fc_cam[2])
                 if vec_dot(fn_cam, to_cam) <= 0:
                     continue
 
-                # Exact Euclidean distance squared from perspective camera (draw farthest first)
                 dist_sq = to_cam[0] ** 2 + to_cam[1] ** 2 + to_cam[2] ** 2
 
-                # Cubie plastic base quad
                 base_2d = []
                 for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
                     p3 = vec_add(
                         face_center_cube,
                         vec_add(vec_scale(fu, su * half_cubie), vec_scale(fv, sv * half_cubie)),
                     )
-                    sx, sy = self._project(mat_vec(self.rot_matrix, p3), cx, cy, scale)
+                    sx, sy = self._project(mat_vec(rot_mat, p3), cx, cy, scale)
                     base_2d.extend([sx, sy])
 
                 sticker_data = None
@@ -1196,59 +1307,70 @@ class RubiksCubeApp:
                             s_center_cube,
                             vec_add(vec_scale(fu, su * sticker_half), vec_scale(fv, sv * sticker_half)),
                         )
-                        sx, sy = self._project(mat_vec(self.rot_matrix, p3), cx, cy, scale)
+                        sx, sy = self._project(mat_vec(rot_mat, p3), cx, cy, scale)
                         s_2d.extend([sx, sy])
-                    tx, ty = self._project(mat_vec(self.rot_matrix, s_center_cube), cx, cy, scale)
+
+                    # Place center letter offset slightly on labeled FRONT/TOP faces so badges don't collide
+                    letter_pos_3d = s_center_cube
+                    if letter and labels_on and not is_moving:
+                        if norm == v_F:
+                            letter_pos_3d = vec_add(s_center_cube, vec_scale(v_U, -0.58))
+                        elif norm == v_U:
+                            letter_pos_3d = vec_add(s_center_cube, vec_scale(v_F, -0.58))
+
+                    tx, ty = self._project(mat_vec(rot_mat, letter_pos_3d), cx, cy, scale)
                     sticker_data = (s_2d, color, letter, (tx, ty))
 
                 draw_faces.append((-dist_sq, base_2d, sticker_data))
 
         draw_faces.sort(key=lambda item: item[0])
 
+        letter_size = max(8, int(scale * 0.085))
         for _, base_2d, sticker_data in draw_faces:
-            self.canvas.create_polygon(base_2d, fill="#11111B", outline="#000000", width=1)
+            canvas.create_polygon(base_2d, fill="#11111B", outline="#000000", width=1)
             if sticker_data is not None:
                 s_2d, color, letter, (tx, ty) = sticker_data
-                self.canvas.create_polygon(s_2d, fill=color, outline="#181926", width=1)
+                canvas.create_polygon(s_2d, fill=color, outline="#181926", width=1)
                 if letter and self.show_letters_var.get():
-                    self._draw_shadow_text(tx, ty, letter, font=("Segoe UI", 12, "bold"))
+                    self._draw_shadow_text(canvas, tx, ty, letter, font=("Segoe UI", letter_size, "bold"))
 
-        # Draw Reference FRONT & TOP Arrows on visible selected faces
-        if self.show_arrows_var.get():
-            sel_front = self.front_var.get()
-            sel_top = self.top_var.get()
-            v_F = FACE_DEFS[sel_front]["normal"]
-            v_U = FACE_DEFS[sel_top]["normal"]
-            v_R = vec_cross(v_U, v_F)
-
-            for f_norm, r_vec, u_vec, lbl, fill in (
-                (v_F, v_R, v_U, "FRONT", "#FFFFFF"),
-                (v_U, v_R, v_F, "TOP",   "#00F5D4"),
+        # Prominent Bold Uppercase FRONT & TOP Badges (No Arrows)
+        if labels_on:
+            badge_font_size = max(10, min(18, int(scale * 0.115)))
+            for f_norm, label_text, accent in (
+                (v_F, "FRONT", "#FFFFFF"),
+                (v_U, "TOP",   "#00F5D4"),
             ):
-                fn_cam = mat_vec(self.rot_matrix, f_norm)
-                to_cam = (cam_pos[0] - fn_cam[0], cam_pos[1] - fn_cam[1], cam_pos[2] - fn_cam[2])
-                if vec_dot(fn_cam, to_cam) > 0:
-                    self._draw_face_arrow(f_norm, r_vec, u_vec, lbl, fill, cx, cy, scale)
+                fn_cam = mat_vec(rot_mat, f_norm)
+                fc_cam = fn_cam
+                to_cam = (cam_pos[0] - fc_cam[0], cam_pos[1] - fc_cam[1], cam_pos[2] - fc_cam[2])
+                if vec_dot(fn_cam, to_cam) > 0.15:
+                    lx, ly = self._project(mat_vec(rot_mat, vec_scale(f_norm, 1.04)), cx, cy, scale)
+                    self._draw_face_badge(
+                        canvas, lx, ly, label_text,
+                        font=("Segoe UI", badge_font_size, "bold"),
+                        fg=accent, border=accent,
+                    )
 
-    def _draw_face_arrow(self, face_normal, right_vec, up_vec, label, fill, cx, cy, scale):
-        pts_2d = []
-        for au, av in ARROW_2D:
-            p3 = vec_add(
-                vec_scale(face_normal, 1.03),
-                vec_add(vec_scale(right_vec, au), vec_scale(up_vec, av)),
+        if title:
+            canvas.create_text(10, 10, text=title, anchor="nw", font=("Segoe UI", 9, "bold"), fill="#9399B2")
+
+    def _draw_face_badge(self, canvas, x, y, text, font, fg="#FFFFFF", border="#FFFFFF"):
+        txt_id = canvas.create_text(x, y, text=text, font=font, fill=fg)
+        bbox = canvas.bbox(txt_id)
+        if bbox:
+            pad_x, pad_y = 8, 3
+            rect_id = canvas.create_rectangle(
+                bbox[0] - pad_x, bbox[1] - pad_y,
+                bbox[2] + pad_x, bbox[3] + pad_y,
+                fill="#11111B", outline=border, width=2,
             )
-            sx, sy = self._project(mat_vec(self.rot_matrix, p3), cx, cy, scale)
-            pts_2d.extend([sx, sy])
-        self.canvas.create_polygon(pts_2d, fill=fill, outline="#000000", width=2)
+            canvas.tag_raise(txt_id, rect_id)
 
-        lbl_3d = vec_add(vec_scale(face_normal, 1.035), vec_scale(up_vec, -0.74))
-        lx, ly = self._project(mat_vec(self.rot_matrix, lbl_3d), cx, cy, scale)
-        self._draw_shadow_text(lx, ly, label, font=("Segoe UI", 11, "bold"), fill=fill)
-
-    def _draw_shadow_text(self, x, y, text, font, fill="#FFFFFF"):
-        self.canvas.create_text(x + 1, y + 1, text=text, font=font, fill="#000000")
-        self.canvas.create_text(x - 1, y - 1, text=text, font=font, fill="#000000")
-        self.canvas.create_text(x, y, text=text, font=font, fill=fill)
+    def _draw_shadow_text(self, canvas, x, y, text, font, fill="#FFFFFF"):
+        canvas.create_text(x + 1, y + 1, text=text, font=font, fill="#000000")
+        canvas.create_text(x - 1, y - 1, text=text, font=font, fill="#000000")
+        canvas.create_text(x, y, text=text, font=font, fill=fill)
 
 
 if __name__ == "__main__":
