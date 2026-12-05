@@ -4,7 +4,6 @@ import json
 import math
 import os
 import platform
-import random
 import re
 import shutil
 import sys
@@ -36,7 +35,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "6.4"
+APP_VERSION = "6.5"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -85,44 +84,72 @@ NXN_TOKEN_GROUP_REGEX = re.compile(rf"(?:{NXN_MOVE_PAT})+")
 
 BUILTIN_SCHEMES = {
     "Classic Light": {
-        "mode": "light", "bg": "#ECEFF4", "panel": "#F7F9FC", "fg": "#1B1E28",
+        "bg": "#ECEFF4", "panel": "#F7F9FC", "fg": "#1B1E28",
         "input_bg": "#FFFFFF", "input_fg": "#11131A", "border": "#C5CCD6", "accent": "#2563EB",
     },
     "Classic Dark": {
-        "mode": "dark", "bg": "#161822", "panel": "#1F2230", "fg": "#E6EAF2",
+        "bg": "#161822", "panel": "#1F2230", "fg": "#E6EAF2",
         "input_bg": "#272B3B", "input_fg": "#F5F7FC", "border": "#3A4058", "accent": "#60A5FA",
     },
     "Obsidian High-Contrast": {
-        "mode": "dark", "bg": "#0D0E12", "panel": "#16181F", "fg": "#F8FAFC",
+        "bg": "#0D0E12", "panel": "#16181F", "fg": "#F8FAFC",
         "input_bg": "#1E212B", "input_fg": "#FFFFFF", "border": "#475569", "accent": "#38BDF8",
     },
     "Warm Paper": {
-        "mode": "light", "bg": "#D9C3A5", "panel": "#E4D2B9", "fg": "#2C1D11",
+        "bg": "#D9C3A5", "panel": "#E4D2B9", "fg": "#2C1D11",
         "input_bg": "#EDE0CC", "input_fg": "#22150B", "border": "#AD8F69", "accent": "#8B4E24",
     },
     "Desert": {
-        "mode": "light", "bg": "#E7D5AE", "panel": "#EFE1C1", "fg": "#362516",
+        "bg": "#E7D5AE", "panel": "#EFE1C1", "fg": "#362516",
         "input_bg": "#F5EBD3", "input_fg": "#281A0D", "border": "#BE9F6B", "accent": "#B8522D",
     },
     "Beach": {
-        "mode": "light", "bg": "#F3E6AE", "panel": "#F7EDC1", "fg": "#10374F",
+        "bg": "#F3E6AE", "panel": "#F7EDC1", "fg": "#10374F",
         "input_bg": "#FAF3D4", "input_fg": "#0B283A", "border": "#CBB976", "accent": "#008B9A",
     },
     "Sky Daydream": {
-        "mode": "light", "bg": "#A6CEEE", "panel": "#BCDCF5", "fg": "#0D2740",
+        "bg": "#A6CEEE", "panel": "#BCDCF5", "fg": "#0D2740",
         "input_bg": "#D1E8FA", "input_fg": "#091E33", "border": "#6EA3CE", "accent": "#155FA0",
     },
     "Mocha": {
-        "mode": "dark", "bg": "#241A15", "panel": "#31241E", "fg": "#F3E6D8",
+        "bg": "#241A15", "panel": "#31241E", "fg": "#F3E6D8",
         "input_bg": "#3E2E26", "input_fg": "#FFF7EE", "border": "#6F5243", "accent": "#D49B6A",
     },
     "Wilderness": {
-        "mode": "dark", "bg": "#132219", "panel": "#1B3024", "fg": "#E6EFE7",
+        "bg": "#132219", "panel": "#1B3024", "fg": "#E6EFE7",
         "input_bg": "#233C2E", "input_fg": "#F4FAF5", "border": "#456B54", "accent": "#6BCB77",
     },
     "Evening": {
-        "mode": "dark", "bg": "#1D172B", "panel": "#28203B", "fg": "#EFE9FA",
+        "bg": "#1D172B", "panel": "#28203B", "fg": "#EFE9FA",
         "input_bg": "#33294B", "input_fg": "#FAF7FF", "border": "#5A4A80", "accent": "#F49D6E",
+    },
+    "Bubblegum": {
+        "bg": "#FBCFE8", "panel": "#FCE7F3", "fg": "#500724",
+        "input_bg": "#FFF5FA", "input_fg": "#3B071C", "border": "#F472B6", "accent": "#DB2777",
+    },
+    "Retro Synthwave": {
+        "bg": "#120924", "panel": "#1C1033", "fg": "#F5F3FF",
+        "input_bg": "#281748", "input_fg": "#FFFFFF", "border": "#7C3AED", "accent": "#F43F5E",
+    },
+    "Hacker Terminal": {
+        "bg": "#050A05", "panel": "#0B140C", "fg": "#86EFAC",
+        "input_bg": "#101E12", "input_fg": "#BBF7D0", "border": "#166534", "accent": "#22C55E",
+    },
+    "Mint Cream": {
+        "bg": "#D1FAE5", "panel": "#ECFDF5", "fg": "#064E3B",
+        "input_bg": "#F6FFFA", "input_fg": "#022C22", "border": "#6EE7B7", "accent": "#059669",
+    },
+    "Lavender Haze": {
+        "bg": "#E9D5FF", "panel": "#F3E8FF", "fg": "#3B0764",
+        "input_bg": "#FAF5FF", "input_fg": "#2E054E", "border": "#C084FC", "accent": "#7C3AED",
+    },
+    "Crimson": {
+        "bg": "#1B0B0E", "panel": "#291116", "fg": "#FFF1F2",
+        "input_bg": "#38181F", "input_fg": "#FFFFFF", "border": "#881337", "accent": "#E11D48",
+    },
+    "Nordic Frost": {
+        "bg": "#2E3440", "panel": "#3B4252", "fg": "#ECEFF4",
+        "input_bg": "#434C5E", "input_fg": "#F8FAFC", "border": "#4C566A", "accent": "#88C0D0",
     },
 }
 
@@ -333,7 +360,7 @@ PLL_SETS = {
 
 
 # ==============================================================================
-# Window Centering & 3D Math Helpers
+# Window Centering, Colour Contrast & 3D Math Helpers
 # ==============================================================================
 
 def center_window_on_parent(win, parent, width=None, height=None):
@@ -352,6 +379,23 @@ def center_window_on_parent(win, parent, width=None, height=None):
     x = max(10, min(x, sw - ww - 10))
     y = max(10, min(y, sh - wh - 30))
     win.geometry(f"{ww}x{wh}+{x}+{y}")
+
+def hex_to_rgb(h):
+    h = h.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    try:
+        return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+    except Exception:
+        return (200, 200, 200)
+
+def is_color_dark(hex_col):
+    r, g, b = hex_to_rgb(hex_col)
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    return lum < 0.52
+
+def contrast_fg(bg_hex):
+    return "#FFFFFF" if is_color_dark(bg_hex) else "#11111B"
 
 def vec_dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -430,15 +474,6 @@ def rotate_int_90(v, axis, cw_quarters):
         cr = vec_cross(axis, res)
         res = (axis[0] * d - cr[0], axis[1] * d - cr[1], axis[2] * d - cr[2])
     return res
-
-def hex_to_rgb(h):
-    h = h.lstrip("#")
-    if len(h) == 3:
-        h = "".join(c * 2 for c in h)
-    try:
-        return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
-    except Exception:
-        return (200, 200, 200)
 
 def orientation_basis(front_face, top_face):
     v_F = FACE_DEFS[front_face]["normal"]
@@ -1713,7 +1748,7 @@ class AboutDialog(tk.Toplevel):
 
 HELP_CONTROLS = """
 MAIN CUBE MOUSE ROTATION (1-Axis Lock + Snap on Release)
-Each left-click drag on the Main Cube (left 75%) locks onto a single axis (X, Y, or Z), turns continuously while held, and smoothly finishes to the nearest 90° face when released:
+Each left-click drag on the Main Cube locks onto a single axis (X, Y, or Z), turns continuously while held, and smoothly finishes to the nearest 90° face when released:
 • Drag Left / Right across the cube -> Rotates around Y-axis (horizontal spin).
 • Drag Up / Down on the LEFT half -> Rotates around X-axis (tilt forward / back).
 • Drag Up / Down on the RIGHT half -> Rotates around Z-axis (clockwise / counter-clockwise roll).
@@ -1742,7 +1777,7 @@ HELP_NOTATION = """
 
 HELP_OUTPUTS = """
 ORIGINAL POSITION vs TRANSLATED POSITION
-• Original Position (and the Original Position cube on the right 25%) defines the starting orientation for your Original Algorithm. Changing it only updates the right-side cube and recalculates translations—it does not rotate the Main Cube.
+• Original Position (and the Original Position cube on the right) defines the starting orientation for your Original Algorithm. Changing it only updates the right-side cube and recalculates translations—it does not rotate the Main Cube.
 • Rotating the Main Cube selects the Translated Position. As Current View updates during rotation, Translated Position and Translated Algorithms update live.
 • Output transformations under Translated Algorithms:
   1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.
@@ -1758,8 +1793,8 @@ LIBRARY & PLAYBACK FILES
 """
 
 HELP_SKINS = """
-UI THEME & CUSTOM CUBE SKINS (Appearance Menu)
-• Appearance -> UI Theme lets you switch between 10 built-in preset colour themes.
+APPEARANCE MENU (17 Themes + Cube Skins)
+• Select any of the 17 built-in colour themes directly under the Appearance menu (including Bubblegum, Mocha, Wilderness, Evening, Retro Synthwave, Hacker Terminal, Mint Cream, Lavender Haze, Crimson, Nordic Frost, and more).
 • Appearance -> Cube Skins & GIFs... (requires Pillow) lets you apply custom images or animated GIFs to any face of the Main Cube.
 • Supported file types: .jpg, .jpeg, .png, .gif (static & animated), .webp, .bmp.
 • Formats can be mixed freely across sides (e.g., White.jpg, Yellow.gif, Green.png).
@@ -1909,7 +1944,7 @@ class RubiksCubeApp:
         self._gif_tick_loop()
 
     # --------------------------------------------------------------------------
-    # Settings, UI Themes & Persistence
+    # Settings, Themes & Persistence
     # --------------------------------------------------------------------------
 
     def _default_settings(self):
@@ -2111,7 +2146,7 @@ class RubiksCubeApp:
         except Exception as exc:
             messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{exc}")
 
-    # --- UI Themes & Fixed 10pt Fonts ---
+    # --- UI Themes (Brightness-Based Contrast) & Fixed 10pt Fonts ---
     def get_active_scheme(self):
         return BUILTIN_SCHEMES.get(self.theme_var.get(), BUILTIN_SCHEMES[DEFAULT_THEME])
 
@@ -2169,11 +2204,15 @@ class RubiksCubeApp:
         in_fg = sc["input_fg"]
         border = sc["border"]
         accent = sc["accent"]
-        is_dark = sc.get("mode", "dark") == "dark"
+
+        dark_bg = is_color_dark(bg)
+        dark_panel = is_color_dark(panel)
+        dark_in = is_color_dark(in_bg)
+        accent_fg = contrast_fg(accent)
 
         self.active_theme = sc
         self.root.configure(bg=bg)
-        set_windows_titlebar_dark(self.root, is_dark)
+        set_windows_titlebar_dark(self.root, dark_bg)
 
         st.configure(".", background=bg, foreground=fg, bordercolor=border, troughcolor=panel, focuscolor=accent)
         st.configure("TFrame", background=bg)
@@ -2182,7 +2221,11 @@ class RubiksCubeApp:
         st.configure("TLabelframe", background=panel, foreground=fg, bordercolor=border, relief="solid", borderwidth=1)
         st.configure("TLabelframe.Label", background=panel, foreground=accent)
         st.configure("TButton", background=panel, foreground=fg, bordercolor=border, padding=(6, 3))
-        st.map("TButton", background=[("active", accent), ("pressed", accent)], foreground=[("active", "#FFFFFF")])
+        st.map(
+            "TButton",
+            background=[("active", accent), ("pressed", accent)],
+            foreground=[("disabled", border), ("active", accent_fg), ("pressed", accent_fg)],
+        )
         st.configure("TMenubutton", background=in_bg, foreground=in_fg, bordercolor=border, padding=(6, 4))
         st.map("TMenubutton", background=[("active", panel)])
         st.configure("TEntry", fieldbackground=in_bg, foreground=in_fg, insertcolor=in_fg, bordercolor=border)
@@ -2192,15 +2235,17 @@ class RubiksCubeApp:
         st.map("TCheckbutton", background=[("active", panel)])
         st.configure("TRadiobutton", background=panel, foreground=fg)
         st.configure("TScale", background=panel, troughcolor=bg)
+        st.configure("TScrollbar", background=panel, troughcolor=bg, bordercolor=border, arrowcolor=fg)
+        st.map("TScrollbar", background=[("active", accent), ("pressed", accent)])
         st.configure("TNotebook", background=bg, bordercolor=border)
         st.configure("TNotebook.Tab", background=panel, foreground=fg, padding=(10, 4))
-        st.map("TNotebook.Tab", background=[("selected", accent)], foreground=[("selected", "#FFFFFF")])
+        st.map("TNotebook.Tab", background=[("selected", accent)], foreground=[("selected", accent_fg)])
         st.configure("Treeview", background=in_bg, fieldbackground=in_bg, foreground=in_fg, bordercolor=border)
         st.configure("Treeview.Heading", background=panel, foreground=fg)
 
         if hasattr(self, "viewport_frame"):
             self.viewport_frame.configure(bg=border)
-            self.main_canvas.configure(bg=panel if not is_dark else "#151722")
+            self.main_canvas.configure(bg=panel)
         if hasattr(self, "right_canvas"):
             self.right_canvas.configure(bg=bg)
 
@@ -2215,14 +2260,17 @@ class RubiksCubeApp:
             tw.configure(
                 bg=in_bg, fg=in_fg, insertbackground=in_fg,
                 highlightbackground=border, highlightcolor=accent,
-                selectbackground=accent, selectforeground="#FFFFFF",
+                selectbackground=accent, selectforeground=accent_fg,
             )
 
         if hasattr(self, "token_text"):
-            done_fg = "#15803D" if not is_dark else "#4ADE80"
+            done_fg = "#4ADE80" if dark_in else "#15803D"
             self.token_text.tag_configure("done", foreground=done_fg)
-            self.token_text.tag_configure("current", background=accent, foreground="#FFFFFF")
+            self.token_text.tag_configure("current", background=accent, foreground=accent_fg)
             self.token_text.tag_configure("todo", foreground=in_fg)
+
+        if hasattr(self, "warn_lbl"):
+            self.warn_lbl.configure(background=panel, foreground="#F87171" if dark_panel else "#DC2626")
 
         if hasattr(self, "themed_labels"):
             for lbl in self.themed_labels:
@@ -2268,7 +2316,6 @@ class RubiksCubeApp:
         puzzle_menu.add_separator()
         puzzle_menu.add_command(label="Reset Cube to Solved (R)", command=self._reset_cube_playback)
         puzzle_menu.add_command(label="Apply Inverse Setup (Play Solves Cube)", command=self._apply_inverse_setup)
-        puzzle_menu.add_command(label="Generate Random Scramble", command=self._generate_random_scramble)
         menubar.add_cascade(label="Puzzle", menu=puzzle_menu)
 
         # VIEW
@@ -2298,17 +2345,15 @@ class RubiksCubeApp:
         view_menu.add_checkbutton(label="Show Playback Controls", variable=self.show_playback_var, command=self._toggle_playback_panel)
         menubar.add_cascade(label="View", menu=view_menu)
 
-        # APPEARANCE (UI Theme + Skins)
+        # APPEARANCE (17 Themes Directly + Skins)
         self.appearance_menu = tk.Menu(menubar, tearoff=0, postcommand=self._update_appearance_menu_state)
-        theme_sub = tk.Menu(self.appearance_menu, tearoff=0)
         for name in BUILTIN_SCHEMES:
-            theme_sub.add_radiobutton(
+            self.appearance_menu.add_radiobutton(
                 label=name,
                 variable=self.theme_var,
                 value=name,
                 command=lambda n=name: self._set_theme(n),
             )
-        self.appearance_menu.add_cascade(label="UI Theme", menu=theme_sub)
         self.appearance_menu.add_separator()
         self.appearance_menu.add_command(label="Cube Skins & GIFs...", command=self._open_skins)
         self.appearance_menu.add_command(label="Load Skin Folder...", command=lambda: self.load_skin_folder_prompt(self.root))
@@ -3107,7 +3152,7 @@ class RubiksCubeApp:
         self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # Puzzle Switching, Scrambles & Inverse Setup
+    # Puzzle Switching & Inverse Setup
     # --------------------------------------------------------------------------
 
     def _on_puzzle_changed(self):
@@ -3129,25 +3174,6 @@ class RubiksCubeApp:
         self.play_step = 0
         self._update_token_display()
         self._render_cubes()
-
-    def _generate_random_scramble(self):
-        self.play_timestamps = []
-        n = int(self.puzzle_var.get()[0])
-        faces = ["R", "L", "U", "D", "F", "B"]
-        if n >= 4:
-            faces += ["Rw", "Uw", "Fw"]
-        if n >= 6:
-            faces += ["3Rw", "3Uw", "3Fw"]
-        mods = ["", "'", "2"]
-        length = {2: 11, 3: 20, 4: 40, 5: 60, 6: 80, 7: 100}.get(n, 20)
-        seq, prev = [], ""
-        for _ in range(length):
-            f = random.choice([x for x in faces if x[0] != prev])
-            prev = f[0]
-            seq.append(f + random.choice(mods))
-        chunked = "\n".join(" ".join(seq[i:i+5]) for i in range(0, len(seq), 5))
-        self._set_alg_input_text(chunked)
-        self._update_outputs(reset_cube=True)
 
     # --------------------------------------------------------------------------
     # Cube View Settings, Original Position & Live Translated Position
@@ -3573,7 +3599,7 @@ class RubiksCubeApp:
         self.root.after(interval_ms, self._gif_tick_loop)
 
     # --------------------------------------------------------------------------
-    # Shared-Canvas Rendering (Main Cube Left 75%, Original Position Right 25%)
+    # Shared-Canvas Rendering (Main Cube Left, Original Position Centered Right)
     # --------------------------------------------------------------------------
 
     def _schedule_render(self):
@@ -3608,14 +3634,15 @@ class RubiksCubeApp:
             return
 
         main_w = w * (1.0 - REF_SPLIT_PCT / 100.0)
-        ref_w = w * (REF_SPLIT_PCT / 100.0)
-
         base_factor = (0.28 if self.projection == "iso" else 0.25) * ZOOM_MULT
         main_cx, main_cy = main_w / 2.0, h / 2.0
         main_scale = min(main_w, h) * base_factor
 
-        ref_cx, ref_cy = main_w + ref_w / 2.0, h / 2.0
-        ref_scale = min(ref_w, h) * base_factor
+        main_right_est = main_cx + main_scale * 1.15
+        avail_right_w = max(80.0, w - main_right_est)
+        ref_cx = (main_right_est + w) / 2.0
+        ref_cy = h / 2.0
+        ref_scale = min(avail_right_w * 0.68, h) * base_factor
 
         orig_f = self.orig_front_var.get()
         orig_t = self.orig_top_var.get()
@@ -3691,12 +3718,13 @@ class RubiksCubeApp:
             if sticker is not None:
                 ref_ys.extend(py for _, py in sticker[0])
         ref_top_y = min(ref_ys) if ref_ys else (ref_cy - ref_scale)
-        label_y = max(14, ref_top_y - 18)
+        label_y = max(24, ref_top_y - 44)
+        title_sz = min(24, max(14, int(avail_right_w / 14)))
         sc = self.get_active_scheme()
         canvas.create_text(
             ref_cx, label_y,
             text="Original Position",
-            font=("Segoe UI", 12, "bold"),
+            font=("Segoe UI", title_sz, "bold"),
             fill=sc["fg"],
         )
 
