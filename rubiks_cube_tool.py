@@ -11,6 +11,7 @@ import shutil
 import sys
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
 
@@ -28,7 +29,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 Super Ultra Plus"
-APP_VERSION = "5.2"
+APP_VERSION = "5.3"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -133,8 +134,7 @@ BUILTIN_SCHEMES = {
     },
 }
 
-UI_FONT_CHOICES = ["Segoe UI", "Arial", "Calibri", "Verdana", "Tahoma"]
-MONO_FONT_CHOICES = ["Consolas", "Courier New", "Cascadia Mono", "Lucida Console"]
+FONT_SIZES = [7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24]
 
 # Built-in Locked Basics
 BUILTIN_BASICS = [
@@ -347,7 +347,7 @@ PLL_SETS = {
 
 
 # ==============================================================================
-# Window Centering & Pure-Python Math Helpers
+# Window Centering, Font & Pure-Python Math Helpers
 # ==============================================================================
 
 def center_window_on_parent(win, parent, width=None, height=None):
@@ -366,6 +366,19 @@ def center_window_on_parent(win, parent, width=None, height=None):
     x = max(10, min(x, sw - ww - 10))
     y = max(10, min(y, sh - wh - 30))
     win.geometry(f"{ww}x{wh}+{x}+{y}")
+
+def build_font_tuple(family, size, bold=False, italic=False, underline=False, overstrike=False, size_delta=0):
+    sz = max(7, min(28, int(size) + size_delta))
+    mods = []
+    if bold:
+        mods.append("bold")
+    if italic:
+        mods.append("italic")
+    if underline:
+        mods.append("underline")
+    if overstrike:
+        mods.append("overstrike")
+    return (family, sz, *mods) if mods else (family, sz)
 
 def vec_dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -999,6 +1012,289 @@ class SkinManager:
         y0, y1 = int(round(row * sh / n)), int(round((row + 1) * sh / n))
         return img.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
 
+
+# ==============================================================================
+# Fancy Font & Text Styling Popup Window (UI Font & Algorithm Font)
+# ==============================================================================
+
+class FontDialog(tk.Toplevel):
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.title("Fonts & Text Styling")
+        self.transient(parent)
+        self.grab_set()
+        self.app = app
+        self.sc = app.get_active_scheme()
+        self.configure(bg=self.sc["bg"])
+
+        self._orig_snapshot = {
+            k: app.settings[k]
+            for k in (
+                "ui_font", "ui_size", "ui_bold", "ui_italic", "ui_underline", "ui_overstrike",
+                "mono_font", "mono_size", "mono_bold", "mono_italic", "mono_underline", "mono_overstrike",
+            )
+        }
+        self._all_families = sorted(
+            {f for f in tkfont.families(self) if f and not f.startswith("@")},
+            key=str.lower,
+        )
+        self._tab_state = {}
+
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        nb = ttk.Notebook(outer)
+        nb.pack(fill=tk.BOTH, expand=True)
+
+        ui_tab = ttk.Frame(nb, padding=10)
+        alg_tab = ttk.Frame(nb, padding=10)
+        nb.add(ui_tab, text="UI Font (Menus, Labels & Buttons)")
+        nb.add(alg_tab, text="Algorithm Font (Notation, Playback & Outputs)")
+
+        self._build_font_tab(
+            ui_tab, "ui",
+            sample_text="Front: Green (F)  |  Top: White (U)  •  1. Puzzle & Reference",
+        )
+        self._build_font_tab(
+            alg_tab, "mono",
+            sample_text="R U R' U'  R' F R2 U' R' U' R U R' F'  •  M2 U M2 U2 M2 U M2",
+        )
+
+        btns = ttk.Frame(outer, padding=(0, 10, 0, 0))
+        btns.pack(fill=tk.X)
+        ttk.Button(btns, text="Reset Defaults", command=self._reset_defaults).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Cancel", command=self._on_cancel).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="OK", command=self._on_ok).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Apply Live", command=self._apply_live).pack(side=tk.RIGHT)
+
+        center_window_on_parent(self, app.root, 680, 520)
+
+    def _build_font_tab(self, parent, prefix, sample_text):
+        s = self.app.settings
+        sc = self.sc
+
+        family_var = tk.StringVar(value=s[f"{prefix}_font"])
+        size_var = tk.IntVar(value=int(s[f"{prefix}_size"]))
+        bold_var = tk.BooleanVar(value=bool(s[f"{prefix}_bold"]))
+        italic_var = tk.BooleanVar(value=bool(s[f"{prefix}_italic"]))
+        under_var = tk.BooleanVar(value=bool(s[f"{prefix}_underline"]))
+        over_var = tk.BooleanVar(value=bool(s[f"{prefix}_overstrike"]))
+        filter_var = tk.StringVar()
+        mono_only_var = tk.BooleanVar(value=False)
+
+        # Search + Filter Bar
+        top = ttk.Frame(parent)
+        top.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(top, text="Search Font:").pack(side=tk.LEFT)
+        search_ent = ttk.Entry(top, textvariable=filter_var, width=24)
+        search_ent.pack(side=tk.LEFT, padx=(6, 12))
+        ttk.Checkbutton(
+            top,
+            text="Monospace Only",
+            variable=mono_only_var,
+            command=lambda p=prefix: self._populate_family_list(p),
+        ).pack(side=tk.LEFT)
+
+        # Main 3-Column Selector
+        mid = ttk.Frame(parent)
+        mid.pack(fill=tk.BOTH, expand=True)
+
+        # Col 1: Font Family Listbox
+        fam_frame = ttk.LabelFrame(mid, text="Font Family", padding=6)
+        fam_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        fam_scroll = ttk.Scrollbar(fam_frame, orient=tk.VERTICAL)
+        fam_lb = tk.Listbox(
+            fam_frame, exportselection=False, yscrollcommand=fam_scroll.set,
+            bg=sc["input_bg"], fg=sc["input_fg"],
+            selectbackground=sc["accent"], selectforeground="#FFFFFF",
+            highlightbackground=sc["border"], relief=tk.SOLID, bd=1,
+        )
+        fam_scroll.config(command=fam_lb.yview)
+        fam_lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        fam_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Col 2: Size Spinbox + Preset Listbox
+        sz_frame = ttk.LabelFrame(mid, text="Size", padding=6)
+        sz_frame.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
+        sz_spin = ttk.Spinbox(sz_frame, from_=7, to=28, textvariable=size_var, width=6, command=lambda p=prefix: self._update_preview(p))
+        sz_spin.pack(fill=tk.X, pady=(0, 6))
+        sz_spin.bind("<Return>", lambda _e, p=prefix: self._update_preview(p))
+        sz_spin.bind("<FocusOut>", lambda _e, p=prefix: self._update_preview(p))
+
+        sz_scroll = ttk.Scrollbar(sz_frame, orient=tk.VERTICAL)
+        sz_lb = tk.Listbox(
+            sz_frame, width=6, exportselection=False, yscrollcommand=sz_scroll.set,
+            bg=sc["input_bg"], fg=sc["input_fg"],
+            selectbackground=sc["accent"], selectforeground="#FFFFFF",
+            highlightbackground=sc["border"], relief=tk.SOLID, bd=1,
+        )
+        sz_scroll.config(command=sz_lb.yview)
+        for sz in FONT_SIZES:
+            sz_lb.insert(tk.END, str(sz))
+        sz_lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sz_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Col 3: Style & Effects
+        eff_frame = ttk.LabelFrame(mid, text="Style & Effects", padding=8)
+        eff_frame.pack(side=tk.LEFT, fill=tk.Y)
+        for text, var in [
+            ("Bold", bold_var),
+            ("Italic", italic_var),
+            ("Underline", under_var),
+            ("Strikethrough (Overstrike)", over_var),
+        ]:
+            ttk.Checkbutton(
+                eff_frame, text=text, variable=var,
+                command=lambda p=prefix: self._update_preview(p),
+            ).pack(anchor="w", pady=4)
+
+        # Live Sample Preview
+        prev_frame = ttk.LabelFrame(parent, text="Live Sample Preview", padding=8)
+        prev_frame.pack(fill=tk.X, pady=(8, 0))
+        prev_lbl = tk.Label(
+            prev_frame, text=sample_text, height=2, anchor="w", padx=8, pady=6,
+            bg=sc["input_bg"], fg=sc["input_fg"],
+            highlightbackground=sc["border"], highlightthickness=1,
+        )
+        prev_lbl.pack(fill=tk.X)
+
+        self._tab_state[prefix] = {
+            "family": family_var, "size": size_var,
+            "bold": bold_var, "italic": italic_var,
+            "underline": under_var, "overstrike": over_var,
+            "filter": filter_var, "mono_only": mono_only_var,
+            "fam_lb": fam_lb, "sz_lb": sz_lb, "prev_lbl": prev_lbl,
+            "visible_families": [],
+        }
+
+        fam_lb.bind("<<ListboxSelect>>", lambda _e, p=prefix: self._on_family_select(p))
+        sz_lb.bind("<<ListboxSelect>>", lambda _e, p=prefix: self._on_size_select(p))
+        filter_var.trace_add("write", lambda *_a, p=prefix: self._populate_family_list(p))
+
+        self._populate_family_list(prefix)
+        self._sync_size_listbox(prefix)
+        self._update_preview(prefix)
+
+    def _get_fixed_fonts(self):
+        cache = getattr(self.app, "_fixed_fonts_cache", None)
+        if cache is None:
+            fixed = set()
+            for fam in self._all_families:
+                try:
+                    if tkfont.Font(self, family=fam, size=10).metrics("fixed"):
+                        fixed.add(fam)
+                except Exception:
+                    pass
+            self.app._fixed_fonts_cache = fixed
+            cache = fixed
+        return cache
+
+    def _populate_family_list(self, prefix):
+        st = self._tab_state[prefix]
+        query = st["filter"].get().strip().lower()
+        mono_only = st["mono_only"].get()
+        fixed_set = self._get_fixed_fonts() if mono_only else None
+
+        vis = [
+            fam for fam in self._all_families
+            if (not query or query in fam.lower()) and (not mono_only or fam in fixed_set)
+        ]
+        st["visible_families"] = vis
+        lb = st["fam_lb"]
+        lb.delete(0, tk.END)
+        for fam in vis:
+            lb.insert(tk.END, fam)
+
+        cur = st["family"].get()
+        if cur in vis:
+            idx = vis.index(cur)
+            lb.selection_set(idx)
+            lb.see(idx)
+
+    def _sync_size_listbox(self, prefix):
+        st = self._tab_state[prefix]
+        lb = st["sz_lb"]
+        lb.selection_clear(0, tk.END)
+        try:
+            cur = int(st["size"].get())
+        except Exception:
+            cur = 9
+        if cur in FONT_SIZES:
+            idx = FONT_SIZES.index(cur)
+            lb.selection_set(idx)
+            lb.see(idx)
+
+    def _on_family_select(self, prefix):
+        st = self._tab_state[prefix]
+        sel = st["fam_lb"].curselection()
+        if sel:
+            st["family"].set(st["visible_families"][sel[0]])
+            self._update_preview(prefix)
+
+    def _on_size_select(self, prefix):
+        st = self._tab_state[prefix]
+        sel = st["sz_lb"].curselection()
+        if sel:
+            st["size"].set(FONT_SIZES[sel[0]])
+            self._update_preview(prefix)
+
+    def _update_preview(self, prefix):
+        st = self._tab_state[prefix]
+        try:
+            sz = max(7, min(28, int(st["size"].get())))
+        except Exception:
+            sz = 9
+        self._sync_size_listbox(prefix)
+        fnt = build_font_tuple(
+            st["family"].get(), sz,
+            st["bold"].get(), st["italic"].get(),
+            st["underline"].get(), st["overstrike"].get(),
+        )
+        st["prev_lbl"].configure(font=fnt)
+
+    def _write_to_settings(self):
+        s = self.app.settings
+        for prefix in ("ui", "mono"):
+            st = self._tab_state[prefix]
+            try:
+                sz = max(7, min(28, int(st["size"].get())))
+            except Exception:
+                sz = 9
+            s[f"{prefix}_font"] = st["family"].get()
+            s[f"{prefix}_size"] = sz
+            s[f"{prefix}_bold"] = st["bold"].get()
+            s[f"{prefix}_italic"] = st["italic"].get()
+            s[f"{prefix}_underline"] = st["underline"].get()
+            s[f"{prefix}_overstrike"] = st["overstrike"].get()
+
+    def _apply_live(self):
+        self._write_to_settings()
+        self.app._apply_text_fonts()
+
+    def _reset_defaults(self):
+        defaults = {"ui": ("Segoe UI", 9), "mono": ("Consolas", 9)}
+        for prefix, (fam, sz) in defaults.items():
+            st = self._tab_state[prefix]
+            st["family"].set(fam if fam in self._all_families else (self._all_families[0] if self._all_families else fam))
+            st["size"].set(sz)
+            st["bold"].set(False)
+            st["italic"].set(False)
+            st["underline"].set(False)
+            st["overstrike"].set(False)
+            st["filter"].set("")
+            st["mono_only"].set(False)
+            self._populate_family_list(prefix)
+            self._update_preview(prefix)
+        self._apply_live()
+
+    def _on_ok(self):
+        self._apply_live()
+        self.destroy()
+
+    def _on_cancel(self):
+        self.app.settings.update(self._orig_snapshot)
+        self.app._apply_text_fonts()
+        self.destroy()
 
 # ==============================================================================
 # Upgraded Color Picker Dialog (Cached SV Gradient, 16 Swatches, 8 Custom Slots)
@@ -2071,7 +2367,7 @@ VIEW SPLIT SLIDER & WORKSPACE LAYOUT
 • Drag the top View Split slider in 5% steps from 0% (Rear View hidden) up to 60%.
 • The left Rear View always shows the exact 3 opposite faces hidden from the Main View.
 • View -> Controls on Left Side moves the control panel to the left side of the window.
-• View -> Text Size scales UI & algorithm fonts (-2 to +2 steps around Default).
+• View -> Fonts & Text Styling... opens the full font picker (font family, size, Bold, Italic, Underline, Strikethrough) for both UI and Algorithm text.
 
 KEYBOARD SHORTCUTS
 • Ctrl + D: Toggle Light Mode <-> Dark Mode at all times (assigned under Appearance).
@@ -2177,6 +2473,7 @@ class RubiksCubeApp:
 
         self.active_alg_ref = ("locked", "Basics", "Sexy Move", "R U R' U'")
         self._updating_alg_widget = False
+        self._fixed_fonts_cache = None
 
         self.puzzle_var = tk.StringVar(value=self.settings.get("puzzle", "3x3x3"))
         self.front_var = tk.StringVar(value="F")
@@ -2187,9 +2484,6 @@ class RubiksCubeApp:
         self.split_label_var = tk.StringVar()
 
         self.controls_on_left_var = tk.BooleanVar(value=self.settings.get("controls_on_left", False))
-        self.text_size_step_var = tk.IntVar(value=self.settings.get("text_size_step", 0))
-        self.ui_font_var = tk.StringVar(value=self.settings.get("ui_font", "Segoe UI"))
-        self.mono_font_var = tk.StringVar(value=self.settings.get("mono_font", "Consolas"))
 
         self.light_scheme_menu_var = tk.StringVar(value=self.settings["light_scheme"])
         self.dark_scheme_menu_var = tk.StringVar(value=self.settings["dark_scheme"])
@@ -2282,9 +2576,18 @@ class RubiksCubeApp:
             "puzzle": "3x3x3",
             "rear_split": 30,
             "controls_on_left": False,
-            "text_size_step": 0,
             "ui_font": "Segoe UI",
+            "ui_size": 9,
+            "ui_bold": False,
+            "ui_italic": False,
+            "ui_underline": False,
+            "ui_overstrike": False,
             "mono_font": "Consolas",
+            "mono_size": 9,
+            "mono_bold": False,
+            "mono_italic": False,
+            "mono_underline": False,
+            "mono_overstrike": False,
             "auto_hide_rear_big_gif": True,
             "pause_gifs_on_drag": True,
             "gif_res": 512,
@@ -2316,6 +2619,10 @@ class RubiksCubeApp:
                         d[k].update(v)
                     else:
                         d[k] = v
+                if "text_size_step" in loaded and "ui_size" not in loaded:
+                    step = max(-2, min(2, int(loaded["text_size_step"])))
+                    d["ui_size"] = 9 + step
+                    d["mono_size"] = 9 + step
             except Exception:
                 pass
         return d
@@ -2324,9 +2631,6 @@ class RubiksCubeApp:
         self.settings["puzzle"] = self.puzzle_var.get()
         self.settings["rear_split"] = self.rear_split_var.get()
         self.settings["controls_on_left"] = self.controls_on_left_var.get()
-        self.settings["text_size_step"] = self.text_size_step_var.get()
-        self.settings["ui_font"] = self.ui_font_var.get()
-        self.settings["mono_font"] = self.mono_font_var.get()
         self.settings["output_visible"] = {k: var.get() for k, var in self.output_visible_vars.items()}
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
@@ -2462,7 +2766,7 @@ class RubiksCubeApp:
         except Exception as exc:
             messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{exc}")
 
-    # --- Themes, Fonts & Text Size ---
+    # --- Themes & Fonts ---
     def all_scheme_names(self):
         return list(BUILTIN_SCHEMES.keys()) + list(self.settings.get("custom_schemes", {}).keys())
 
@@ -2496,36 +2800,49 @@ class RubiksCubeApp:
         return "break"
 
     def _apply_text_fonts(self):
-        step = max(-2, min(2, self.text_size_step_var.get()))
-        ui_f = self.ui_font_var.get()
-        mono_f = self.mono_font_var.get()
+        s = self.settings
+        ui_f = s.get("ui_font", "Segoe UI")
+        ui_sz = max(7, min(28, int(s.get("ui_size", 9))))
+        ui_b = bool(s.get("ui_bold", False))
+        ui_i = bool(s.get("ui_italic", False))
+        ui_u = bool(s.get("ui_underline", False))
+        ui_o = bool(s.get("ui_overstrike", False))
 
-        ui_sz = max(7, 9 + step)
-        ui_sm = max(7, 8 + step)
-        mono_sz = max(7, 9 + step)
-        mono_lg = max(8, 10 + step)
+        mono_f = s.get("mono_font", "Consolas")
+        mono_sz = max(7, min(28, int(s.get("mono_size", 9))))
+        mono_b = bool(s.get("mono_bold", False))
+        mono_i = bool(s.get("mono_italic", False))
+        mono_u = bool(s.get("mono_underline", False))
+        mono_o = bool(s.get("mono_overstrike", False))
 
-        self.style.configure(".", font=(ui_f, ui_sz))
-        self.style.configure("TLabel", font=(ui_f, ui_sz))
-        self.style.configure("TButton", font=(ui_f, ui_sz))
-        self.style.configure("TCheckbutton", font=(ui_f, ui_sz))
-        self.style.configure("TRadiobutton", font=(ui_f, ui_sz))
-        self.style.configure("TMenubutton", font=(ui_f, ui_sz))
-        self.style.configure("TLabelframe.Label", font=(ui_f, ui_sz, "bold"))
+        ui_fnt = build_font_tuple(ui_f, ui_sz, ui_b, ui_i, ui_u, ui_o)
+        ui_hdr_fnt = build_font_tuple(ui_f, ui_sz, True, ui_i, ui_u, ui_o)
+        ui_sm_bold = build_font_tuple(ui_f, ui_sz, True, ui_i, ui_u, ui_o, size_delta=-1)
+        mono_fnt = build_font_tuple(mono_f, mono_sz, mono_b, mono_i, mono_u, mono_o)
+        mono_lg_fnt = build_font_tuple(mono_f, mono_sz, True, mono_i, mono_u, mono_o, size_delta=1)
+
+        self.style.configure(".", font=ui_fnt)
+        self.style.configure("TLabel", font=ui_fnt)
+        self.style.configure("TButton", font=ui_fnt)
+        self.style.configure("TCheckbutton", font=ui_fnt)
+        self.style.configure("TRadiobutton", font=ui_fnt)
+        self.style.configure("TMenubutton", font=ui_fnt)
+        self.style.configure("TLabelframe.Label", font=ui_hdr_fnt)
 
         if hasattr(self, "alg_text_widget"):
-            self.alg_text_widget.configure(font=(mono_f, mono_sz))
+            self.alg_text_widget.configure(font=mono_fnt)
         if hasattr(self, "token_text"):
-            self.token_text.configure(font=(mono_f, mono_lg, "bold"))
+            self.token_text.configure(font=mono_lg_fnt)
         for tw in self.output_widgets.values():
-            tw.configure(font=(mono_f, mono_sz))
+            tw.configure(font=mono_fnt)
         for hdr_lbl in self.output_headers.values():
-            hdr_lbl.configure(font=(ui_f, ui_sm, "bold"))
+            hdr_lbl.configure(font=ui_sm_bold)
         if hasattr(self, "name_entry"):
-            self.name_entry.configure(font=(ui_f, ui_sz))
+            self.name_entry.configure(font=ui_fnt)
 
         if hasattr(self, "side_panel_outer"):
-            w = max(300, 336 + step * 24)
+            delta = max(ui_sz, mono_sz) - 9
+            w = max(300, min(520, 336 + delta * 24))
             self.side_panel_outer.configure(width=w)
 
         self.save_settings()
@@ -2670,23 +2987,7 @@ class RubiksCubeApp:
             command=self._apply_workspace_side,
         )
         view_menu.add_separator()
-
-        # Text Size & Fonts
-        size_sub = tk.Menu(view_menu, tearoff=0)
-        for step_val, slbl in [(-2, "Smallest (-2)"), (-1, "Small (-1)"), (0, "Default (0)"), (1, "Large (+1)"), (2, "Largest (+2)")]:
-            size_sub.add_radiobutton(label=slbl, variable=self.text_size_step_var, value=step_val, command=self._apply_text_fonts)
-        view_menu.add_cascade(label="Text Size", menu=size_sub)
-
-        ui_font_sub = tk.Menu(view_menu, tearoff=0)
-        for fn in UI_FONT_CHOICES:
-            ui_font_sub.add_radiobutton(label=fn, variable=self.ui_font_var, value=fn, command=self._apply_text_fonts)
-        view_menu.add_cascade(label="UI Font", menu=ui_font_sub)
-
-        mono_font_sub = tk.Menu(view_menu, tearoff=0)
-        for fn in MONO_FONT_CHOICES:
-            mono_font_sub.add_radiobutton(label=fn, variable=self.mono_font_var, value=fn, command=self._apply_text_fonts)
-        view_menu.add_cascade(label="Algorithm Font", menu=mono_font_sub)
-
+        view_menu.add_command(label="Fonts & Text Styling...", command=self._open_fonts)
         view_menu.add_separator()
         view_menu.add_command(label="Snap 3/4 View", command=lambda: self._snap_view(flat=False))
         view_menu.add_command(label="Snap Flat View", command=lambda: self._snap_view(flat=True))
@@ -3145,7 +3446,7 @@ class RubiksCubeApp:
     def _focus_in_interactive_control(self):
         return isinstance(
             self.root.focus_get(),
-            (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox, tk.Button, ttk.Button, tk.Checkbutton, ttk.Checkbutton, tk.Radiobutton, ttk.Radiobutton),
+            (tk.Entry, ttk.Entry, tk.Text, tk.Combobox, tk.Button, ttk.Button, tk.Checkbutton, ttk.Checkbutton, tk.Radiobutton, ttk.Radiobutton),
         )
 
     def _shortcut_play_pause(self, _e):
@@ -3171,7 +3472,6 @@ class RubiksCubeApp:
     def _rebuild_alg_menu(self):
         self.alg_menu.delete(0, tk.END)
 
-        # 1. Custom
         custom_sub = tk.Menu(self.alg_menu, tearoff=0)
         custom_sub.add_command(label="+ Add Custom Algorithm...", command=lambda: self._start_add_mode("Custom"))
         if self.custom_algs:
@@ -3180,7 +3480,6 @@ class RubiksCubeApp:
                 custom_sub.add_command(label=item["name"], command=lambda i=idx: self._select_alg_entry("custom", i))
         self.alg_menu.add_cascade(label="Custom", menu=custom_sub)
 
-        # 2. Basics
         basics_sub = tk.Menu(self.alg_menu, tearoff=0)
         basics_sub.add_command(label="+ Add Basic Algorithm...", command=lambda: self._start_add_mode("Basics"))
         basics_sub.add_separator()
@@ -3195,7 +3494,6 @@ class RubiksCubeApp:
                 basics_sub.add_command(label=item["name"], command=lambda i=idx: self._select_alg_entry("user_basic", i))
         self.alg_menu.add_cascade(label="Basics", menu=basics_sub)
 
-        # 3. OLL (57) — 2-Look OLL listed first!
         oll_sub = tk.Menu(self.alg_menu, tearoff=0)
         twolook_sub = tk.Menu(oll_sub, tearoff=0)
         for item in TWOLOOK_OLL:
@@ -3212,7 +3510,6 @@ class RubiksCubeApp:
             oll_sub.add_cascade(label=grp_name, menu=grp_sub)
         self.alg_menu.add_cascade(label="OLL (57)", menu=oll_sub)
 
-        # 4. PLL (21)
         pll_sub = tk.Menu(self.alg_menu, tearoff=0)
         for set_name, alg_list in PLL_SETS.items():
             cubist_sub = tk.Menu(pll_sub, tearoff=0)
@@ -3378,6 +3675,9 @@ class RubiksCubeApp:
         dlg = AppearanceDialog(self.root, self)
         self.root.wait_window(dlg)
         self._rebuild_scheme_submenus()
+
+    def _open_fonts(self):
+        FontDialog(self.root, self)
 
     def _open_skins(self):
         SkinsDialog(self.root, self)
@@ -4208,23 +4508,26 @@ class RubiksCubeApp:
                     continue
 
                 dist_sq = to_cam[0] ** 2 + to_cam[1] ** 2 + to_cam[2] ** 2
+                seamless = st is not None and self.skins.face_is_seamless(st["orig_face"])
 
-                base_pts = [
-                    self._project(
-                        (
-                            fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
-                            fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
-                            fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
-                        ),
-                        cx, cy, scale, cam_dist,
-                    )
-                    for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
-                ]
+                if seamless and stickers_only:
+                    base_pts = None
+                else:
+                    base_pts = [
+                        self._project(
+                            (
+                                fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
+                                fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
+                                fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
+                            ),
+                            cx, cy, scale, cam_dist,
+                        )
+                        for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                    ]
 
                 sticker = None
                 if st is not None:
                     orig_f = st["orig_face"]
-                    seamless = self.skins.face_is_seamless(orig_f)
                     pad = 0.0 if seamless else (half_cubie * 0.14)
                     s_half = half_cubie - pad
                     sc_cam = (
