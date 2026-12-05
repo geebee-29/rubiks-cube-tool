@@ -1,3 +1,4 @@
+import asyncio
 import colorsys
 import csv
 import ctypes
@@ -9,11 +10,41 @@ import random
 import re
 import shutil
 import sys
+import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
 from collections import deque
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk as std_ttk
+
+try:
+    import ttkbootstrap as ttkb
+    from ttkbootstrap.constants import *
+    HAS_TTKBOOTSTRAP = False
+    TTKB_VERSION = getattr(ttkb, "__version__", "Installed")
+except ImportError:
+    ttkb = None
+    HAS_TTKBOOTSTRAP = False
+    TTKB_VERSION = "Not Installed"
+
+ttk = ttkb if HAS_TTKBOOTSTRAP else std_ttk
+
+try:
+    import numpy as np
+    HAS_NUMPY = True
+    NUMPY_VERSION = getattr(np, "__version__", "Installed")
+except ImportError:
+    np = None
+    HAS_NUMPY = False
+    NUMPY_VERSION = "Not Installed"
+
+try:
+    from bleak import BleakClient, BleakScanner
+    HAS_BLEAK = True
+except ImportError:
+    BleakClient = None
+    BleakScanner = None
+    HAS_BLEAK = False
 
 try:
     from PIL import Image, ImageChops, ImageDraw, ImageTk
@@ -29,7 +60,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 Super Ultra Plus"
-APP_VERSION = "5.3"
+APP_VERSION = "5.4"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -70,7 +101,6 @@ NXN_MOVE_REGEX = re.compile(r"([2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(2'?|['�
 NXN_TOKEN_GROUP_REGEX = re.compile(rf"(?:{NXN_MOVE_PAT})+")
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
-# 16-Swatch Grid (Neutrals 4, Primary/Secondary 6, Earth/Accents 2, Hue Variations 4)
 SWATCH_16 = [
     ("Black",       "#000000"),
     ("Dark Grey",   "#4B5563"),
@@ -90,7 +120,7 @@ SWATCH_16 = [
     ("Gold",        "#EAB308"),
 ]
 
-# Tuned Color Schemes
+# Built-in Custom Color Schemes
 BUILTIN_SCHEMES = {
     "Classic Light": {
         "mode": "light", "bg": "#ECEFF4", "panel": "#F7F9FC", "fg": "#1B1E28",
@@ -133,6 +163,9 @@ BUILTIN_SCHEMES = {
         "input_bg": "#33294B", "input_fg": "#FAF7FF", "border": "#5A4A80", "accent": "#F49D6E",
     },
 }
+
+TTKB_LIGHT_THEMES = ["cosmo", "flatly", "journal", "litera", "lumen", "minty", "morph", "pulse", "sandstone", "simplex", "united", "yeti"]
+TTKB_DARK_THEMES = ["cyborg", "darkly", "solar", "superhero", "vapor"]
 
 FONT_SIZES = [7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24]
 
@@ -225,8 +258,6 @@ OLL_GROUPS = [
     ]),
 ]
 
-# PLL Sets (AI Searched, J Perm, CubeHead, CubeSkills, Yiheng Wang)
-# All ordered: T, Y, Ua, Ub, H, Z first, then the remaining 15
 PLL_SETS = {
     "AI Searched (Standard)": [
         ("T Perm",  "R U R' U'\nR' F R2 U'\nR' U' R U R' F'"),
@@ -347,8 +378,11 @@ PLL_SETS = {
 
 
 # ==============================================================================
-# Window Centering, Font & Pure-Python Math Helpers
+# Window Centering, Font, Bootstyle & Math Helpers
 # ==============================================================================
+
+def boot_kw(style_str):
+    return {"bootstyle": style_str} if HAS_TTKBOOTSTRAP and style_str else {}
 
 def center_window_on_parent(win, parent, width=None, height=None):
     win.update_idletasks()
@@ -512,6 +546,17 @@ def orientation_basis(front_face, top_face):
     }
 
 def compute_perspective_coeffs(dst_pts, src_pts):
+    if HAS_NUMPY:
+        M = np.zeros((8, 8), dtype=np.float64)
+        b = np.zeros(8, dtype=np.float64)
+        for i, ((x, y), (u, v)) in enumerate(zip(dst_pts, src_pts)):
+            r1, r2 = 2 * i, 2 * i + 1
+            M[r1] = [x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y]
+            b[r1] = float(u)
+            M[r2] = [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y]
+            b[r2] = float(v)
+        return np.linalg.solve(M, b).tolist()
+
     n = 8
     M = []
     for (x, y), (u, v) in zip(dst_pts, src_pts):
@@ -1014,6 +1059,201 @@ class SkinManager:
 
 
 # ==============================================================================
+# Optional BLE Smartcube Scanner & Live Move Streamer (via Bleak)
+# ==============================================================================
+
+class BleSmartCubeDialog(tk.Toplevel):
+    KNOWN_PREFIXES = ("gan", "gi", "gocube", "moyu", "qiyi", "mhc", "xmd", "rubik", "cube")
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.title("Live Bluetooth Smartcube (BLE via Bleak)")
+        self.transient(parent)
+        self.app = app
+        sc = app.get_active_scheme()
+        self.configure(bg=sc["bg"])
+
+        self._devices = []
+        self._stop_event = None
+        self._worker = None
+        self._start_ts = None
+
+        main = ttk.Frame(self, padding=12)
+        main.pack(fill=tk.BOTH, expand=True)
+
+        if not HAS_BLEAK:
+            ttk.Label(
+                main,
+                text="The 'bleak' package is not installed.\nInstall with: py -m pip install bleak\n\nOnce installed, you can scan for BLE smartcubes and stream plaintext/UART moves live.",
+                foreground="#DC2626",
+                wraplength=600,
+            ).pack(anchor="w", pady=(0, 8))
+
+        top = ttk.Frame(main)
+        top.pack(fill=tk.X, pady=(0, 8))
+        self.scan_btn = ttk.Button(top, text="Scan Nearby BLE Cubes (5s)", command=self._start_scan, **boot_kw("primary"))
+        self.scan_btn.pack(side=tk.LEFT)
+        self.conn_btn = ttk.Button(top, text="Connect & Listen", command=self._connect_selected, state=tk.DISABLED, **boot_kw("success"))
+        self.conn_btn.pack(side=tk.LEFT, padx=6)
+        self.disc_btn = ttk.Button(top, text="Disconnect", command=self._disconnect, state=tk.DISABLED, **boot_kw("danger"))
+        self.disc_btn.pack(side=tk.LEFT)
+
+        self.status_var = tk.StringVar(value="Idle — click Scan to search for BLE smartcubes." if HAS_BLEAK else "Bleak not installed.")
+        ttk.Label(top, textvariable=self.status_var).pack(side=tk.RIGHT)
+
+        cols = ("name", "addr", "hint")
+        self.tree = std_ttk.Treeview(main, columns=cols, show="headings", height=7)
+        self.tree.heading("name", text="Device Name")
+        self.tree.heading("addr", text="Address / UUID")
+        self.tree.heading("hint", text="Match")
+        self.tree.column("name", width=220)
+        self.tree.column("addr", width=260)
+        self.tree.column("hint", width=120, anchor="center")
+        self.tree.pack(fill=tk.X, pady=(0, 8))
+        self.tree.bind("<<TreeviewSelect>>", lambda _e: self.conn_btn.config(state=tk.NORMAL if self.tree.selection() and HAS_BLEAK else tk.DISABLED))
+
+        ttk.Label(main, text="Live Packet / Move Stream Log:").pack(anchor="w")
+        self.log_txt = tk.Text(
+            main, height=8, wrap=tk.WORD, font=("Consolas", 9),
+            bg=sc["input_bg"], fg=sc["input_fg"], relief=tk.SOLID, bd=1,
+        )
+        self.log_txt.pack(fill=tk.BOTH, expand=True, pady=(2, 8))
+        self.log_txt.config(state=tk.DISABLED)
+
+        bottom = ttk.Frame(main)
+        bottom.pack(fill=tk.X)
+        ttk.Button(bottom, text="Clear Log", command=self._clear_log).pack(side=tk.LEFT)
+        ttk.Button(bottom, text="Close", command=self._on_close).pack(side=tk.RIGHT)
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        if not HAS_BLEAK:
+            self.scan_btn.config(state=tk.DISABLED)
+        center_window_on_parent(self, app.root, 680, 470)
+
+    def _log(self, msg):
+        if not self.winfo_exists():
+            return
+        self.log_txt.config(state=tk.NORMAL)
+        self.log_txt.insert(tk.END, msg + "\n")
+        self.log_txt.see(tk.END)
+        self.log_txt.config(state=tk.DISABLED)
+
+    def _clear_log(self):
+        self.log_txt.config(state=tk.NORMAL)
+        self.log_txt.delete("1.0", tk.END)
+        self.log_txt.config(state=tk.DISABLED)
+
+    def _start_scan(self):
+        if not HAS_BLEAK:
+            return
+        self.scan_btn.config(state=tk.DISABLED)
+        self.status_var.set("Scanning BLE (5s)...")
+        self._log("[BLE] Scanning for nearby devices...")
+
+        def _worker():
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                devs = loop.run_until_complete(BleakScanner.discover(timeout=5.0))
+                self.app.root.after(0, lambda d=devs: self._on_scan_done(d, None))
+            except Exception as exc:
+                self.app.root.after(0, lambda e=str(exc): self._on_scan_done([], e))
+            finally:
+                loop.close()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_scan_done(self, devices, err):
+        if not self.winfo_exists():
+            return
+        self.scan_btn.config(state=tk.NORMAL)
+        if err:
+            self.status_var.set("Scan error")
+            self._log(f"[BLE Error] {err}")
+            return
+
+        self.tree.delete(*self.tree.get_children())
+        self._devices = sorted(
+            devices,
+            key=lambda d: (0 if any(p in (d.name or "").lower() for p in self.KNOWN_PREFIXES) else 1, (d.name or "zzz").lower()),
+        )
+        for i, d in enumerate(self._devices):
+            name = d.name or "(Unnamed)"
+            is_cube = any(p in name.lower() for p in self.KNOWN_PREFIXES)
+            self.tree.insert("", tk.END, iid=str(i), values=(name, d.address, "Likely Cube" if is_cube else "BLE Device"))
+        self.status_var.set(f"Found {len(self._devices)} device(s).")
+        self._log(f"[BLE] Found {len(self._devices)} device(s).")
+
+    def _connect_selected(self):
+        sel = self.tree.selection()
+        if not sel or not HAS_BLEAK:
+            return
+        dev = self._devices[int(sel[0])]
+        self._disconnect()
+        self._stop_event = threading.Event()
+        self._start_ts = time.perf_counter()
+        self.conn_btn.config(state=tk.DISABLED)
+        self.disc_btn.config(state=tk.NORMAL)
+        self.status_var.set(f"Connecting to {dev.name or dev.address}...")
+        self._log(f"[BLE] Connecting to {dev.name or dev.address} ({dev.address})...")
+
+        def _ble_runner():
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(self._ble_listen_loop(dev.address))
+            except Exception as exc:
+                self.app.root.after(0, lambda e=str(exc): self._log(f"[BLE Error] {e}"))
+            finally:
+                loop.close()
+                self.app.root.after(0, self._on_disconnected_ui)
+
+        self._worker = threading.Thread(target=_ble_runner, daemon=True)
+        self._worker.start()
+
+    async def _ble_listen_loop(self, address):
+        def _on_notify(sender, data):
+            hex_str = data.hex(" ")
+            text = data.decode("utf-8", errors="ignore").strip()
+            elapsed_ms = int((time.perf_counter() - self._start_ts) * 1000)
+            self.app.root.after(0, lambda: self._log(f"[{elapsed_ms}ms | {sender}] hex={hex_str}" + (f" | txt={text!r}" if text else "")))
+            if text:
+                toks, inv = parse_algorithm_line(text, puzzle=self.app.puzzle_var.get())
+                if toks and not inv:
+                    for b, m in toks:
+                        self.app.root.after(0, lambda mv=f"{b}{m}", ts=elapsed_ms: self.app.ingest_live_ble_move(mv, ts))
+
+        async with BleakClient(address) as client:
+            self.app.root.after(0, lambda: self.status_var.set("Connected — listening for moves"))
+            sub_count = 0
+            for svc in client.services:
+                for char in svc.characteristics:
+                    if "notify" in char.properties:
+                        try:
+                            await client.start_notify(char.uuid, _on_notify)
+                            sub_count += 1
+                        except Exception:
+                            pass
+            self.app.root.after(0, lambda n=sub_count: self._log(f"[BLE] Subscribed to {n} notify characteristic(s)."))
+            while not self._stop_event.is_set() and client.is_connected:
+                await asyncio.sleep(0.1)
+
+    def _on_disconnected_ui(self):
+        if self.winfo_exists():
+            self.status_var.set("Disconnected")
+            self.conn_btn.config(state=tk.NORMAL if self.tree.selection() else tk.DISABLED)
+            self.disc_btn.config(state=tk.DISABLED)
+
+    def _disconnect(self):
+        if self._stop_event is not None:
+            self._stop_event.set()
+
+    def _on_close(self):
+        self._disconnect()
+        self.destroy()
+
+
+# ==============================================================================
 # Fancy Font & Text Styling Popup Window (UI Font & Algorithm Font)
 # ==============================================================================
 
@@ -1062,10 +1302,10 @@ class FontDialog(tk.Toplevel):
 
         btns = ttk.Frame(outer, padding=(0, 10, 0, 0))
         btns.pack(fill=tk.X)
-        ttk.Button(btns, text="Reset Defaults", command=self._reset_defaults).pack(side=tk.LEFT)
-        ttk.Button(btns, text="Cancel", command=self._on_cancel).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="OK", command=self._on_ok).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="Apply Live", command=self._apply_live).pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Reset Defaults", command=self._reset_defaults, **boot_kw("secondary")).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Cancel", command=self._on_cancel, **boot_kw("secondary")).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="OK", command=self._on_ok, **boot_kw("primary")).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Apply Live", command=self._apply_live, **boot_kw("info outline")).pack(side=tk.RIGHT)
 
         center_window_on_parent(self, app.root, 680, 520)
 
@@ -1082,12 +1322,10 @@ class FontDialog(tk.Toplevel):
         filter_var = tk.StringVar()
         mono_only_var = tk.BooleanVar(value=False)
 
-        # Search + Filter Bar
         top = ttk.Frame(parent)
         top.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(top, text="Search Font:").pack(side=tk.LEFT)
-        search_ent = ttk.Entry(top, textvariable=filter_var, width=24)
-        search_ent.pack(side=tk.LEFT, padx=(6, 12))
+        ttk.Entry(top, textvariable=filter_var, width=24).pack(side=tk.LEFT, padx=(6, 12))
         ttk.Checkbutton(
             top,
             text="Monospace Only",
@@ -1095,11 +1333,9 @@ class FontDialog(tk.Toplevel):
             command=lambda p=prefix: self._populate_family_list(p),
         ).pack(side=tk.LEFT)
 
-        # Main 3-Column Selector
         mid = ttk.Frame(parent)
         mid.pack(fill=tk.BOTH, expand=True)
 
-        # Col 1: Font Family Listbox
         fam_frame = ttk.LabelFrame(mid, text="Font Family", padding=6)
         fam_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
         fam_scroll = ttk.Scrollbar(fam_frame, orient=tk.VERTICAL)
@@ -1113,7 +1349,6 @@ class FontDialog(tk.Toplevel):
         fam_lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         fam_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # Col 2: Size Spinbox + Preset Listbox
         sz_frame = ttk.LabelFrame(mid, text="Size", padding=6)
         sz_frame.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
         sz_spin = ttk.Spinbox(sz_frame, from_=7, to=28, textvariable=size_var, width=6, command=lambda p=prefix: self._update_preview(p))
@@ -1134,7 +1369,6 @@ class FontDialog(tk.Toplevel):
         sz_lb.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sz_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # Col 3: Style & Effects
         eff_frame = ttk.LabelFrame(mid, text="Style & Effects", padding=8)
         eff_frame.pack(side=tk.LEFT, fill=tk.Y)
         for text, var in [
@@ -1148,7 +1382,6 @@ class FontDialog(tk.Toplevel):
                 command=lambda p=prefix: self._update_preview(p),
             ).pack(anchor="w", pady=4)
 
-        # Live Sample Preview
         prev_frame = ttk.LabelFrame(parent, text="Live Sample Preview", padding=8)
         prev_frame.pack(fill=tk.X, pady=(8, 0))
         prev_lbl = tk.Label(
@@ -1297,7 +1530,7 @@ class FontDialog(tk.Toplevel):
         self.destroy()
 
 # ==============================================================================
-# Upgraded Color Picker Dialog (Cached SV Gradient, 16 Swatches, 8 Custom Slots)
+# Upgraded Color Picker Dialog (NumPy-Accelerated SV Gradient + 16 Swatches)
 # ==============================================================================
 
 class ColorPickerDialog(tk.Toplevel):
@@ -1370,7 +1603,7 @@ class ColorPickerDialog(tk.Toplevel):
         self.slot_var = tk.IntVar(value=1)
         ttk.Label(cust_row, text="Slot:").pack(side=tk.LEFT, padx=(10, 2))
         ttk.Spinbox(cust_row, from_=1, to=8, textvariable=self.slot_var, width=3).pack(side=tk.LEFT)
-        ttk.Button(cust_row, text="Save Current", command=lambda: self._save_to_custom_slot(self.slot_var.get() - 1)).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(cust_row, text="Save Current", command=lambda: self._save_to_custom_slot(self.slot_var.get() - 1), **boot_kw("secondary")).pack(side=tk.LEFT, padx=(6, 0))
 
         # 3) Preview + "No Colour" + "More Colours..."
         mid_row = ttk.Frame(main)
@@ -1385,9 +1618,9 @@ class ColorPickerDialog(tk.Toplevel):
         hex_top.bind("<FocusOut>", lambda _e: self._from_manual("hex"))
 
         if allow_no_color:
-            ttk.Button(mid_row, text="No Colour (Match BG)", command=self._choose_no_color).pack(side=tk.LEFT, padx=(0, 8))
+            ttk.Button(mid_row, text="No Colour (Match BG)", command=self._choose_no_color, **boot_kw("secondary")).pack(side=tk.LEFT, padx=(0, 8))
 
-        self.more_btn = ttk.Button(mid_row, text="More Colours... ▾", command=self._toggle_more_colors)
+        self.more_btn = ttk.Button(mid_row, text="More Colours... ▾", command=self._toggle_more_colors, **boot_kw("info outline"))
         self.more_btn.pack(side=tk.RIGHT)
 
         # 4) Expandable High-Res HSV / RGB / HEX Panel
@@ -1426,11 +1659,10 @@ class ColorPickerDialog(tk.Toplevel):
             ent.bind("<Return>", lambda _e, k=kind: self._from_manual(k))
             ent.bind("<FocusOut>", lambda _e, k=kind: self._from_manual(k))
 
-        # Bottom OK/Cancel
         btns = ttk.Frame(main)
         btns.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="Apply Colour", command=self._on_ok).pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Cancel", command=self.destroy, **boot_kw("secondary")).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Apply Colour", command=self._on_ok, **boot_kw("primary")).pack(side=tk.RIGHT)
 
         self._draw_hue_bar()
         self._refresh_all()
@@ -1480,11 +1712,12 @@ class ColorPickerDialog(tk.Toplevel):
             ri, gi, bi = int(r * 255), int(g * 255), int(b * 255)
             buf[pos:pos + w * 3] = bytes((ri, gi, bi)) * w
             pos += w * 3
+        raw_bytes = bytes(buf)
         if HAS_PILLOW:
-            self._hue_img = ImageTk.PhotoImage(Image.frombytes("RGB", (w, n), bytes(buf)))
+            self._hue_img = ImageTk.PhotoImage(Image.frombytes("RGB", (w, n), raw_bytes))
         else:
             header = f"P6 {w} {n} 255\n".encode("ascii")
-            self._hue_img = tk.PhotoImage(data=header + bytes(buf))
+            self._hue_img = tk.PhotoImage(data=header + raw_bytes)
         self.hue_canvas.create_image(0, 0, anchor="nw", image=self._hue_img)
 
     def _draw_sv_square(self):
@@ -1492,22 +1725,33 @@ class ColorPickerDialog(tk.Toplevel):
         cache_key = (round(self.h, 5), n)
         if cache_key != self._sv_cache_key:
             hr, hg, hb = colorsys.hsv_to_rgb(self.h, 1.0, 1.0)
-            inv_n = 1.0 / max(1, n - 1)
-            buf = bytearray(n * n * 3)
-            pos = 0
-            sats = [x * inv_n for x in range(n)]
-            for y in range(n):
-                val = (1.0 - y * inv_n) * 255.0
-                for sat in sats:
-                    buf[pos] = int((1.0 - sat + sat * hr) * val)
-                    buf[pos + 1] = int((1.0 - sat + sat * hg) * val)
-                    buf[pos + 2] = int((1.0 - sat + sat * hb) * val)
-                    pos += 3
+            if HAS_NUMPY:
+                s_arr = np.linspace(0.0, 1.0, n, dtype=np.float32)[None, :]
+                v_arr = np.linspace(1.0, 0.0, n, dtype=np.float32)[:, None] * 255.0
+                rgb = np.empty((n, n, 3), dtype=np.uint8)
+                rgb[:, :, 0] = ((1.0 - s_arr + s_arr * hr) * v_arr).astype(np.uint8)
+                rgb[:, :, 1] = ((1.0 - s_arr + s_arr * hg) * v_arr).astype(np.uint8)
+                rgb[:, :, 2] = ((1.0 - s_arr + s_arr * hb) * v_arr).astype(np.uint8)
+                raw_bytes = rgb.tobytes()
+            else:
+                inv_n = 1.0 / max(1, n - 1)
+                buf = bytearray(n * n * 3)
+                pos = 0
+                sats = [x * inv_n for x in range(n)]
+                for y in range(n):
+                    val = (1.0 - y * inv_n) * 255.0
+                    for sat in sats:
+                        buf[pos] = int((1.0 - sat + sat * hr) * val)
+                        buf[pos + 1] = int((1.0 - sat + sat * hg) * val)
+                        buf[pos + 2] = int((1.0 - sat + sat * hb) * val)
+                        pos += 3
+                raw_bytes = bytes(buf)
+
             if HAS_PILLOW:
-                self._sv_img = ImageTk.PhotoImage(Image.frombytes("RGB", (n, n), bytes(buf)))
+                self._sv_img = ImageTk.PhotoImage(Image.frombytes("RGB", (n, n), raw_bytes))
             else:
                 header = f"P6 {n} {n} 255\n".encode("ascii")
-                self._sv_img = tk.PhotoImage(data=header + bytes(buf))
+                self._sv_img = tk.PhotoImage(data=header + raw_bytes)
             self._sv_cache_key = cache_key
             self.sv_canvas.delete("all")
             self.sv_canvas.create_image(0, 0, anchor="nw", image=self._sv_img, tags="bg")
@@ -1656,7 +1900,7 @@ class CsTimerSolveDialog(tk.Toplevel):
         ).pack(anchor="w", pady=(0, 6))
 
         cols = ("session", "num", "time", "bt", "scramble")
-        self.tree = ttk.Treeview(main, columns=cols, show="headings", height=12)
+        self.tree = std_ttk.Treeview(main, columns=cols, show="headings", height=12)
         self.tree.heading("session", text="Session")
         self.tree.heading("num", text="#")
         self.tree.heading("time", text="Time")
@@ -1688,8 +1932,8 @@ class CsTimerSolveDialog(tk.Toplevel):
 
         btns = ttk.Frame(main)
         btns.pack(fill=tk.X)
-        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="Load into Playback", command=self._on_load).pack(side=tk.RIGHT)
+        ttk.Button(btns, text="Cancel", command=self.destroy, **boot_kw("secondary")).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Load into Playback", command=self._on_load, **boot_kw("primary")).pack(side=tk.RIGHT)
 
         center_window_on_parent(self, app.root, 760, 480)
 
@@ -1721,7 +1965,7 @@ class PreferencesDialog(tk.Toplevel):
         self.app = app
         self.configure(bg=app.get_active_scheme()["bg"])
 
-        nb = ttk.Notebook(self, padding=8)
+        nb = std_ttk.Notebook(self, padding=8)
         nb.pack(fill=tk.BOTH, expand=True)
 
         self.tab_files = ttk.Frame(nb, padding=12)
@@ -1734,7 +1978,7 @@ class PreferencesDialog(tk.Toplevel):
 
         bottom = ttk.Frame(self, padding=(10, 0, 10, 10))
         bottom.pack(fill=tk.X)
-        ttk.Button(bottom, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+        ttk.Button(bottom, text="Close", command=self.destroy, **boot_kw("secondary")).pack(side=tk.RIGHT)
 
         center_window_on_parent(self, app.root, 680, 500)
 
@@ -1745,7 +1989,7 @@ class PreferencesDialog(tk.Toplevel):
         dir_row.pack(fill=tk.X, pady=(4, 12))
         self.dir_var = tk.StringVar(value=self.app.settings["alg_dir"])
         ttk.Entry(dir_row, textvariable=self.dir_var, state="readonly").pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(dir_row, text="Browse Folder...", command=self._choose_alg_dir).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(dir_row, text="Browse Folder...", command=self._choose_alg_dir, **boot_kw("secondary")).pack(side=tk.RIGHT, padx=(6, 0))
 
         ttk.Label(f, text="Default Algorithm Library File Format:", font=("TkDefaultFont", 9, "bold")).pack(anchor="w")
         self.fmt_var = tk.StringVar(value=self.app.settings["alg_format"])
@@ -1864,7 +2108,7 @@ class PreferencesDialog(tk.Toplevel):
         r_sens.pack(fill=tk.X, pady=4)
         ttk.Label(r_sens, text="Mouse Drag Sensitivity:").pack(side=tk.LEFT)
         self.sens_var = tk.DoubleVar(value=perf.get("mouse_sens", 1.0))
-        ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_perf()).pack(side=tk.LEFT, padx=8)
+        std_ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_perf()).pack(side=tk.LEFT, padx=8)
 
     def _save_gif_res(self):
         new_res = self.gif_res_var.get()
@@ -1887,7 +2131,7 @@ class PreferencesDialog(tk.Toplevel):
 
 
 # ==============================================================================
-# Standalone Appearance & Color Schemes Window
+# Standalone Appearance & Color Schemes Window (Includes ttkbootstrap Themes)
 # ==============================================================================
 
 class AppearanceDialog(tk.Toplevel):
@@ -1907,19 +2151,19 @@ class AppearanceDialog(tk.Toplevel):
         mode_box.pack(fill=tk.X, pady=(0, 10))
 
         ttk.Label(mode_box, text="Light Mode Scheme:").grid(row=0, column=0, sticky="w")
-        self.light_combo = ttk.Combobox(mode_box, values=all_names, state="readonly", width=24)
+        self.light_combo = ttk.Combobox(mode_box, values=all_names, state="readonly", width=26)
         self.light_combo.set(app.settings["light_scheme"])
         self.light_combo.grid(row=0, column=1, padx=8, pady=2)
         self.light_combo.bind("<<ComboboxSelected>>", self._on_mode_scheme_changed)
 
         ttk.Label(mode_box, text="Dark Mode Scheme:").grid(row=1, column=0, sticky="w")
-        self.dark_combo = ttk.Combobox(mode_box, values=all_names, state="readonly", width=24)
+        self.dark_combo = ttk.Combobox(mode_box, values=all_names, state="readonly", width=26)
         self.dark_combo.set(app.settings["dark_scheme"])
         self.dark_combo.grid(row=1, column=1, padx=8, pady=2)
         self.dark_combo.bind("<<ComboboxSelected>>", self._on_mode_scheme_changed)
 
-        ttk.Button(mode_box, text="Toggle Light/Dark (Ctrl+D)", command=app.toggle_light_dark).grid(row=0, column=2, rowspan=2, padx=6)
-        ttk.Button(mode_box, text="Reset Safe Defaults", command=self._reset_safe_schemes).grid(row=0, column=3, rowspan=2)
+        ttk.Button(mode_box, text="Toggle Light/Dark (Ctrl+D)", command=app.toggle_light_dark, **boot_kw("info outline")).grid(row=0, column=2, rowspan=2, padx=6)
+        ttk.Button(mode_box, text="Reset Safe Defaults", command=self._reset_safe_schemes, **boot_kw("warning outline")).grid(row=0, column=3, rowspan=2)
 
         ed_box = ttk.LabelFrame(t, text="Interactive Colour Scheme Editor", padding=8)
         ed_box.pack(fill=tk.BOTH, expand=True)
@@ -1927,13 +2171,13 @@ class AppearanceDialog(tk.Toplevel):
         top_ed = ttk.Frame(ed_box)
         top_ed.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(top_ed, text="Base / Edit Scheme:").pack(side=tk.LEFT)
-        self.edit_scheme_combo = ttk.Combobox(top_ed, values=all_names, state="readonly", width=24)
+        self.edit_scheme_combo = ttk.Combobox(top_ed, values=all_names, state="readonly", width=26)
         self.edit_scheme_combo.set(app.current_scheme_name())
         self.edit_scheme_combo.pack(side=tk.LEFT, padx=6)
         self.edit_scheme_combo.bind("<<ComboboxSelected>>", self._load_scheme_into_editor)
 
-        ttk.Button(top_ed, text="Preview Live", command=self._preview_editor_scheme).pack(side=tk.LEFT, padx=4)
-        ttk.Button(top_ed, text="Delete Custom", command=self._delete_custom_scheme).pack(side=tk.RIGHT)
+        ttk.Button(top_ed, text="Preview Live", command=self._preview_editor_scheme, **boot_kw("info outline")).pack(side=tk.LEFT, padx=4)
+        ttk.Button(top_ed, text="Delete Custom", command=self._delete_custom_scheme, **boot_kw("danger outline")).pack(side=tk.RIGHT)
 
         self.ed_colors = {}
         self.ed_swatches = {}
@@ -1959,6 +2203,7 @@ class AppearanceDialog(tk.Toplevel):
             ttk.Button(
                 grid, text="Pick Colour...",
                 command=lambda k=ckey, an=allow_none: self._pick_color_for(k, an),
+                **boot_kw("secondary"),
             ).grid(row=row_idx, column=3, padx=4)
 
         save_row = ttk.Frame(ed_box)
@@ -1969,12 +2214,12 @@ class AppearanceDialog(tk.Toplevel):
         self.new_scheme_mode = tk.StringVar(value="dark")
         ttk.Radiobutton(save_row, text="Dark", variable=self.new_scheme_mode, value="dark").pack(side=tk.LEFT)
         ttk.Radiobutton(save_row, text="Light", variable=self.new_scheme_mode, value="light").pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(save_row, text="Save Custom Scheme", command=self._save_custom_scheme).pack(side=tk.LEFT)
+        ttk.Button(save_row, text="Save Custom Scheme", command=self._save_custom_scheme, **boot_kw("primary")).pack(side=tk.LEFT)
 
-        ttk.Button(t, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
+        ttk.Button(t, text="Close", command=self.destroy, **boot_kw("secondary")).pack(anchor="e", pady=(10, 0))
 
         self._load_scheme_into_editor()
-        center_window_on_parent(self, app.root, 720, 520)
+        center_window_on_parent(self, app.root, 740, 520)
 
     def _on_mode_scheme_changed(self, _e=None):
         self.app.settings["light_scheme"] = self.light_combo.get()
@@ -1997,7 +2242,7 @@ class AppearanceDialog(tk.Toplevel):
             var.set(scheme[k])
             self.ed_swatches[k].configure(bg=scheme[k])
         self.new_scheme_mode.set(scheme.get("mode", "dark"))
-        if name not in BUILTIN_SCHEMES:
+        if name not in BUILTIN_SCHEMES and not name.startswith("Bootstrap: "):
             self.new_scheme_name.set(name)
 
     def _pick_color_for(self, key, allow_none):
@@ -2036,7 +2281,7 @@ class AppearanceDialog(tk.Toplevel):
 
     def _save_custom_scheme(self):
         name = self.new_scheme_name.get().strip()
-        if not name or name in BUILTIN_SCHEMES:
+        if not name or name in BUILTIN_SCHEMES or name.startswith("Bootstrap: "):
             messagebox.showinfo("Custom Scheme", "Please enter a unique custom name (different from built-in presets).", parent=self)
             return
         try:
@@ -2065,7 +2310,7 @@ class AppearanceDialog(tk.Toplevel):
 
     def _delete_custom_scheme(self):
         name = self.edit_scheme_combo.get()
-        if name in BUILTIN_SCHEMES:
+        if name in BUILTIN_SCHEMES or name.startswith("Bootstrap: "):
             messagebox.showinfo("Built-in Preset", "Built-in presets cannot be deleted.", parent=self)
             return
         self.app.settings["custom_schemes"].pop(name, None)
@@ -2138,10 +2383,10 @@ class SkinsDialog(tk.Toplevel):
 
         r3 = ttk.Frame(top_opts)
         r3.pack(fill=tk.X, pady=2)
-        ttk.Button(r3, text="Load Skin Folder...", command=self._load_skin_folder).pack(side=tk.LEFT)
-        self.save_skin_btn = ttk.Button(r3, text="Save Custom Cube Skin...", command=self._save_custom_skin)
+        ttk.Button(r3, text="Load Skin Folder...", command=self._load_skin_folder, **boot_kw("primary")).pack(side=tk.LEFT)
+        self.save_skin_btn = ttk.Button(r3, text="Save Custom Cube Skin...", command=self._save_custom_skin, **boot_kw("success"))
         self.save_skin_btn.pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(r3, text="Clear All Skins", command=self._clear_all_skins).pack(side=tk.LEFT, padx=8)
+        ttk.Button(r3, text="Clear All Skins", command=self._clear_all_skins, **boot_kw("danger outline")).pack(side=tk.LEFT, padx=8)
 
         table = ttk.LabelFrame(s, text="Per-Side Custom Skins", padding=8)
         table.pack(fill=tk.BOTH, expand=True)
@@ -2159,8 +2404,8 @@ class SkinsDialog(tk.Toplevel):
             self.face_file_vars[fkey] = fvar
             ttk.Label(table, textvariable=fvar, width=22, anchor="w").grid(row=idx, column=1, sticky="w", padx=4)
 
-            ttk.Button(table, text="File Select...", command=lambda k=fkey: self._pick_face_file(k)).grid(row=idx, column=2, padx=2)
-            ttk.Button(table, text="Clear", width=6, command=lambda k=fkey: self._clear_face(k)).grid(row=idx, column=3, padx=2)
+            ttk.Button(table, text="File Select...", command=lambda k=fkey: self._pick_face_file(k), **boot_kw("secondary")).grid(row=idx, column=2, padx=2)
+            ttk.Button(table, text="Clear", width=6, command=lambda k=fkey: self._clear_face(k), **boot_kw("secondary outline")).grid(row=idx, column=3, padx=2)
 
             mvar = tk.StringVar(value=info["mode"])
             self.face_mode_vars[fkey] = mvar
@@ -2174,9 +2419,9 @@ class SkinsDialog(tk.Toplevel):
             gcb.grid(row=idx, column=5, padx=2)
             gcb.bind("<<ComboboxSelected>>", lambda _e, k=fkey: self._on_face_mode_gap(k))
 
-        ttk.Button(s, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
+        ttk.Button(s, text="Close", command=self.destroy, **boot_kw("secondary")).pack(anchor="e", pady=(10, 0))
         self._refresh_save_btn_state()
-        center_window_on_parent(self, app.root, 750, 560)
+        center_window_on_parent(self, app.root, 760, 560)
 
     def _refresh_save_btn_state(self):
         self.save_skin_btn.config(state=tk.NORMAL if self.app.skins.has_any_skin() else tk.DISABLED)
@@ -2255,13 +2500,13 @@ class HelpDialog(tk.Toplevel):
         if sc:
             self.configure(bg=sc["bg"])
 
-        nb = ttk.Notebook(self, padding=8)
+        nb = std_ttk.Notebook(self, padding=8)
         nb.pack(fill=tk.BOTH, expand=True)
 
         tabs = [
             ("Controls & Shortcuts", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
-            ("Outputs, Library & csTimer", HELP_OUTPUTS),
+            ("Outputs, Library & BLE", HELP_OUTPUTS),
             ("Skins & GIF Resolutions", HELP_SKINS),
         ]
         for title, body in tabs:
@@ -2278,7 +2523,7 @@ class HelpDialog(tk.Toplevel):
             txt.config(state=tk.DISABLED)
 
         nb.select(initial_tab)
-        ttk.Button(self, text="Close", command=self.destroy).pack(pady=(0, 8))
+        ttk.Button(self, text="Close", command=self.destroy, **boot_kw("secondary")).pack(pady=(0, 8))
         center_window_on_parent(self, parent, 720, 520)
 
 
@@ -2349,11 +2594,12 @@ class AboutDialog(tk.Toplevel):
 
         env_text = (
             f"Python {platform.python_version()}  •  Tkinter {tk.TkVersion}\n"
-            f"Pillow: {PILLOW_VERSION}"
+            f"ttkbootstrap: {TTKB_VERSION}  •  NumPy: {NUMPY_VERSION}\n"
+            f"Pillow: {PILLOW_VERSION}  •  Bleak: {'Installed' if HAS_BLEAK else 'Not Installed'}"
         )
         ttk.Label(box, text=env_text, font=("Consolas", 9), justify=tk.CENTER).pack(pady=(0, 14))
 
-        ttk.Button(box, text="OK", width=12, command=self.destroy).pack()
+        ttk.Button(box, text="OK", width=12, command=self.destroy, **boot_kw("primary")).pack()
         center_window_on_parent(self, parent)
 
 
@@ -2405,9 +2651,10 @@ LIBRARY & MULTI-LINE INPUT
 • Click any output header (▾ / ▸) to collapse/expand it, or toggle outputs under View -> Show Outputs.
 • File -> Preferences sets your Saved Alg folder and format (.json, .txt, .csv, .md).
 
-csTimer PLAYBACK & SETUP
+csTimer PLAYBACK & BLE SMARTCUBE
 • Puzzle -> Apply Inverse Setup scrambles the cube with the inverse of your algorithm so clicking Play solves the cube.
 • File -> Load Playback File supports csTimer JSON exports: pick any solve to auto-apply its Scramble and play back Bluetooth move data (or play the Scramble alone).
+• Puzzle -> Connect BLE Smartcube... (requires bleak) scans nearby BLE devices and streams plaintext/UART move notifications live onto the cube.
 """
 
 HELP_SKINS = """
@@ -2427,9 +2674,6 @@ SKIN MODES & CUBE GAPS
 • Picture Cube: Spans one image across the whole NxN face (scrambling splits the picture across cubies!).
 • Repeat Sticker: Repeats the full image on every individual sticker.
 • With Cube Gaps vs. Span Cube Gaps (Seamless): Keep classic black plastic gaps between cubies or span seamlessly edge-to-edge (globally or per side).
-
-PERFORMANCE TIP
-• On 5x5–7x7 cubes with multiple Animated GIFs, enabling 'Auto-hide Rear View' and 'Pause Animated GIFs while dragging/turning' in File -> Preferences keeps animation smooth.
 """
 
 
@@ -2545,11 +2789,14 @@ class RubiksCubeApp:
         self._status_packed = False
         self._warn_packed = False
 
-        self.style = ttk.Style()
-        try:
-            self.style.theme_use("clam")
-        except Exception:
-            pass
+        if HAS_TTKBOOTSTRAP:
+            self.style = ttkb.Style()
+        else:
+            self.style = std_ttk.Style()
+            try:
+                self.style.theme_use("clam")
+            except Exception:
+                pass
 
         self._build_menu_bar()
         self._build_ui()
@@ -2768,11 +3015,39 @@ class RubiksCubeApp:
 
     # --- Themes & Fonts ---
     def all_scheme_names(self):
-        return list(BUILTIN_SCHEMES.keys()) + list(self.settings.get("custom_schemes", {}).keys())
+        names = list(BUILTIN_SCHEMES.keys()) + list(self.settings.get("custom_schemes", {}).keys())
+        if HAS_TTKBOOTSTRAP:
+            avail = set(self.style.theme_names())
+            for t in TTKB_LIGHT_THEMES + TTKB_DARK_THEMES:
+                if t in avail:
+                    names.append(f"Bootstrap: {t}")
+        return names
 
     def get_scheme(self, name):
         if name in BUILTIN_SCHEMES:
             return BUILTIN_SCHEMES[name]
+        if name.startswith("Bootstrap: ") and HAS_TTKBOOTSTRAP:
+            tname = name.replace("Bootstrap: ", "", 1)
+            is_dark = tname in TTKB_DARK_THEMES
+            try:
+                from ttkbootstrap.themes.standard import STANDARD_THEMES
+                td = STANDARD_THEMES.get(tname, {})
+                c = td.get("colors", {})
+                return {
+                    "mode": td.get("type", "dark" if is_dark else "light"),
+                    "bg": c.get("bg", "#161822" if is_dark else "#ECEFF4"),
+                    "panel": c.get("dark" if is_dark else "light", c.get("bg", "#1F2230")),
+                    "fg": c.get("fg", "#E6EAF2" if is_dark else "#1B1E28"),
+                    "input_bg": c.get("inputbg", "#272B3B" if is_dark else "#FFFFFF"),
+                    "input_fg": c.get("inputfg", c.get("fg", "#FFFFFF" if is_dark else "#11131A")),
+                    "border": c.get("border", "#3A4058" if is_dark else "#C5CCD6"),
+                    "accent": c.get("primary", "#60A5FA"),
+                    "_ttkb_theme": tname,
+                }
+            except Exception:
+                base = dict(BUILTIN_SCHEMES["Classic Dark" if is_dark else "Classic Light"])
+                base["_ttkb_theme"] = tname
+                return base
         return self.settings.get("custom_schemes", {}).get(name, BUILTIN_SCHEMES["Classic Dark"])
 
     def current_scheme_name(self):
@@ -2851,6 +3126,27 @@ class RubiksCubeApp:
         self.apply_scheme_dict(self.get_active_scheme())
 
     def apply_scheme_dict(self, sc):
+        st = self.style
+        ttkb_theme = sc.get("_ttkb_theme")
+        if ttkb_theme and HAS_TTKBOOTSTRAP:
+            try:
+                st.theme_use(ttkb_theme)
+                c = st.colors
+                sc = dict(sc)
+                sc["bg"] = getattr(c, "bg", sc["bg"])
+                sc["fg"] = getattr(c, "fg", sc["fg"])
+                sc["input_bg"] = getattr(c, "inputbg", sc["input_bg"])
+                sc["input_fg"] = getattr(c, "inputfg", sc["input_fg"])
+                sc["border"] = getattr(c, "border", sc["border"])
+                sc["accent"] = getattr(c, "primary", sc["accent"])
+            except Exception:
+                pass
+        else:
+            try:
+                st.theme_use("clam")
+            except Exception:
+                pass
+
         bg = sc["bg"]
         panel = sc["panel"]
         fg = sc["fg"]
@@ -2864,29 +3160,31 @@ class RubiksCubeApp:
         self.root.configure(bg=bg)
         set_windows_titlebar_dark(self.root, is_dark)
 
-        st = self.style
-        st.configure(".", background=bg, foreground=fg, bordercolor=border, troughcolor=panel, focuscolor=accent)
-        st.configure("TFrame", background=bg)
-        st.configure("TPanel.TFrame", background=panel)
-        st.configure("TLabel", background=bg, foreground=fg)
-        st.configure("TLabelframe", background=panel, foreground=fg, bordercolor=border, relief="solid", borderwidth=1)
-        st.configure("TLabelframe.Label", background=panel, foreground=accent)
-        st.configure("TButton", background=panel, foreground=fg, bordercolor=border, padding=(6, 3))
-        st.map("TButton", background=[("active", accent), ("pressed", accent)], foreground=[("active", "#FFFFFF")])
-        st.configure("TMenubutton", background=in_bg, foreground=in_fg, bordercolor=border, padding=(6, 4))
-        st.map("TMenubutton", background=[("active", panel)])
-        st.configure("TEntry", fieldbackground=in_bg, foreground=in_fg, insertcolor=in_fg, bordercolor=border)
-        st.configure("TCombobox", fieldbackground=in_bg, foreground=in_fg, background=panel, bordercolor=border, arrowcolor=fg)
-        st.map("TCombobox", fieldbackground=[("readonly", in_bg)], foreground=[("readonly", in_fg)])
-        st.configure("TCheckbutton", background=panel, foreground=fg)
-        st.map("TCheckbutton", background=[("active", panel)])
-        st.configure("TRadiobutton", background=panel, foreground=fg)
-        st.configure("TScale", background=panel, troughcolor=bg)
-        st.configure("TNotebook", background=bg, bordercolor=border)
-        st.configure("TNotebook.Tab", background=panel, foreground=fg, padding=(10, 4))
-        st.map("TNotebook.Tab", background=[("selected", accent)], foreground=[("selected", "#FFFFFF")])
-        st.configure("Treeview", background=in_bg, fieldbackground=in_bg, foreground=in_fg, bordercolor=border)
-        st.configure("Treeview.Heading", background=panel, foreground=fg)
+        if not ttkb_theme:
+            st.configure(".", background=bg, foreground=fg, bordercolor=border, troughcolor=panel, focuscolor=accent)
+            st.configure("TFrame", background=bg)
+            st.configure("TPanel.TFrame", background=panel)
+            st.configure("TLabel", background=bg, foreground=fg)
+            st.configure("TLabelframe", background=panel, foreground=fg, bordercolor=border, relief="solid", borderwidth=1)
+            st.configure("TLabelframe.Label", background=panel, foreground=accent)
+            st.configure("TButton", background=panel, foreground=fg, bordercolor=border, padding=(6, 3))
+            st.map("TButton", background=[("active", accent), ("pressed", accent)], foreground=[("active", "#FFFFFF")])
+            st.configure("TMenubutton", background=in_bg, foreground=in_fg, bordercolor=border, padding=(6, 4))
+            st.map("TMenubutton", background=[("active", panel)])
+            st.configure("TEntry", fieldbackground=in_bg, foreground=in_fg, insertcolor=in_fg, bordercolor=border)
+            st.configure("TCombobox", fieldbackground=in_bg, foreground=in_fg, background=panel, bordercolor=border, arrowcolor=fg)
+            st.map("TCombobox", fieldbackground=[("readonly", in_bg)], foreground=[("readonly", in_fg)])
+            st.configure("TCheckbutton", background=panel, foreground=fg)
+            st.map("TCheckbutton", background=[("active", panel)])
+            st.configure("TRadiobutton", background=panel, foreground=fg)
+            st.configure("TScale", background=panel, troughcolor=bg)
+            st.configure("TNotebook", background=bg, bordercolor=border)
+            st.configure("TNotebook.Tab", background=panel, foreground=fg, padding=(10, 4))
+            st.map("TNotebook.Tab", background=[("selected", accent)], foreground=[("selected", "#FFFFFF")])
+            st.configure("Treeview", background=in_bg, fieldbackground=in_bg, foreground=in_fg, bordercolor=border)
+            st.configure("Treeview.Heading", background=panel, foreground=fg)
+        else:
+            st.configure("TPanel.TFrame", background=bg)
 
         if hasattr(self, "split_scale"):
             self.split_scale.configure(bg=bg, troughcolor=panel, activebackground=accent)
@@ -2919,16 +3217,18 @@ class RubiksCubeApp:
             self.token_text.tag_configure("current", background=accent, foreground="#FFFFFF")
             self.token_text.tag_configure("todo", foreground=in_fg)
 
+        lbl_bg = bg if ttkb_theme else panel
         if hasattr(self, "themed_labels"):
             for lbl in self.themed_labels:
-                lbl.configure(background=panel, foreground=fg)
+                lbl.configure(background=lbl_bg, foreground=fg)
         if hasattr(self, "themed_panel_frames"):
             for fr in self.themed_panel_frames:
                 fr.configure(style="TPanel.TFrame")
         if hasattr(self, "output_headers"):
             for hdr_lbl in self.output_headers.values():
-                hdr_lbl.configure(background=panel, foreground=fg)
+                hdr_lbl.configure(background=lbl_bg, foreground=fg)
 
+        self._apply_text_fonts()
         if hasattr(self, "main_canvas"):
             self._schedule_render()
 
@@ -2961,6 +3261,8 @@ class RubiksCubeApp:
         puzzle_menu.add_command(label="Reset Cube to Solved (R)", command=self._reset_cube_playback)
         puzzle_menu.add_command(label="Apply Inverse Setup (Play Solves Cube)", command=self._apply_inverse_setup)
         puzzle_menu.add_command(label="Generate Random Scramble", command=self._generate_random_scramble)
+        puzzle_menu.add_separator()
+        puzzle_menu.add_command(label="Connect BLE Smartcube...", command=self._open_ble_dialog)
         menubar.add_cascade(label="Puzzle", menu=puzzle_menu)
 
         # VIEW
@@ -3038,7 +3340,7 @@ class RubiksCubeApp:
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Controls & Shortcuts", command=lambda: HelpDialog(self.root, 0, self))
         help_menu.add_command(label="Move Notation (2x2–7x7)", command=lambda: HelpDialog(self.root, 1, self))
-        help_menu.add_command(label="Outputs, Library & csTimer", command=lambda: HelpDialog(self.root, 2, self))
+        help_menu.add_command(label="Outputs, Library & BLE", command=lambda: HelpDialog(self.root, 2, self))
         help_menu.add_command(label="Skins & GIF Resolutions", command=lambda: HelpDialog(self.root, 3, self))
         help_menu.add_separator()
         help_menu.add_command(label="About...", command=lambda: AboutDialog(self.root, self.get_active_scheme()))
@@ -3141,7 +3443,7 @@ class RubiksCubeApp:
         self.play_source_combo.pack(side=tk.LEFT, padx=(6, 6))
         self.play_source_combo.bind("<<ComboboxSelected>>", self._on_play_source_changed)
 
-        ttk.Button(src_row, text="Load Playback File...", command=self._load_playback_file).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(src_row, text="Load Playback File...", command=self._load_playback_file, **boot_kw("info outline")).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Checkbutton(src_row, text="Real Pace", variable=self.real_pace_var).pack(side=tk.LEFT)
 
         l_st = ttk.Label(src_row, textvariable=self.step_status_var, font=("Consolas", 10, "bold"))
@@ -3158,17 +3460,17 @@ class RubiksCubeApp:
         ctrl_row = ttk.Frame(self.play_box)
         ctrl_row.pack(fill=tk.X)
         self.themed_panel_frames.append(ctrl_row)
-        ttk.Button(ctrl_row, text="|< Reset", width=8, command=self._reset_cube_playback).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(ctrl_row, text="< Step", width=7, command=self._step_backward).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="◀ Play Back", width=11, command=self._play_backward).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="⏸ Pause", width=8, command=self._pause_playback).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="Play Fwd ▶", width=11, command=self._play_forward).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="Step >", width=7, command=self._step_forward).pack(side=tk.LEFT, padx=(2, 8))
+        ttk.Button(ctrl_row, text="|< Reset", width=8, command=self._reset_cube_playback, **boot_kw("secondary")).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(ctrl_row, text="< Step", width=7, command=self._step_backward, **boot_kw("secondary outline")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(ctrl_row, text="◀ Play Back", width=11, command=self._play_backward, **boot_kw("info")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(ctrl_row, text="⏸ Pause", width=8, command=self._pause_playback, **boot_kw("warning")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(ctrl_row, text="Play Fwd ▶", width=11, command=self._play_forward, **boot_kw("success")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(ctrl_row, text="Step >", width=7, command=self._step_forward, **boot_kw("secondary outline")).pack(side=tk.LEFT, padx=(2, 8))
 
         l_sp = ttk.Label(ctrl_row, text="Speed:")
         l_sp.pack(side=tk.LEFT)
         self.themed_labels.append(l_sp)
-        ttk.Scale(
+        std_ttk.Scale(
             ctrl_row, from_=0.2, to=4.0, variable=self.speed_var, orient=tk.HORIZONTAL, length=85,
             command=lambda _v: self.speed_label_var.set(f"{self.speed_var.get():.1f}x"),
         ).pack(side=tk.LEFT, padx=(4, 4))
@@ -3200,7 +3502,7 @@ class RubiksCubeApp:
         l4 = ttk.Label(view_row, textvariable=self.view_facing_var, font=("Consolas", 9, "bold"))
         l4.pack(side=tk.LEFT)
         self.themed_labels.append(l4)
-        ttk.Button(view_row, text="Set Selected from View", command=self._set_selected_from_view).pack(side=tk.RIGHT, padx=(8, 0))
+        ttk.Button(view_row, text="Set Selected from View", command=self._set_selected_from_view, **boot_kw("info outline")).pack(side=tk.RIGHT, padx=(8, 0))
         self.telem_box.columnconfigure(1, weight=1)
 
         # CONTROLS / ALGORITHMS SIDE PANE
@@ -3250,9 +3552,9 @@ class RubiksCubeApp:
         btn_row = ttk.Frame(orient_box)
         btn_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         self.themed_panel_frames.append(btn_row)
-        ttk.Button(btn_row, text="Snap 3/4", command=lambda: self._snap_view(flat=False)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        ttk.Button(btn_row, text="Snap Flat", command=lambda: self._snap_view(flat=True)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(btn_row, text="Reset View", command=self._reset_default).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
+        ttk.Button(btn_row, text="Snap 3/4", command=lambda: self._snap_view(flat=False), **boot_kw("secondary outline")).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
+        ttk.Button(btn_row, text="Snap Flat", command=lambda: self._snap_view(flat=True), **boot_kw("secondary outline")).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
+        ttk.Button(btn_row, text="Reset View", command=self._reset_default, **boot_kw("secondary")).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
         orient_box.columnconfigure(1, weight=1)
 
         # 2. Orientation vs Start
@@ -3283,9 +3585,9 @@ class RubiksCubeApp:
         btn_lib_row = ttk.Frame(self.alg_box)
         btn_lib_row.pack(fill=tk.X, pady=(0, 4))
         self.themed_panel_frames.append(btn_lib_row)
-        self.save_btn = ttk.Button(btn_lib_row, text="Save Copy to Custom", command=self._on_save_or_update_alg)
+        self.save_btn = ttk.Button(btn_lib_row, text="Save Copy to Custom", command=self._on_save_or_update_alg, **boot_kw("primary"))
         self.save_btn.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        self.del_btn = ttk.Button(btn_lib_row, text="Delete", width=8, command=self._on_delete_alg)
+        self.del_btn = ttk.Button(btn_lib_row, text="Delete", width=8, command=self._on_delete_alg, **boot_kw("danger outline"))
         self.del_btn.pack(side=tk.RIGHT, padx=(2, 0))
 
         name_row = ttk.Frame(self.alg_box)
@@ -3365,7 +3667,7 @@ class RubiksCubeApp:
         lbl.bind("<Button-1>", lambda _e, k=key: self._toggle_output_collapse(k))
         self.output_headers[key] = lbl
 
-        ttk.Button(hdr, text="Copy", width=5, command=lambda k=key: self._copy_output(k)).pack(side=tk.RIGHT)
+        ttk.Button(hdr, text="Copy", width=5, command=lambda k=key: self._copy_output(k), **boot_kw("secondary outline")).pack(side=tk.RIGHT)
 
         txt = tk.Text(
             fr, height=2, wrap=tk.WORD, font=("Consolas", 9),
@@ -3441,12 +3743,16 @@ class RubiksCubeApp:
         self.root.bind("<FocusOut>", lambda _e: setattr(self, "is_dragging", False))
 
     def _focus_in_text_input(self):
-        return isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox))
+        return isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, std_ttk.Entry, tk.Text, ttk.Combobox, std_ttk.Combobox))
 
     def _focus_in_interactive_control(self):
         return isinstance(
             self.root.focus_get(),
-            (tk.Entry, ttk.Entry, tk.Text, tk.Combobox, tk.Button, ttk.Button, tk.Checkbutton, ttk.Checkbutton, tk.Radiobutton, ttk.Radiobutton),
+            (
+                tk.Entry, ttk.Entry, std_ttk.Entry, tk.Text, ttk.Combobox, std_ttk.Combobox,
+                tk.Button, ttk.Button, std_ttk.Button, tk.Checkbutton, ttk.Checkbutton,
+                std_ttk.Checkbutton, tk.Radiobutton, ttk.Radiobutton, std_ttk.Radiobutton,
+            ),
         )
 
     def _shortcut_play_pause(self, _e):
@@ -3466,7 +3772,7 @@ class RubiksCubeApp:
             self._reset_cube_playback()
 
     # --------------------------------------------------------------------------
-    # Cascading Algorithm Submenu (Custom, Basics, OLL 57, PLL Cubist Sets)
+    # Cascading Algorithm Submenu & Library CRUD
     # --------------------------------------------------------------------------
 
     def _rebuild_alg_menu(self):
@@ -3665,7 +3971,7 @@ class RubiksCubeApp:
         self._update_dynamic_status_labels()
 
     # --------------------------------------------------------------------------
-    # Dialog Launchers & File Loaders
+    # Dialog Launchers, BLE Live Move & File Loaders
     # --------------------------------------------------------------------------
 
     def _open_preferences(self):
@@ -3681,6 +3987,26 @@ class RubiksCubeApp:
 
     def _open_skins(self):
         SkinsDialog(self.root, self)
+
+    def _open_ble_dialog(self):
+        BleSmartCubeDialog(self.root, self)
+
+    def ingest_live_ble_move(self, mv, timestamp_ms):
+        toks, _ = parse_algorithm_line(mv, puzzle=self.puzzle_var.get())
+        if not toks:
+            return
+        self._pause_playback(snap_anim=True)
+        cur_txt = self._get_alg_input_text().strip()
+        new_txt = f"{cur_txt} {mv}".strip()
+        self._set_alg_input_text(new_txt)
+        for b, m in toks:
+            axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, self.front_var.get(), self.top_var.get())
+            self.nxn_cube.apply_move(axis, pred, cw_q)
+            self.play_timestamps.append(timestamp_ms)
+        self._update_outputs(reset_cube=False)
+        self.play_step = len(self.play_tokens)
+        self._update_token_display()
+        self._render_cubes()
 
     def load_skin_folder_prompt(self, parent_win):
         if not HAS_PILLOW:
@@ -4301,7 +4627,7 @@ class RubiksCubeApp:
         self.root.after(interval_ms, self._gif_tick_loop)
 
     # --------------------------------------------------------------------------
-    # 3D Rendering (Coalesced Resize, Precomputed Basis, Tile Cache & Alpha Composite)
+    # 3D Rendering
     # --------------------------------------------------------------------------
 
     def _schedule_render(self):
