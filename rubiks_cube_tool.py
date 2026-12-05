@@ -7,9 +7,9 @@ import os
 import platform
 import random
 import re
+import shutil
 import sys
 import time
-import shutil
 import tkinter as tk
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
@@ -28,7 +28,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 Super Ultra Plus"
-APP_VERSION = "5.1"
+APP_VERSION = "5.2"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -926,6 +926,20 @@ class SkinManager:
                 self.load_face_file(f, p)
 
     def load_from_folder(self, folder):
+        cfg_path = os.path.join(folder, "skin_config.json")
+        if os.path.exists(cfg_path):
+            try:
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                self.global_gaps = cfg.get("global_gaps", self.global_gaps)
+                self.crop_mode = cfg.get("crop_mode", self.crop_mode)
+                for fkey, fdata in cfg.get("faces", {}).items():
+                    if fkey in self.faces:
+                        self.faces[fkey]["mode"] = fdata.get("mode", "Picture Cube")
+                        self.faces[fkey]["gaps"] = fdata.get("gaps", "inherit")
+            except Exception:
+                pass
+
         exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
         files = {
             os.path.splitext(fn)[0].lower(): os.path.join(folder, fn)
@@ -939,6 +953,7 @@ class SkinManager:
                 ok, _ = self.load_face_file(fkey, files[name_low])
                 (loaded if ok else missing).append(FACE_DEFS[fkey]["label"])
             else:
+                self.clear_face(fkey)
                 missing.append(FACE_DEFS[fkey]["label"])
         return loaded, missing
 
@@ -1167,8 +1182,7 @@ class ColorPickerDialog(tk.Toplevel):
             hue = y / max(1, n - 1)
             r, g, b = colorsys.hsv_to_rgb(hue, 1.0, 1.0)
             ri, gi, bi = int(r * 255), int(g * 255), int(b * 255)
-            row_bytes = bytes((ri, gi, bi)) * w
-            buf[pos:pos + w * 3] = row_bytes
+            buf[pos:pos + w * 3] = bytes((ri, gi, bi)) * w
             pos += w * 3
         if HAS_PILLOW:
             self._hue_img = ImageTk.PhotoImage(Image.frombytes("RGB", (w, n), bytes(buf)))
@@ -1829,6 +1843,8 @@ class SkinsDialog(tk.Toplevel):
         r3 = ttk.Frame(top_opts)
         r3.pack(fill=tk.X, pady=2)
         ttk.Button(r3, text="Load Skin Folder...", command=self._load_skin_folder).pack(side=tk.LEFT)
+        self.save_skin_btn = ttk.Button(r3, text="Save Custom Cube Skin...", command=self._save_custom_skin)
+        self.save_skin_btn.pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(r3, text="Clear All Skins", command=self._clear_all_skins).pack(side=tk.LEFT, padx=8)
 
         table = ttk.LabelFrame(s, text="Per-Side Custom Skins", padding=8)
@@ -1863,7 +1879,14 @@ class SkinsDialog(tk.Toplevel):
             gcb.bind("<<ComboboxSelected>>", lambda _e, k=fkey: self._on_face_mode_gap(k))
 
         ttk.Button(s, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
+        self._refresh_save_btn_state()
         center_window_on_parent(self, app.root, 750, 560)
+
+    def _refresh_save_btn_state(self):
+        self.save_skin_btn.config(state=tk.NORMAL if self.app.skins.has_any_skin() else tk.DISABLED)
+
+    def _save_custom_skin(self):
+        self.app.save_custom_skin_prompt(parent_win=self)
 
     def _apply_skin_opts(self):
         need_reload = self.app.skins.crop_mode != self.crop_var.get()
@@ -1894,6 +1917,7 @@ class SkinsDialog(tk.Toplevel):
             if ok:
                 self.face_file_vars[fkey].set(os.path.basename(path))
                 self.app.on_skins_updated()
+                self._refresh_save_btn_state()
             else:
                 messagebox.showerror("Skin Load Error", f"Could not load image:\n{msg}", parent=self)
 
@@ -1901,17 +1925,25 @@ class SkinsDialog(tk.Toplevel):
         self.app.skins.clear_face(fkey)
         self.face_file_vars[fkey].set("(Solid Color)")
         self.app.on_skins_updated()
+        self._refresh_save_btn_state()
 
     def _load_skin_folder(self):
         self.app.load_skin_folder_prompt(parent_win=self)
+        sm = self.app.skins
+        self.global_gap_var.set(sm.global_gaps)
+        self.crop_var.set(sm.crop_mode)
         for fkey in SKIN_FACE_ORDER:
-            p = self.app.skins.faces[fkey]["path"]
+            p = sm.faces[fkey]["path"]
             self.face_file_vars[fkey].set(os.path.basename(p) if p else "(Solid Color)")
+            self.face_mode_vars[fkey].set(sm.faces[fkey]["mode"])
+            self.face_gap_vars[fkey].set(sm.faces[fkey]["gaps"])
+        self._refresh_save_btn_state()
 
     def _clear_all_skins(self):
         self.app.clear_all_skins()
         for fkey in SKIN_FACE_ORDER:
             self.face_file_vars[fkey].set("(Solid Color)")
+        self._refresh_save_btn_state()
 
 
 # ==============================================================================
@@ -2091,10 +2123,9 @@ CUSTOM PHOTO & ANIMATED GIF SKINS (Requires Pillow)
   - Animated GIFs: 512 x 512 pixels recommended (configurable in File -> Preferences -> Performance & Viewport).
 • Non-Square Photos: Choose 'Center-Crop to Square' or 'Stretch to Fit' in Skins -> Custom Cube Skins & GIFs.
 
-LOAD SKIN FOLDER NAMING RULE
-• Put image files inside one folder named after each face color (case-insensitive):
-  White, Yellow, Green, Blue, Orange, Red
-  (mixed extensions like White.jpg + Yellow.gif work seamlessly). Any missing faces keep their solid color.
+SAVE & LOAD SKIN FOLDER NAMING RULE
+• 'Save Custom Cube Skin...' (available once at least one face has an image) exports applied face images as White, Yellow, Green, Blue, Orange, Red (keeping original formats) plus skin_config.json (Picture/Repeat & Gap settings).
+• 'Load Skin Folder...' reloads any matching White/Yellow/Green/Blue/Orange/Red images and restores skin_config.json if present. Missing faces keep their solid color.
 
 SKIN MODES & CUBE GAPS
 • Picture Cube: Spans one image across the whole NxN face (scrambling splits the picture across cubies!).
@@ -2693,13 +2724,14 @@ class RubiksCubeApp:
         menubar.add_cascade(label="Appearance", menu=self.appearance_menu)
 
         # SKINS
-        skins_menu = tk.Menu(menubar, tearoff=0)
-        skins_menu.add_command(label="Custom Cube Skins & GIFs...", command=self._open_skins)
-        skins_menu.add_command(label="Load Skin Folder...", command=lambda: self.load_skin_folder_prompt(self.root))
-        skins_menu.add_separator()
-        skins_menu.add_checkbutton(label="Pause Animated GIF Skins", variable=self.pause_gifs_var)
-        skins_menu.add_command(label="Clear All Skins", command=self.clear_all_skins)
-        menubar.add_cascade(label="Skins", menu=skins_menu)
+        self.skins_menu = tk.Menu(menubar, tearoff=0, postcommand=self._update_skins_menu_state)
+        self.skins_menu.add_command(label="Custom Cube Skins & GIFs...", command=self._open_skins)
+        self.skins_menu.add_command(label="Load Skin Folder...", command=lambda: self.load_skin_folder_prompt(self.root))
+        self.skins_menu.add_command(label="Save Custom Cube Skin...", command=lambda: self.save_custom_skin_prompt(self.root))
+        self.skins_menu.add_separator()
+        self.skins_menu.add_checkbutton(label="Pause Animated GIF Skins", variable=self.pause_gifs_var)
+        self.skins_menu.add_command(label="Clear All Skins", command=self.clear_all_skins)
+        menubar.add_cascade(label="Skins", menu=self.skins_menu)
 
         # HELP
         help_menu = tk.Menu(menubar, tearoff=0)
@@ -2710,6 +2742,10 @@ class RubiksCubeApp:
         help_menu.add_separator()
         help_menu.add_command(label="About...", command=lambda: AboutDialog(self.root, self.get_active_scheme()))
         menubar.add_cascade(label="Help", menu=help_menu)
+
+    def _update_skins_menu_state(self):
+        state = tk.NORMAL if self.skins.has_any_skin() else tk.DISABLED
+        self.skins_menu.entryconfig("Save Custom Cube Skin...", state=state)
 
     def _rebuild_scheme_submenus(self):
         self.light_sub.delete(0, tk.END)
@@ -3368,6 +3404,49 @@ class RubiksCubeApp:
         if missing:
             msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
         messagebox.showinfo("Skin Folder Loaded", msg, parent=parent_win)
+
+    def save_custom_skin_prompt(self, parent_win):
+        if not self.skins.has_any_skin():
+            messagebox.showinfo("No Skin Loaded", "Apply an image or GIF to at least one cube face first.", parent=parent_win)
+            return
+
+        folder = filedialog.askdirectory(parent=parent_win, title="Select Folder to Save Custom Cube Skin")
+        if not folder:
+            return
+
+        saved_faces = []
+        try:
+            for fkey in SKIN_FACE_ORDER:
+                src = self.skins.faces[fkey]["path"]
+                if src and os.path.exists(src):
+                    ext = os.path.splitext(src)[1].lower()
+                    dst = os.path.join(folder, f"{FACE_DEFS[fkey]['label']}{ext}")
+                    if os.path.abspath(src) != os.path.abspath(dst):
+                        shutil.copy2(src, dst)
+                    saved_faces.append(FACE_DEFS[fkey]["label"])
+
+            cfg = {
+                "global_gaps": self.skins.global_gaps,
+                "crop_mode": self.skins.crop_mode,
+                "faces": {
+                    fkey: {
+                        "mode": self.skins.faces[fkey]["mode"],
+                        "gaps": self.skins.faces[fkey]["gaps"],
+                    }
+                    for fkey in SKIN_FACE_ORDER
+                },
+            }
+            with open(os.path.join(folder, "skin_config.json"), "w", encoding="utf-8") as f:
+                json.dump(cfg, f, indent=2)
+
+            messagebox.showinfo(
+                "Custom Skin Saved",
+                f"Saved {len(saved_faces)} face image(s) ({', '.join(saved_faces)}) and skin_config.json to:\n{folder}\n\n"
+                "Use 'Load Skin Folder...' anytime to reload this skin.",
+                parent=parent_win,
+            )
+        except Exception as exc:
+            messagebox.showerror("Save Skin Error", f"Could not save custom skin:\n{exc}", parent=parent_win)
 
     def clear_all_skins(self):
         for fkey in SKIN_FACE_ORDER:
