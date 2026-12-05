@@ -1,4 +1,4 @@
-# rubiks_cube_tool_v66.py
+# rubiks_cube_tool_v67.py
 
 import csv
 import ctypes
@@ -11,7 +11,7 @@ import shutil
 import sys
 import time
 import tkinter as tk
-from collections import OrderedDict, deque
+from collections import deque
 from tkinter import filedialog, messagebox, ttk
 
 try:
@@ -42,24 +42,6 @@ except ImportError:
     HAS_OPENCV = False
     OPENCV_VERSION = "Not Installed"
 
-try:
-    import moderngl
-    HAS_MODERNGL = True
-    MODERNGL_VERSION = getattr(moderngl, "__version__", "Installed")
-except Exception:
-    moderngl = None
-    HAS_MODERNGL = False
-    MODERNGL_VERSION = "Not Installed"
-
-try:
-    import av
-    HAS_PYAV = True
-    PYAV_VERSION = getattr(av, "__version__", "Installed")
-except ImportError:
-    av = None
-    HAS_PYAV = False
-    PYAV_VERSION = "Not Installed"
-
 
 # ==============================================================================
 # SECTION 1: cube_data (Static Data, Constants, Themes, Algorithms, Help Text)
@@ -67,7 +49,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "6.6"
+APP_VERSION = "6.7"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -81,8 +63,7 @@ DEFAULT_THEME = "Classic Dark"
 REF_SPLIT_PCT = 25
 ZOOM_MULT = 1.20
 
-IMAGE_SKIN_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
-VIDEO_SKIN_EXTS = (".mp4", ".mov", ".webm", ".mkv", ".avi")
+SKIN_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
 
 FACE_DEFS = {
     "U": {"label": "White",  "name": "White (U)",  "color": "#F5F5F5", "normal": (0, 1, 0),  "u": (1, 0, 0),  "v": (0, 0, -1)},
@@ -444,21 +425,21 @@ ORIGINAL POSITION vs TRANSLATED POSITION
 
 LIBRARY & PLAYBACK FILES
 • Built-in Basics, OLL (with 2-Look OLL listed first), and PLL (5 sets) are locked references. Click 'Save Copy to Custom' to save variations.
-• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), and animation/GIF performance settings.
+• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), and animation/performance settings.
 • File -> Load Playback File supports simple JSON/TXT/CSV/MD move files and csTimer JSON exports.
 """
 
 HELP_SKINS = """
 APPEARANCE MENU (15 Themes + Cube Skins)
 • Select any of the 15 built-in colour themes directly under the Appearance menu (brightness-based contrast automatically adjusts text and accents).
-• Appearance -> Cube Skins & GIFs... (requires Pillow) lets you apply custom images or animated GIFs to any face of the Main Cube.
-• Supported file types: .jpg, .jpeg, .png, .gif (static & animated), .webp, .bmp (plus .mp4, .mov, .webm, .mkv, .avi when PyAV is installed).
-• Formats can be mixed freely across sides (e.g., White.jpg, Yellow.gif, Green.png).
+• Appearance -> Cube Skins... (requires Pillow) lets you apply custom static images to any face of the Main Cube.
+• Supported static image types: .jpg, .jpeg, .png, .gif (first frame), .webp, .bmp.
+• Formats can be mixed freely across sides (e.g., White.jpg, Yellow.png, Green.webp).
 • Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.
 • Picture Cube spans one image across the NxN face; Repeat Sticker repeats it on every sticker.
 
-RENDERING ACCELERATION (Preferences -> Animation & GIF Performance)
-• Auto (Best Available) automatically uses ModernGL (GPU) -> OpenCV (SIMD) -> Pillow (CPU), combined with stationary geometry caching and intact-face fast-path warping.
+RENDERING ACCELERATION (Preferences -> Animation & Performance)
+• Auto (Best Available) uses OpenCV + NumPy (SIMD) when installed and falls back automatically to Pillow (CPU), paired with intact-face single-quad warping.
 """
 
 
@@ -891,7 +872,7 @@ class NxNCubeState:
         self.version += 1
 
     def intact_picture_faces(self):
-        """Return dict {norm: orig_face} for faces where every sticker is in its original slot and unrotated."""
+        """Return {norm: orig_face} for faces where every sticker is in its original slot and unrotated."""
         n = self.n
         max_c = n - 1
         expected_count = n * n
@@ -954,9 +935,6 @@ def default_settings_dict():
         "projection": DEFAULT_PROJECTION,
         "view_angle_deg": DEFAULT_VIEW_ELEV,
         "view_yaw_deg": DEFAULT_VIEW_YAW,
-        "pause_gifs_on_drag": True,
-        "gif_res": 512,
-        "gif_fps": 20,
         "anim_mode": "smooth",
         "render_backend": "auto",
         "mouse_sens": 1.0,
@@ -989,7 +967,7 @@ def load_settings_file(path=SETTINGS_FILE):
                 d["theme"] = DEFAULT_THEME
             if d.get("projection") not in ("iso", "persp"):
                 d["projection"] = DEFAULT_PROJECTION
-            if d.get("render_backend") not in ("auto", "moderngl", "opencv", "pillow"):
+            if d.get("render_backend") not in ("auto", "opencv", "pillow"):
                 d["render_backend"] = "auto"
             elev = float(d.get("view_angle_deg", DEFAULT_VIEW_ELEV))
             d["view_angle_deg"] = elev if 0.0 <= elev <= 360.0 else DEFAULT_VIEW_ELEV
@@ -1135,7 +1113,7 @@ def extract_cstimer_solves(data):
 
 
 # ==============================================================================
-# SECTION 4: cube_skins (Image, Animated GIF & Optional PyAV Video Manager)
+# SECTION 4: cube_skins (Static Image Skin Manager — 1024x1024 via Pillow)
 # UI-agnostic — zero tkinter / ImageTk / Qt imports.
 # ==============================================================================
 
@@ -1146,13 +1124,9 @@ class SkinManager:
                 "path": "",
                 "mode": "Picture Cube",
                 "gaps": "inherit",
-                "frames": [],
-                "np_frames": [],
-                "delays": [],
-                "is_animated": False,
+                "image": None,
+                "np_image": None,
                 "has_alpha": False,
-                "frame_idx": 0,
-                "next_tick": 0.0,
                 "version": 0,
             }
             for f in SKIN_FACE_ORDER
@@ -1160,25 +1134,13 @@ class SkinManager:
         self.global_gaps = "gapped"
         self.crop_mode = "crop"
         self.static_res = 1024
-        self.gif_res = 512
-        self._tile_cache = OrderedDict()
-        self._tile_cache_limit = 4096
-
-    @staticmethod
-    def supported_extensions():
-        return IMAGE_SKIN_EXTS + (VIDEO_SKIN_EXTS if HAS_PYAV else ())
+        self._tile_cache = {}
 
     def has_any_skin(self):
-        return HAS_PILLOW and any(bool(self.faces[f]["frames"]) for f in SKIN_FACE_ORDER)
+        return HAS_PILLOW and any(self.faces[f]["image"] is not None for f in SKIN_FACE_ORDER)
 
     def has_face_skin(self, fkey):
-        return HAS_PILLOW and bool(self.faces[fkey]["frames"])
-
-    def has_animated_skin(self):
-        return HAS_PILLOW and any(self.faces[f]["is_animated"] for f in SKIN_FACE_ORDER)
-
-    def face_is_animated(self, fkey):
-        return self.faces[fkey]["is_animated"]
+        return HAS_PILLOW and self.faces[fkey]["image"] is not None
 
     def face_is_seamless(self, fkey):
         g = self.faces[fkey]["gaps"]
@@ -1193,14 +1155,7 @@ class SkinManager:
             self.global_gaps,
             self.crop_mode,
             tuple(
-                (
-                    f,
-                    self.faces[f]["version"],
-                    self.faces[f]["mode"],
-                    self.faces[f]["gaps"],
-                    self.faces[f]["is_animated"],
-                    bool(self.faces[f]["frames"]),
-                )
+                (f, self.faces[f]["version"], self.faces[f]["mode"], self.faces[f]["gaps"])
                 for f in SKIN_FACE_ORDER
             ),
         )
@@ -1209,7 +1164,7 @@ class SkinManager:
         for k in [k for k in self._tile_cache if k[0] == fkey]:
             del self._tile_cache[k]
 
-    def _prepare_frame(self, pil_img, target_size):
+    def _prepare_image(self, pil_img, target_size):
         img = pil_img.convert("RGBA")
         w, h = img.size
         if self.crop_mode == "crop" and w != h:
@@ -1219,24 +1174,6 @@ class SkinManager:
             img = img.crop((left, top, left + side, top + side))
         return img.resize((target_size, target_size), Image.Resampling.LANCZOS)
 
-    def _load_video_frames(self, path, target_res):
-        frames, delays = [], []
-        max_frames = 180
-        with av.open(path) as container:
-            stream = next((s for s in container.streams if s.type == "video"), None)
-            if stream is None:
-                raise ValueError("No video stream found in file.")
-            fps = float(stream.average_rate) if stream.average_rate else 24.0
-            delay_ms = max(30, int(round(1000.0 / max(1.0, fps))))
-            for frame in container.decode(stream):
-                frames.append(self._prepare_frame(frame.to_image(), target_res))
-                delays.append(delay_ms)
-                if len(frames) >= max_frames:
-                    break
-        if not frames:
-            raise ValueError("Could not decode any video frames.")
-        return frames, delays
-
     def load_face_file(self, fkey, path):
         if not HAS_PILLOW:
             return False, "Pillow is not installed in this Python environment.\nInstall with: py -m pip install pillow"
@@ -1244,51 +1181,26 @@ class SkinManager:
             self.clear_face(fkey)
             return False, "File not found."
         try:
-            ext = os.path.splitext(path)[1].lower()
-            if ext in VIDEO_SKIN_EXTS:
-                if not HAS_PYAV:
-                    return False, "PyAV is required for video skins.\nInstall with: py -m pip install av"
-                frames, delays = self._load_video_frames(path, self.gif_res)
-            else:
-                with Image.open(path) as im:
-                    n_frames = getattr(im, "n_frames", 1)
-                    is_anim = n_frames > 1
-                    target_res = self.gif_res if is_anim else self.static_res
-                    frames, delays = [], []
-                    max_frames = min(n_frames, 180) if is_anim else 1
-                    for i in range(max_frames):
-                        im.seek(i)
-                        frames.append(self._prepare_frame(im, target_res))
-                        d = im.info.get("duration", 60)
-                        delays.append(max(30, int(d) if d else 60))
+            with Image.open(path) as im:
+                im.seek(0)
+                prepared = self._prepare_image(im, self.static_res)
 
-            np_frames = []
-            has_alpha = False
+            np_img = None
             if HAS_NUMPY:
-                for fr in frames:
-                    arr = np.ascontiguousarray(np.asarray(fr, dtype=np.uint8))
-                    np_frames.append(arr)
-                    if not has_alpha and arr[:, :, 3].min() < 255:
-                        has_alpha = True
+                np_img = np.ascontiguousarray(np.asarray(prepared, dtype=np.uint8))
+                has_alpha = bool(np_img[:, :, 3].min() < 255)
             else:
-                for fr in frames:
-                    lo, _ = fr.getchannel("A").getextrema()
-                    if lo < 255:
-                        has_alpha = True
-                        break
+                lo, _ = prepared.getchannel("A").getextrema()
+                has_alpha = lo < 255
 
             self._invalidate_face_cache(fkey)
             info = self.faces[fkey]
             info["path"] = path
-            info["frames"] = frames
-            info["np_frames"] = np_frames
-            info["delays"] = delays
-            info["is_animated"] = len(frames) > 1
+            info["image"] = prepared
+            info["np_image"] = np_img
             info["has_alpha"] = has_alpha
-            info["frame_idx"] = 0
-            info["next_tick"] = time.perf_counter() + (delays[0] / 1000.0 if delays else 0.06)
             info["version"] += 1
-            return True, f"Loaded ({len(frames)} frame{'s' if len(frames) > 1 else ''})"
+            return True, "Loaded"
         except Exception as exc:
             self.clear_face(fkey)
             return False, str(exc)
@@ -1297,12 +1209,9 @@ class SkinManager:
         self._invalidate_face_cache(fkey)
         info = self.faces[fkey]
         info["path"] = ""
-        info["frames"] = []
-        info["np_frames"] = []
-        info["delays"] = []
-        info["is_animated"] = False
+        info["image"] = None
+        info["np_image"] = None
         info["has_alpha"] = False
-        info["frame_idx"] = 0
         info["version"] += 1
 
     def reload_all(self):
@@ -1327,11 +1236,10 @@ class SkinManager:
             except Exception:
                 pass
 
-        exts = self.supported_extensions()
         files = {
             os.path.splitext(fn)[0].lower(): os.path.join(folder, fn)
             for fn in os.listdir(folder)
-            if os.path.splitext(fn)[1].lower() in exts
+            if os.path.splitext(fn)[1].lower() in SKIN_IMAGE_EXTS
         }
         loaded, missing = [], []
         for fkey in SKIN_FACE_ORDER:
@@ -1373,58 +1281,35 @@ class SkinManager:
         except Exception as exc:
             return False, [], str(exc)
 
-    def advance_animations(self, now, min_delay_s=0.0):
-        changed = False
-        for f in SKIN_FACE_ORDER:
-            info = self.faces[f]
-            if info["is_animated"] and now >= info["next_tick"]:
-                info["frame_idx"] = (info["frame_idx"] + 1) % len(info["frames"])
-                delay = max(min_delay_s, info["delays"][info["frame_idx"]] / 1000.0)
-                info["next_tick"] = now + delay
-                changed = True
-        return changed
+    def get_full_image_pil(self, fkey):
+        return self.faces[fkey]["image"]
 
-    def get_full_frame_pil(self, fkey):
-        info = self.faces[fkey]
-        if not info["frames"]:
-            return None
-        return info["frames"][info["frame_idx"] % len(info["frames"])]
-
-    def get_full_frame_np(self, fkey):
-        info = self.faces[fkey]
-        if not info["np_frames"]:
-            return None
-        return info["np_frames"][info["frame_idx"] % len(info["np_frames"])]
+    def get_full_image_np(self, fkey):
+        return self.faces[fkey]["np_image"]
 
     def get_sticker_tile_pil(self, fkey, n, col, row):
         info = self.faces[fkey]
-        if not info["frames"]:
+        img = info["image"]
+        if img is None:
             return None
-        fidx = info["frame_idx"] % len(info["frames"])
-        img = info["frames"][fidx]
         if info["mode"] == "Repeat Sticker" or n == 1:
             return img
-
-        ckey = (fkey, info["version"], fidx, n, col, row)
+        ckey = (fkey, n, col, row)
         cached = self._tile_cache.get(ckey)
         if cached is not None:
-            self._tile_cache.move_to_end(ckey)
             return cached
-
         sw, sh = img.size
         x0, x1 = int(round(col * sw / n)), int(round((col + 1) * sw / n))
         y0, y1 = int(round(row * sh / n)), int(round((row + 1) * sh / n))
         tile = img.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
         self._tile_cache[ckey] = tile
-        if len(self._tile_cache) > self._tile_cache_limit:
-            self._tile_cache.popitem(last=False)
         return tile
 
     def get_sticker_tile_np(self, fkey, n, col, row):
         info = self.faces[fkey]
-        if not info["np_frames"]:
+        arr = info["np_image"]
+        if arr is None:
             return None
-        arr = info["np_frames"][info["frame_idx"] % len(info["np_frames"])]
         if info["mode"] == "Repeat Sticker" or n == 1:
             return arr
         sh, sw = arr.shape[:2]
@@ -1434,314 +1319,29 @@ class SkinManager:
 
 
 # ==============================================================================
-# SECTION 5: cube_renderer (3-Tier Viewport Renderer: ModernGL -> OpenCV -> Pillow)
-# Includes stationary geometry/homography/mask/base-layer caching & intact-face fast path.
+# SECTION 5: cube_renderer (Viewport Renderer: Optional OpenCV + Pillow)
+# Includes intact-face single-quad fast path & redundant redraw suppression.
 # ==============================================================================
 
-_GL_SOLID_VS = """
-#version 330
-in vec4 in_clip;
-in vec4 in_color;
-out vec4 v_color;
-void main() {
-    gl_Position = in_clip;
-    v_color = in_color;
-}
-"""
-
-_GL_SOLID_FS = """
-#version 330
-in vec4 v_color;
-out vec4 f_color;
-void main() {
-    f_color = v_color;
-}
-"""
-
-_GL_TEX_VS = """
-#version 330
-in vec4 in_clip;
-in vec2 in_uv;
-out vec2 v_uv;
-void main() {
-    gl_Position = in_clip;
-    v_uv = in_uv;
-}
-"""
-
-_GL_TEX_FS = """
-#version 330
-uniform sampler2D u_tex;
-in vec2 v_uv;
-out vec4 f_color;
-void main() {
-    f_color = texture(u_tex, v_uv);
-}
-"""
-
-
-class ModernGLBackend:
-    """Offscreen GPU perspective-correct renderer using ModernGL + NumPy."""
-
-    def __init__(self):
-        self.available = HAS_MODERNGL and HAS_NUMPY and HAS_PILLOW
-        self._initialized = False
-        self.ctx = None
-        self.solid_prog = None
-        self.tex_prog = None
-        self.fbo_size = (0, 0)
-        self.msaa_fbo = None
-        self.msaa_rb = None
-        self.resolve_fbo = None
-        self.resolve_tex = None
-        self.face_textures = {}  # fkey -> (version, frame_idx, size, gl_tex)
-
-    def _ensure_init(self):
-        if self._initialized:
-            return self.available
-        self._initialized = True
-        if not self.available:
-            return False
-        try:
-            self.ctx = moderngl.create_standalone_context()
-            self.ctx.disable(moderngl.DEPTH_TEST)
-            self.ctx.disable(moderngl.CULL_FACE)
-            self.ctx.enable(moderngl.BLEND)
-            self.ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
-            self.solid_prog = self.ctx.program(vertex_shader=_GL_SOLID_VS, fragment_shader=_GL_SOLID_FS)
-            self.tex_prog = self.ctx.program(vertex_shader=_GL_TEX_VS, fragment_shader=_GL_TEX_FS)
-            return True
-        except Exception:
-            self.available = False
-            self.release()
-            return False
-
-    def _ensure_fbo(self, w, h):
-        if self.fbo_size == (w, h) and self.resolve_fbo is not None:
-            return
-        for obj in (self.msaa_fbo, self.msaa_rb, self.resolve_fbo, self.resolve_tex):
-            if obj is not None:
-                try:
-                    obj.release()
-                except Exception:
-                    pass
-        self.msaa_fbo = self.msaa_rb = self.resolve_fbo = self.resolve_tex = None
-        self.resolve_tex = self.ctx.texture((w, h), 4)
-        self.resolve_fbo = self.ctx.framebuffer(color_attachments=[self.resolve_tex])
-        try:
-            samples = min(4, getattr(self.ctx, "max_samples", 4) or 0)
-            if samples >= 2:
-                self.msaa_rb = self.ctx.renderbuffer((w, h), 4, samples=samples)
-                self.msaa_fbo = self.ctx.framebuffer(color_attachments=[self.msaa_rb])
-        except Exception:
-            self.msaa_fbo = self.msaa_rb = None
-        self.fbo_size = (w, h)
-
-    def _get_face_texture(self, skins, fkey):
-        info = skins.faces[fkey]
-        arr = skins.get_full_frame_np(fkey)
-        if arr is None:
-            return None
-        ver = info["version"]
-        fidx = info["frame_idx"] % len(info["np_frames"])
-        th, tw = arr.shape[:2]
-        entry = self.face_textures.get(fkey)
-
-        if entry is None or entry[2] != (tw, th):
-            if entry is not None:
-                try:
-                    entry[3].release()
-                except Exception:
-                    pass
-            tex = self.ctx.texture((tw, th), 4, data=arr.tobytes())
-            tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
-            tex.repeat_x = False
-            tex.repeat_y = False
-            self.face_textures[fkey] = (ver, fidx, (tw, th), tex)
-            return tex
-
-        if entry[0] != ver or entry[1] != fidx:
-            entry[3].write(arr.tobytes())
-            self.face_textures[fkey] = (ver, fidx, (tw, th), entry[3])
-        return entry[3]
-
-    @staticmethod
-    def _cam_to_clip(pt3, cx, cy, scale, w, h, is_persp):
-        if is_persp:
-            cam_dist = 8.5
-            wc = cam_dist - pt3[2]
-            xc = (2.0 * (cx * wc + pt3[0] * scale * cam_dist) / w) - wc
-            yc = (2.0 * (cy * wc - pt3[1] * scale * cam_dist) / h) - wc
-            return (xc, yc, 0.0, wc)
-        xc = (2.0 * (cx + pt3[0] * scale) / w) - 1.0
-        yc = (2.0 * (cy - pt3[1] * scale) / h) - 1.0
-        return (xc, yc, 0.0, 1.0)
-
-    def _draw_solid_batch(self, verts_list, mode):
-        if not verts_list:
-            return
-        data = np.array(verts_list, dtype=np.float32)
-        vbo = self.ctx.buffer(data.tobytes())
-        vao = self.ctx.simple_vertex_array(self.solid_prog, vbo, "in_clip", "in_color")
-        vao.render(mode)
-        vao.release()
-        vbo.release()
-
-    def _draw_tex_batch(self, tex, verts_list):
-        if not verts_list or tex is None:
-            return
-        data = np.array(verts_list, dtype=np.float32)
-        vbo = self.ctx.buffer(data.tobytes())
-        vao = self.ctx.simple_vertex_array(self.tex_prog, vbo, "in_clip", "in_uv")
-        tex.use(location=0)
-        vao.render(moderngl.TRIANGLES)
-        vao.release()
-        vbo.release()
-
-    def render_frame(self, w, h, bg_rgb, draw_batches, skins, is_persp):
-        """draw_batches: list of (items, cx, cy, scale, use_skins_flag)."""
-        if not self._ensure_init():
-            return None
-        try:
-            self._ensure_fbo(w, h)
-            target = self.msaa_fbo if self.msaa_fbo is not None else self.resolve_fbo
-            target.use()
-            self.ctx.viewport = (0, 0, w, h)
-            self.ctx.clear(bg_rgb[0] / 255.0, bg_rgb[1] / 255.0, bg_rgb[2] / 255.0, 1.0)
-
-            base_col = (17 / 255.0, 17 / 255.0, 27 / 255.0, 1.0)
-            outline_col = (24 / 255.0, 25 / 255.0, 38 / 255.0, 1.0)
-            tri_idx = (0, 1, 2, 0, 2, 3)
-
-            # Collect commands preserving exact painter's order across overlapping items
-            solid_tris = []
-            solid_lines = []
-            tex_run_face = None
-            tex_run_verts = []
-
-            def flush_solid():
-                nonlocal solid_tris, solid_lines
-                if solid_tris:
-                    self._draw_solid_batch(solid_tris, moderngl.TRIANGLES)
-                    solid_tris = []
-                if solid_lines:
-                    self._draw_solid_batch(solid_lines, moderngl.LINES)
-                    solid_lines = []
-
-            def flush_tex():
-                nonlocal tex_run_face, tex_run_verts
-                if tex_run_verts and tex_run_face is not None:
-                    tex = self._get_face_texture(skins, tex_run_face)
-                    self._draw_tex_batch(tex, tex_run_verts)
-                tex_run_face = None
-                tex_run_verts = []
-
-            for items, cx, cy, scale, use_skins in draw_batches:
-                for item in items:
-                    base_cam = item["base_cam"]
-                    if base_cam is not None:
-                        if tex_run_verts:
-                            flush_tex()
-                        c4 = [self._cam_to_clip(p, cx, cy, scale, w, h, is_persp) for p in base_cam]
-                        for k in tri_idx:
-                            solid_tris.append(c4[k] + base_col)
-                        for a, b in ((0, 1), (1, 2), (2, 3), (3, 0)):
-                            solid_lines.append(c4[a] + (0.0, 0.0, 0.0, 1.0))
-                            solid_lines.append(c4[b] + (0.0, 0.0, 0.0, 1.0))
-
-                    st = item["sticker"]
-                    if st is not None:
-                        s_cam = st["s_cam"]
-                        c4 = [self._cam_to_clip(p, cx, cy, scale, w, h, is_persp) for p in s_cam]
-                        orig_f = st["orig_face"]
-                        has_tex = use_skins and skins.has_face_skin(orig_f)
-
-                        if not has_tex or skins.faces[orig_f]["has_alpha"]:
-                            if tex_run_verts:
-                                flush_tex()
-                            r, g, b = hex_to_rgb(st["color"])
-                            scol = (r / 255.0, g / 255.0, b / 255.0, 1.0)
-                            for k in tri_idx:
-                                solid_tris.append(c4[k] + scol)
-                            if not st["seamless"]:
-                                for a, b in ((0, 1), (1, 2), (2, 3), (3, 0)):
-                                    solid_lines.append(c4[a] + outline_col)
-                                    solid_lines.append(c4[b] + outline_col)
-
-                        if has_tex:
-                            if solid_tris or solid_lines:
-                                flush_solid()
-                            if tex_run_face is not None and tex_run_face != orig_f:
-                                flush_tex()
-                            tex_run_face = orig_f
-                            uvs = st["atlas_uvs"]
-                            for k in tri_idx:
-                                tex_run_verts.append(c4[k] + uvs[k])
-
-            flush_solid()
-            flush_tex()
-
-            if self.msaa_fbo is not None:
-                self.ctx.copy_framebuffer(self.resolve_fbo, self.msaa_fbo)
-            raw = self.resolve_fbo.read(components=4, alignment=1)
-            return Image.frombytes("RGBA", (w, h), raw)
-        except Exception:
-            self.available = False
-            self.release()
-            return None
-
-    def release(self):
-        for entry in self.face_textures.values():
-            try:
-                entry[3].release()
-            except Exception:
-                pass
-        self.face_textures.clear()
-        for obj in (self.msaa_fbo, self.msaa_rb, self.resolve_fbo, self.resolve_tex, self.solid_prog, self.tex_prog, self.ctx):
-            if obj is not None:
-                try:
-                    obj.release()
-                except Exception:
-                    pass
-        self.msaa_fbo = self.msaa_rb = self.resolve_fbo = self.resolve_tex = None
-        self.solid_prog = self.tex_prog = self.ctx = None
-        self.fbo_size = (0, 0)
-
-
 class CubeRenderer:
-    """Renders Main Cube + Original Position cube onto a Tkinter Canvas with 3-tier acceleration."""
+    """Renders Main Cube + Original Position cube onto a Tkinter Canvas."""
 
     def __init__(self):
-        self.gl_backend = ModernGLBackend()
         self._frame_tk_img = None
         self._frame_tk_size = None
-        self._canvas_img_id = None
-        self._last_geom_key = None
-        self._cached_scene = None
+        self._last_render_key = None
         self._active_backend_label = "Tkinter Vector (No Skins)"
 
-    def release(self):
-        self.gl_backend.release()
-
     def invalidate_cache(self):
-        self._last_geom_key = None
-        self._cached_scene = None
+        self._last_render_key = None
 
     def active_backend_label(self):
         return self._active_backend_label
 
-    def resolve_skin_backend(self, pref_backend):
-        if pref_backend == "moderngl":
-            if self.gl_backend.available:
-                return "moderngl"
-            return "opencv" if (HAS_OPENCV and HAS_NUMPY) else "pillow"
-        if pref_backend == "opencv":
-            return "opencv" if (HAS_OPENCV and HAS_NUMPY) else "pillow"
+    @staticmethod
+    def resolve_skin_backend(pref_backend):
         if pref_backend == "pillow":
             return "pillow"
-        # auto
-        if self.gl_backend.available:
-            return "moderngl"
         if HAS_OPENCV and HAS_NUMPY:
             return "opencv"
         return "pillow"
@@ -1759,7 +1359,7 @@ class CubeRenderer:
         return tuple(round(v, 5) for row in M for v in row)
 
     def _collect_nxn_faces(self, cube_state, rot_mat, cx, cy, scale, front_face, top_face,
-                           projection, show_labels, anim_state, skins, use_skins, allow_intact_fastpath):
+                           projection, show_labels, anim_state, skins, use_skins):
         n = cube_state.n
         half_cubie = 1.0 / n
         unit_step = 1.0 / n
@@ -1778,9 +1378,8 @@ class CubeRenderer:
         }
 
         intact_map = {}
-        if allow_intact_fastpath and use_skins and anim is None:
-            raw_intact = cube_state.intact_picture_faces()
-            for norm, orig_f in raw_intact.items():
+        if use_skins and anim is None:
+            for norm, orig_f in cube_state.intact_picture_faces().items():
                 if skins.has_face_skin(orig_f) and skins.faces[orig_f]["mode"] == "Picture Cube":
                     intact_map[norm] = orig_f
 
@@ -1838,18 +1437,19 @@ class CubeRenderer:
                 seamless = use_skins and st is not None and skins.face_is_seamless(st["orig_face"])
 
                 if seamless and stickers_only:
-                    base_cam = None
                     base_pts = None
                 else:
-                    base_cam = [
-                        (
-                            fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
-                            fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
-                            fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
+                    base_pts = [
+                        self._project_pt(
+                            (
+                                fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
+                                fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
+                                fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
+                            ),
+                            cx, cy, scale, is_persp,
                         )
                         for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
                     ]
-                    base_pts = [self._project_pt(p, cx, cy, scale, is_persp) for p in base_cam]
 
                 sticker_info = None
                 if st is not None:
@@ -1861,29 +1461,20 @@ class CubeRenderer:
                         fc_cam[1] + fn_cam[1] * 0.002,
                         fc_cam[2] + fn_cam[2] * 0.002,
                     )
-                    s_cam = [
-                        (
-                            sc_cam[0] + fu_cam[0] * (su * s_half) + fv_cam[0] * (sv * s_half),
-                            sc_cam[1] + fu_cam[1] * (su * s_half) + fv_cam[1] * (sv * s_half),
-                            sc_cam[2] + fu_cam[2] * (su * s_half) + fv_cam[2] * (sv * s_half),
+                    s_pts = [
+                        self._project_pt(
+                            (
+                                sc_cam[0] + fu_cam[0] * (su * s_half) + fv_cam[0] * (sv * s_half),
+                                sc_cam[1] + fu_cam[1] * (su * s_half) + fv_cam[1] * (sv * s_half),
+                                sc_cam[2] + fu_cam[2] * (su * s_half) + fv_cam[2] * (sv * s_half),
+                            ),
+                            cx, cy, scale, is_persp,
                         )
                         for su, sv in ((-1, 1), (-1, -1), (1, -1), (1, 1))
                     ]
-                    s_pts = [self._project_pt(p, cx, cy, scale, is_persp) for p in s_cam]
 
                     rot_k = st["rot_steps"] % 4
                     tile_uvs = uv_corners[rot_k:] + uv_corners[:rot_k]
-
-                    if use_skins and skins.has_face_skin(orig_f):
-                        if skins.faces[orig_f]["mode"] == "Repeat Sticker" or n == 1:
-                            u0, u1, v0, v1 = 0.0, 1.0, 0.0, 1.0
-                        else:
-                            u0, u1 = st["col"] / n, (st["col"] + 1) / n
-                            v0, v1 = st["row"] / n, (st["row"] + 1) / n
-                        raw_atlas = [(u0, v0), (u0, v1), (u1, v1), (u1, v0)]
-                        atlas_uvs = raw_atlas[rot_k:] + raw_atlas[:rot_k]
-                    else:
-                        atlas_uvs = tile_uvs
 
                     lpos = None
                     if st["letter"]:
@@ -1907,7 +1498,6 @@ class CubeRenderer:
                         intact_depth_acc[norm].append(depth_key)
 
                     sticker_info = {
-                        "s_cam": s_cam,
                         "s_pts": s_pts,
                         "color": st["color"],
                         "orig_face": orig_f,
@@ -1915,7 +1505,6 @@ class CubeRenderer:
                         "row": st["row"],
                         "n": n,
                         "tile_uvs": tile_uvs,
-                        "atlas_uvs": atlas_uvs,
                         "letter": st["letter"],
                         "lpos": lpos,
                         "seamless": seamless,
@@ -1924,31 +1513,30 @@ class CubeRenderer:
 
                 draw_items.append({
                     "depth": depth_key,
-                    "base_cam": base_cam,
                     "base_pts": base_pts,
                     "sticker": sticker_info,
                     "intact_face": None,
                 })
 
-        # Add 1 whole-face quad item per visible intact Picture Cube face
         for norm, orig_f in intact_map.items():
             polys = intact_sticker_polys[norm]
             if not polys:
                 continue
             fn_cam, fu_cam, fv_cam = rot_basis[norm]
             fc_cam = (fn_cam[0] * 1.002, fn_cam[1] * 1.002, fn_cam[2] * 1.002)
-            face_cam = [
-                (
-                    fc_cam[0] + fu_cam[0] * su + fv_cam[0] * sv,
-                    fc_cam[1] + fu_cam[1] * su + fv_cam[1] * sv,
-                    fc_cam[2] + fu_cam[2] * su + fv_cam[2] * sv,
+            face_pts = [
+                self._project_pt(
+                    (
+                        fc_cam[0] + fu_cam[0] * su + fv_cam[0] * sv,
+                        fc_cam[1] + fu_cam[1] * su + fv_cam[1] * sv,
+                        fc_cam[2] + fu_cam[2] * su + fv_cam[2] * sv,
+                    ),
+                    cx, cy, scale, is_persp,
                 )
                 for su, sv in ((-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0))
             ]
-            face_pts = [self._project_pt(p, cx, cy, scale, is_persp) for p in face_cam]
             draw_items.append({
                 "depth": max(intact_depth_acc[norm]) + 1e-4,
-                "base_cam": None,
                 "base_pts": None,
                 "sticker": None,
                 "intact_face": {
@@ -1963,10 +1551,9 @@ class CubeRenderer:
         draw_items.sort(key=lambda it: it["depth"])
         return draw_items
 
-    # --- Precomputed Warp Spec (Cached Homography + Mask per Quad) ---
-
     @staticmethod
-    def _build_warp_spec_cv2(w, h, dst_pts, src_uvs, sw, sh, mask_polys=None):
+    def _warp_cv2(frame_np, src_np, dst_pts, src_uvs, has_alpha, mask_polys=None):
+        h, w = frame_np.shape[:2]
         xs = [p[0] for p in dst_pts]
         ys = [p[1] for p in dst_pts]
         min_x = max(0, int(math.floor(min(xs))))
@@ -1975,30 +1562,30 @@ class CubeRenderer:
         max_y = min(h, int(math.ceil(max(ys))) + 1)
         bw, bh = max_x - min_x, max_y - min_y
         if bw < 2 or bh < 2:
-            return None
+            return
 
+        sh, sw = src_np.shape[:2]
         local_dst = np.array([(x - min_x, y - min_y) for x, y in dst_pts], dtype=np.float32)
         src_px = np.array([(u * max(1, sw - 1), v * max(1, sh - 1)) for u, v in src_uvs], dtype=np.float32)
         try:
             M = cv2.getPerspectiveTransform(src_px, local_dst)
         except Exception:
-            return None
+            return
 
+        warped = cv2.warpPerspective(src_np, M, (bw, bh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         poly_mask = np.zeros((bh, bw), dtype=np.uint8)
         if mask_polys is not None:
-            pts_list = [np.round(np.array([(x - min_x, y - min_y) for x, y in poly], dtype=np.float32)).astype(np.int32) for poly in mask_polys]
+            pts_list = [
+                np.round(np.array([(x - min_x, y - min_y) for x, y in poly], dtype=np.float32)).astype(np.int32)
+                for poly in mask_polys
+            ]
             cv2.fillPoly(poly_mask, pts_list, 255)
         else:
             cv2.fillPoly(poly_mask, [np.round(local_dst).astype(np.int32)], 255)
 
-        return (min_x, min_y, max_x, max_y, bw, bh, M, poly_mask, poly_mask > 0)
-
-    @staticmethod
-    def _apply_warp_cv2(frame_np, src_np, spec, has_alpha):
-        min_x, min_y, max_x, max_y, bw, bh, M, poly_mask, mask_bool = spec
-        warped = cv2.warpPerspective(src_np, M, (bw, bh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         roi = frame_np[min_y:max_y, min_x:max_x]
         if not has_alpha:
+            mask_bool = poly_mask > 0
             roi[mask_bool] = warped[mask_bool]
         else:
             alpha = np.minimum(warped[:, :, 3], poly_mask).astype(np.uint16)[:, :, None]
@@ -2007,24 +1594,26 @@ class CubeRenderer:
             roi[:, :, 3] = 255
 
     @staticmethod
-    def _build_warp_spec_pil(w, h, dst_pts, src_uvs, sw, sh, mask_polys=None):
+    def _warp_pil(dst_img, src_img, dst_pts, src_uvs, has_alpha, mask_polys=None):
         xs = [p[0] for p in dst_pts]
         ys = [p[1] for p in dst_pts]
         min_x = max(0, int(math.floor(min(xs))))
         min_y = max(0, int(math.floor(min(ys))))
-        max_x = min(w, int(math.ceil(max(xs))) + 1)
-        max_y = min(h, int(math.ceil(max(ys))) + 1)
+        max_x = min(dst_img.width, int(math.ceil(max(xs))) + 1)
+        max_y = min(dst_img.height, int(math.ceil(max(ys))) + 1)
         bw, bh = max_x - min_x, max_y - min_y
         if bw < 2 or bh < 2:
-            return None
+            return
 
+        sw, sh = src_img.size
         local_dst = [(x - min_x, y - min_y) for x, y in dst_pts]
         src_px = [(u * max(1, sw - 1), v * max(1, sh - 1)) for u, v in src_uvs]
         try:
             coeffs = compute_perspective_coeffs(local_dst, src_px)
         except Exception:
-            return None
+            return
 
+        warped = src_img.transform((bw, bh), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BILINEAR)
         mask = Image.new("L", (bw, bh), 0)
         mdraw = ImageDraw.Draw(mask)
         if mask_polys is not None:
@@ -2032,90 +1621,54 @@ class CubeRenderer:
                 mdraw.polygon([(x - min_x, y - min_y) for x, y in poly], fill=255)
         else:
             mdraw.polygon(local_dst, fill=255)
-        return (min_x, min_y, bw, bh, coeffs, mask)
 
-    @staticmethod
-    def _apply_warp_pil(dst_img, src_img, spec, has_alpha):
-        min_x, min_y, bw, bh, coeffs, mask = spec
-        warped = src_img.transform((bw, bh), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BILINEAR)
         if has_alpha and warped.mode == "RGBA":
             comb = ImageChops.darker(warped.getchannel("A"), mask)
             dst_img.paste(warped, (min_x, min_y), comb)
         else:
             dst_img.paste(warped, (min_x, min_y), mask)
 
-    # --- OpenCV Frame Builder (with Stationary Base-Layer + Animated Overlay Cache) ---
-
-    def _build_cv2_scene_cache(self, w, h, bg_rgb, main_items, ref_items, skins):
-        base_np = np.empty((h, w, 4), dtype=np.uint8)
-        base_np[:, :, 0] = bg_rgb[0]
-        base_np[:, :, 1] = bg_rgb[1]
-        base_np[:, :, 2] = bg_rgb[2]
-        base_np[:, :, 3] = 255
-
-        anim_ops = []  # list of ("intact"|"tile", orig_f, n, col, row, spec, has_alpha)
+    def _render_skinned_cv2(self, w, h, bg_rgb, main_items, ref_items, skins):
+        frame_np = np.empty((h, w, 4), dtype=np.uint8)
+        frame_np[:, :, 0] = bg_rgb[0]
+        frame_np[:, :, 1] = bg_rgb[1]
+        frame_np[:, :, 2] = bg_rgb[2]
+        frame_np[:, :, 3] = 255
 
         for items, is_main in ((main_items, True), (ref_items, False)):
             for it in items:
                 if it["base_pts"]:
                     pts = np.round(np.array(it["base_pts"], dtype=np.float32)).astype(np.int32)
-                    cv2.fillPoly(base_np, [pts], (17, 17, 27, 255))
-                    cv2.polylines(base_np, [pts], True, (0, 0, 0, 255), 1, cv2.LINE_AA)
+                    cv2.fillPoly(frame_np, [pts], (17, 17, 27, 255))
+                    cv2.polylines(frame_np, [pts], True, (0, 0, 0, 255), 1, cv2.LINE_AA)
 
                 st = it["sticker"]
                 if st is not None:
                     r, g, b = hex_to_rgb(st["color"])
                     pts = np.round(np.array(st["s_pts"], dtype=np.float32)).astype(np.int32)
-                    cv2.fillPoly(base_np, [pts], (r, g, b, 255))
+                    cv2.fillPoly(frame_np, [pts], (r, g, b, 255))
                     if not st["seamless"]:
-                        cv2.polylines(base_np, [pts], True, (24, 25, 38, 255), 1, cv2.LINE_AA)
+                        cv2.polylines(frame_np, [pts], True, (24, 25, 38, 255), 1, cv2.LINE_AA)
 
                     if is_main and not st["handled_by_intact"] and skins.has_face_skin(st["orig_face"]):
                         orig_f = st["orig_face"]
                         tile_np = skins.get_sticker_tile_np(orig_f, st["n"], st["col"], st["row"])
                         if tile_np is not None:
-                            sh, sw = tile_np.shape[:2]
-                            spec = self._build_warp_spec_cv2(w, h, st["s_pts"], st["tile_uvs"], sw, sh)
-                            if spec is not None:
-                                has_a = skins.faces[orig_f]["has_alpha"]
-                                if skins.face_is_animated(orig_f):
-                                    anim_ops.append(("tile", orig_f, st["n"], st["col"], st["row"], spec, has_a))
-                                else:
-                                    self._apply_warp_cv2(base_np, tile_np, spec, has_a)
+                            self._warp_cv2(frame_np, tile_np, st["s_pts"], st["tile_uvs"], skins.faces[orig_f]["has_alpha"])
 
                 iface = it["intact_face"]
                 if is_main and iface is not None:
                     orig_f = iface["orig_face"]
-                    full_np = skins.get_full_frame_np(orig_f)
+                    full_np = skins.get_full_image_np(orig_f)
                     if full_np is not None:
-                        sh, sw = full_np.shape[:2]
                         mpolys = None if iface["seamless"] else iface["mask_polys"]
-                        spec = self._build_warp_spec_cv2(w, h, iface["face_pts"], iface["uvs"], sw, sh, mask_polys=mpolys)
-                        if spec is not None:
-                            has_a = skins.faces[orig_f]["has_alpha"]
-                            if skins.face_is_animated(orig_f):
-                                anim_ops.append(("intact", orig_f, 1, 0, 0, spec, has_a))
-                            else:
-                                self._apply_warp_cv2(base_np, full_np, spec, has_a)
+                        self._warp_cv2(frame_np, full_np, iface["face_pts"], iface["uvs"], skins.faces[orig_f]["has_alpha"], mask_polys=mpolys)
 
-        return {"backend": "opencv", "base_np": base_np, "anim_ops": anim_ops}
-
-    def _compose_cv2_from_cache(self, cache, skins):
-        if not cache["anim_ops"]:
-            return Image.fromarray(cache["base_np"], "RGBA")
-        frame_np = cache["base_np"].copy()
-        for kind, orig_f, n, col, row, spec, has_a in cache["anim_ops"]:
-            src_np = skins.get_full_frame_np(orig_f) if kind == "intact" else skins.get_sticker_tile_np(orig_f, n, col, row)
-            if src_np is not None:
-                self._apply_warp_cv2(frame_np, src_np, spec, has_a)
         return Image.fromarray(frame_np, "RGBA")
 
-    # --- Pillow Frame Builder (with Stationary Base-Layer + Animated Overlay Cache) ---
-
-    def _build_pil_scene_cache(self, w, h, bg_rgb, main_items, ref_items, skins):
-        base_img = Image.new("RGBA", (w, h), bg_rgb + (255,))
-        draw = ImageDraw.Draw(base_img)
-        anim_ops = []
+    def _render_skinned_pil(self, w, h, bg_rgb, main_items, ref_items, skins):
+        frame_img = Image.new("RGBA", (w, h), bg_rgb + (255,))
+        draw = ImageDraw.Draw(frame_img)
 
         for items, is_main in ((main_items, True), (ref_items, False)):
             for it in items:
@@ -2130,43 +1683,17 @@ class CubeRenderer:
                         orig_f = st["orig_face"]
                         tile_pil = skins.get_sticker_tile_pil(orig_f, st["n"], st["col"], st["row"])
                         if tile_pil is not None:
-                            sw, sh = tile_pil.size
-                            spec = self._build_warp_spec_pil(w, h, st["s_pts"], st["tile_uvs"], sw, sh)
-                            if spec is not None:
-                                has_a = skins.faces[orig_f]["has_alpha"]
-                                if skins.face_is_animated(orig_f):
-                                    anim_ops.append(("tile", orig_f, st["n"], st["col"], st["row"], spec, has_a))
-                                else:
-                                    self._apply_warp_pil(base_img, tile_pil, spec, has_a)
+                            self._warp_pil(frame_img, tile_pil, st["s_pts"], st["tile_uvs"], skins.faces[orig_f]["has_alpha"])
 
                 iface = it["intact_face"]
                 if is_main and iface is not None:
                     orig_f = iface["orig_face"]
-                    full_pil = skins.get_full_frame_pil(orig_f)
+                    full_pil = skins.get_full_image_pil(orig_f)
                     if full_pil is not None:
-                        sw, sh = full_pil.size
                         mpolys = None if iface["seamless"] else iface["mask_polys"]
-                        spec = self._build_warp_spec_pil(w, h, iface["face_pts"], iface["uvs"], sw, sh, mask_polys=mpolys)
-                        if spec is not None:
-                            has_a = skins.faces[orig_f]["has_alpha"]
-                            if skins.face_is_animated(orig_f):
-                                anim_ops.append(("intact", orig_f, 1, 0, 0, spec, has_a))
-                            else:
-                                self._apply_warp_pil(base_img, full_pil, spec, has_a)
+                        self._warp_pil(frame_img, full_pil, iface["face_pts"], iface["uvs"], skins.faces[orig_f]["has_alpha"], mask_polys=mpolys)
 
-        return {"backend": "pillow", "base_img": base_img, "anim_ops": anim_ops}
-
-    def _compose_pil_from_cache(self, cache, skins):
-        if not cache["anim_ops"]:
-            return cache["base_img"]
-        frame_img = cache["base_img"].copy()
-        for kind, orig_f, n, col, row, spec, has_a in cache["anim_ops"]:
-            src_img = skins.get_full_frame_pil(orig_f) if kind == "intact" else skins.get_sticker_tile_pil(orig_f, n, col, row)
-            if src_img is not None:
-                self._apply_warp_pil(frame_img, src_img, spec, has_a)
         return frame_img
-
-    # --- Canvas Overlay Helpers ---
 
     def _draw_front_top_badges(self, canvas, rot_mat, front_face, top_face, cx, cy, scale, is_persp):
         v_F = FACE_DEFS[front_face]["normal"]
@@ -2202,26 +1729,6 @@ class CubeRenderer:
         canvas.create_text(x - 1, y - 1, text=text, font=font, fill="#000000")
         canvas.create_text(x, y, text=text, font=font, fill=fill)
 
-    def _blit_pil_to_canvas(self, canvas, frame_img, w, h, in_place):
-        if in_place and self._canvas_img_id is not None and self._frame_tk_img is not None and self._frame_tk_size == (w, h):
-            try:
-                self._frame_tk_img.paste(frame_img)
-                return True
-            except Exception:
-                pass
-        if self._frame_tk_img is None or self._frame_tk_size != (w, h):
-            self._frame_tk_img = ImageTk.PhotoImage(frame_img)
-            self._frame_tk_size = (w, h)
-        else:
-            try:
-                self._frame_tk_img.paste(frame_img)
-            except Exception:
-                self._frame_tk_img = ImageTk.PhotoImage(frame_img)
-        self._canvas_img_id = canvas.create_image(0, 0, anchor="nw", image=self._frame_tk_img)
-        return False
-
-    # --- Main Render Entrypoint ---
-
     def render(self, canvas, main_cube, ref_cube, rot_matrix, view_base_mat,
                orig_f, orig_t, trans_f, trans_t, projection, show_labels, show_letters,
                anim_state, skins, fg_hex, pref_backend="auto"):
@@ -2229,6 +1736,26 @@ class CubeRenderer:
         h = canvas.winfo_height()
         if w < 24 or h < 24:
             return
+
+        ref_mat = mat_mul(view_base_mat, flat_matrix_for(orig_f, orig_t))
+        bg_hex = canvas.cget("bg")
+        use_tex = skins.has_any_skin()
+        backend = self.resolve_skin_backend(pref_backend) if use_tex else "vector"
+
+        if anim_state is None:
+            render_key = (
+                backend, w, h, projection,
+                self._round_mat_key(rot_matrix),
+                self._round_mat_key(ref_mat),
+                main_cube.version, main_cube.n,
+                orig_f, orig_t, trans_f, trans_t,
+                show_labels, show_letters, bg_hex, fg_hex,
+                skins.geometry_signature() if use_tex else None,
+            )
+            if render_key == self._last_render_key:
+                return
+        else:
+            render_key = None
 
         is_persp = projection == "persp"
         main_w = w * (1.0 - REF_SPLIT_PCT / 100.0)
@@ -2242,31 +1769,51 @@ class CubeRenderer:
         ref_cy = h / 2.0
         ref_scale = min(avail_right_w * 0.68, h) * base_factor
 
-        ref_mat = mat_mul(view_base_mat, flat_matrix_for(orig_f, orig_t))
-        bg_hex = canvas.cget("bg")
-        bg_rgb = hex_to_rgb(bg_hex)
-        use_tex = skins.has_any_skin()
+        main_items = self._collect_nxn_faces(
+            main_cube, rot_matrix, main_cx, main_cy, main_scale,
+            trans_f, trans_t, projection, show_labels, anim_state, skins, use_tex,
+        )
+        ref_items = self._collect_nxn_faces(
+            ref_cube, ref_mat, ref_cx, ref_cy, ref_scale,
+            orig_f, orig_t, projection, show_labels, None, skins, False,
+        )
 
-        if not use_tex:
+        canvas.delete("all")
+        letters_to_draw = []
+        main_letter_sz = max(7, int(main_scale * 0.088))
+        ref_letter_sz = max(6, int(ref_scale * 0.088))
+
+        if use_tex:
+            bg_rgb = hex_to_rgb(bg_hex)
+            frame_img = None
+            if backend == "opencv":
+                try:
+                    frame_img = self._render_skinned_cv2(w, h, bg_rgb, main_items, ref_items, skins)
+                    self._active_backend_label = "OpenCV + NumPy (SIMD)"
+                except Exception:
+                    frame_img = None
+            if frame_img is None:
+                frame_img = self._render_skinned_pil(w, h, bg_rgb, main_items, ref_items, skins)
+                self._active_backend_label = "Pillow (CPU)"
+
+            if self._frame_tk_img is None or self._frame_tk_size != (w, h):
+                self._frame_tk_img = ImageTk.PhotoImage(frame_img)
+                self._frame_tk_size = (w, h)
+            else:
+                try:
+                    self._frame_tk_img.paste(frame_img)
+                except Exception:
+                    self._frame_tk_img = ImageTk.PhotoImage(frame_img)
+            canvas.create_image(0, 0, anchor="nw", image=self._frame_tk_img)
+
+            if show_letters:
+                for items, l_sz in ((main_items, main_letter_sz), (ref_items, ref_letter_sz)):
+                    for it in items:
+                        st = it["sticker"]
+                        if st is not None and st["letter"] and st["lpos"] is not None:
+                            letters_to_draw.append((st["lpos"][0], st["lpos"][1], st["letter"], l_sz))
+        else:
             self._active_backend_label = "Tkinter Vector (No Skins)"
-            self._last_geom_key = None
-            self._cached_scene = None
-            self._canvas_img_id = None
-
-            main_items = self._collect_nxn_faces(
-                main_cube, rot_matrix, main_cx, main_cy, main_scale,
-                trans_f, trans_t, projection, show_labels, anim_state, skins, False, False,
-            )
-            ref_items = self._collect_nxn_faces(
-                ref_cube, ref_mat, ref_cx, ref_cy, ref_scale,
-                orig_f, orig_t, projection, show_labels, None, skins, False, False,
-            )
-
-            canvas.delete("all")
-            letters_to_draw = []
-            main_letter_sz = max(7, int(main_scale * 0.088))
-            ref_letter_sz = max(6, int(ref_scale * 0.088))
-
             for items, l_sz in ((main_items, main_letter_sz), (ref_items, ref_letter_sz)):
                 for it in items:
                     if it["base_pts"]:
@@ -2277,140 +1824,6 @@ class CubeRenderer:
                         if st["letter"] and show_letters and st["lpos"] is not None:
                             letters_to_draw.append((st["lpos"][0], st["lpos"][1], st["letter"], l_sz))
 
-            self._draw_overlays(
-                canvas, letters_to_draw, show_labels, rot_matrix, ref_mat,
-                trans_f, trans_t, orig_f, orig_t, main_cx, main_cy, main_scale,
-                ref_cx, ref_cy, ref_scale, avail_right_w, ref_items, fg_hex, is_persp,
-            )
-            return
-
-        # Skinned Render Path (ModernGL -> OpenCV -> Pillow)
-        backend = self.resolve_skin_backend(pref_backend)
-        stationary = anim_state is None
-        geom_key = (
-            backend, w, h, projection,
-            self._round_mat_key(rot_matrix),
-            self._round_mat_key(ref_mat),
-            main_cube.version, main_cube.n,
-            orig_f, orig_t, trans_f, trans_t,
-            show_labels, show_letters, bg_hex, fg_hex,
-            skins.geometry_signature(),
-        ) if stationary else None
-
-        can_reuse_geom = (
-            stationary
-            and geom_key == self._last_geom_key
-            and self._cached_scene is not None
-            and self._canvas_img_id is not None
-            and self._frame_tk_size == (w, h)
-        )
-
-        # --- Fast in-place GIF update when stationary geometry matches ---
-        if can_reuse_geom:
-            cache = self._cached_scene
-            frame_img = None
-            if cache["backend"] == "moderngl":
-                frame_img = self.gl_backend.render_frame(w, h, bg_rgb, cache["gl_batches"], skins, is_persp)
-                if frame_img is None:
-                    # GPU context dropped; invalidate and re-render with fallback
-                    self.invalidate_cache()
-                    self.render(
-                        canvas, main_cube, ref_cube, rot_matrix, view_base_mat,
-                        orig_f, orig_t, trans_f, trans_t, projection, show_labels, show_letters,
-                        anim_state, skins, fg_hex, pref_backend="opencv",
-                    )
-                    return
-            elif cache["backend"] == "opencv":
-                frame_img = self._compose_cv2_from_cache(cache, skins)
-            else:
-                frame_img = self._compose_pil_from_cache(cache, skins)
-
-            if frame_img is not None and self._blit_pil_to_canvas(canvas, frame_img, w, h, in_place=True):
-                return
-
-        # --- Full geometry build + render ---
-        allow_intact = backend in ("opencv", "pillow")
-        main_items = self._collect_nxn_faces(
-            main_cube, rot_matrix, main_cx, main_cy, main_scale,
-            trans_f, trans_t, projection, show_labels, anim_state, skins, True, allow_intact,
-        )
-        ref_items = self._collect_nxn_faces(
-            ref_cube, ref_mat, ref_cx, ref_cy, ref_scale,
-            orig_f, orig_t, projection, show_labels, None, skins, False, False,
-        )
-
-        frame_img = None
-        new_cache = None
-
-        if backend == "moderngl":
-            gl_batches = [
-                (main_items, main_cx, main_cy, main_scale, True),
-                (ref_items, ref_cx, ref_cy, ref_scale, False),
-            ]
-            frame_img = self.gl_backend.render_frame(w, h, bg_rgb, gl_batches, skins, is_persp)
-            if frame_img is not None:
-                self._active_backend_label = "ModernGL (GPU)"
-                new_cache = {"backend": "moderngl", "gl_batches": gl_batches}
-            else:
-                # Fallback if GPU init failed
-                backend = "opencv" if (HAS_OPENCV and HAS_NUMPY) else "pillow"
-                main_items = self._collect_nxn_faces(
-                    main_cube, rot_matrix, main_cx, main_cy, main_scale,
-                    trans_f, trans_t, projection, show_labels, anim_state, skins, True, True,
-                )
-
-        if frame_img is None and backend == "opencv":
-            try:
-                new_cache = self._build_cv2_scene_cache(w, h, bg_rgb, main_items, ref_items, skins)
-                frame_img = self._compose_cv2_from_cache(new_cache, skins)
-                self._active_backend_label = "OpenCV + NumPy (SIMD)"
-            except Exception:
-                backend = "pillow"
-                frame_img = None
-
-        if frame_img is None:
-            new_cache = self._build_pil_scene_cache(w, h, bg_rgb, main_items, ref_items, skins)
-            frame_img = self._compose_pil_from_cache(new_cache, skins)
-            self._active_backend_label = "Pillow (CPU)"
-
-        canvas.delete("all")
-        self._canvas_img_id = None
-        self._blit_pil_to_canvas(canvas, frame_img, w, h, in_place=False)
-
-        letters_to_draw = []
-        main_letter_sz = max(7, int(main_scale * 0.088))
-        ref_letter_sz = max(6, int(ref_scale * 0.088))
-        if show_letters:
-            for items, l_sz in ((main_items, main_letter_sz), (ref_items, ref_letter_sz)):
-                for it in items:
-                    st = it["sticker"]
-                    if st is not None and st["letter"] and st["lpos"] is not None:
-                        letters_to_draw.append((st["lpos"][0], st["lpos"][1], st["letter"], l_sz))
-
-        self._draw_overlays(
-            canvas, letters_to_draw, show_labels, rot_matrix, ref_mat,
-            trans_f, trans_t, orig_f, orig_t, main_cx, main_cy, main_scale,
-            ref_cx, ref_cy, ref_scale, avail_right_w, ref_items, fg_hex, is_persp,
-        )
-
-        if stationary:
-            self._last_geom_key = (
-                backend, w, h, projection,
-                self._round_mat_key(rot_matrix),
-                self._round_mat_key(ref_mat),
-                main_cube.version, main_cube.n,
-                orig_f, orig_t, trans_f, trans_t,
-                show_labels, show_letters, bg_hex, fg_hex,
-                skins.geometry_signature(),
-            )
-            self._cached_scene = new_cache
-        else:
-            self._last_geom_key = None
-            self._cached_scene = None
-
-    def _draw_overlays(self, canvas, letters_to_draw, show_labels, rot_matrix, ref_mat,
-                       trans_f, trans_t, orig_f, orig_t, main_cx, main_cy, main_scale,
-                       ref_cx, ref_cy, ref_scale, avail_right_w, ref_items, fg_hex, is_persp):
         for lx, ly, letter, l_sz in letters_to_draw:
             self._draw_shadow_text(canvas, lx, ly, letter, font=("Segoe UI", l_sz, "bold"))
 
@@ -2433,7 +1846,7 @@ class CubeRenderer:
             font=("Segoe UI", title_sz, "bold"),
             fill=fg_hex,
         )
-
+        self._last_render_key = render_key
 
 # ==============================================================================
 # SECTION 6: cube_dialogs (Secondary Windows & Toolkit Window Helpers)
@@ -2442,8 +1855,10 @@ class CubeRenderer:
 def center_window_on_parent(win, parent, width=None, height=None):
     win.update_idletasks()
     parent.update_idletasks()
-    ww = width if width else win.winfo_reqwidth()
-    wh = height if height else win.winfo_reqheight()
+    req_w = win.winfo_reqwidth()
+    req_h = win.winfo_reqheight()
+    ww = max(width, req_w) if width else req_w
+    wh = max(height, req_h) if height else (req_h + 8)
     pw = parent.winfo_width()
     ph = parent.winfo_height()
     px = parent.winfo_rootx()
@@ -2521,7 +1936,7 @@ class CsTimerSolveDialog(tk.Toplevel):
         ttk.Radiobutton(mode_row, text="Play Scramble Only (from Solved)", variable=self.mode_var, value="scramble_only").pack(side=tk.LEFT)
 
         btns = ttk.Frame(main)
-        btns.pack(fill=tk.X)
+        btns.pack(fill=tk.X, pady=(4, 0))
         ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(btns, text="Load into Playback", command=self._on_load).pack(side=tk.RIGHT)
 
@@ -2604,13 +2019,13 @@ class CubeViewDialog(tk.Toplevel):
         ttk.Label(main, textvariable=self.err_var, foreground="#DC2626").pack(anchor="w", pady=(0, 6))
 
         btns = ttk.Frame(main)
-        btns.pack(fill=tk.X)
-        ttk.Button(btns, text="Set to Default", command=self._on_default).pack(side=tk.LEFT)
+        btns.pack(fill=tk.X, pady=(4, 2))
+        ttk.Button(btns, text="Reset to Default", command=self._on_default).pack(side=tk.LEFT)
         ttk.Button(btns, text="Cancel", command=self._on_cancel).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="Set As", command=self._on_set_as).pack(side=tk.RIGHT)
+        ttk.Button(btns, text="OK", width=10, command=self._on_ok).pack(side=tk.RIGHT)
 
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        center_window_on_parent(self, app.root, 580, 265)
+        center_window_on_parent(self, app.root, width=580)
 
     def _on_angle_slide(self, which, val):
         if self._syncing:
@@ -2696,7 +2111,7 @@ class CubeViewDialog(tk.Toplevel):
         self._syncing = False
         self._push_preview()
 
-    def _on_set_as(self):
+    def _on_ok(self):
         try:
             elev = self._parse_field("elev")
             yaw = self._parse_field("yaw")
@@ -2722,7 +2137,7 @@ class CubeViewDialog(tk.Toplevel):
 class SkinsDialog(tk.Toplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
-        self.title("Cube Skins & Animated GIFs")
+        self.title("Cube Skins")
         self.transient(parent)
         self.grab_set()
         self.app = app
@@ -2735,12 +2150,12 @@ class SkinsDialog(tk.Toplevel):
         if not HAS_PILLOW:
             ttk.Label(
                 s,
-                text="Note: Pillow is not installed in this Python environment. Install it with 'py -m pip install pillow' to enable image/GIF skins.",
+                text="Note: Pillow is not installed in this Python environment. Install it with 'py -m pip install pillow' to enable image skins.",
                 foreground="#DC2626",
                 wraplength=690,
             ).pack(anchor="w", pady=(0, 8))
 
-        top_opts = ttk.LabelFrame(s, text="Global Skin & Gap Options (1024x1024 Static / Animated GIFs)", padding=8)
+        top_opts = ttk.LabelFrame(s, text="Global Skin & Gap Options (1024x1024 Static Images)", padding=8)
         top_opts.pack(fill=tk.X, pady=(0, 8))
 
         r1 = ttk.Frame(top_opts)
@@ -2757,12 +2172,9 @@ class SkinsDialog(tk.Toplevel):
         ttk.Radiobutton(r2, text="Center-Crop to Square", variable=self.crop_var, value="crop", command=self._apply_skin_opts).pack(side=tk.LEFT, padx=8)
         ttk.Radiobutton(r2, text="Stretch to Fit", variable=self.crop_var, value="stretch", command=self._apply_skin_opts).pack(side=tk.LEFT)
 
-        ext_hint = ".jpg, .jpeg, .png, .gif (static & animated), .webp, .bmp"
-        if HAS_PYAV:
-            ext_hint += ", .mp4, .mov, .webm, .mkv, .avi (PyAV)"
         info_text = (
-            f"Supported file types: {ext_hint}.\n"
-            "Formats can be mixed freely across sides (for example: White.jpg, Yellow.gif, Green.png).\n"
+            "Supported static image types: .jpg, .jpeg, .png, .gif (first frame), .webp, .bmp.\n"
+            "Formats can be mixed freely across sides (for example: White.jpg, Yellow.png, Green.webp).\n"
             "When loading a Skin Folder, name files: White, Yellow, Green, Blue, Orange, Red."
         )
         ttk.Label(top_opts, text=info_text, wraplength=690).pack(anchor="w", pady=(6, 4))
@@ -2807,7 +2219,7 @@ class SkinsDialog(tk.Toplevel):
 
         ttk.Button(s, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
         self._refresh_save_btn_state()
-        center_window_on_parent(self, app.root, 780, 580)
+        center_window_on_parent(self, app.root, width=780)
 
     def _refresh_save_btn_state(self):
         self.save_skin_btn.config(state=tk.NORMAL if self.app.skins.has_any_skin() else tk.DISABLED)
@@ -2834,14 +2246,13 @@ class SkinsDialog(tk.Toplevel):
 
     def _pick_face_file(self, fkey):
         if not HAS_PILLOW:
-            messagebox.showwarning("Pillow Required", "Pillow is needed to load JPG/PNG/GIF skins.\nInstall with: py -m pip install pillow", parent=self)
+            messagebox.showwarning("Pillow Required", "Pillow is needed to load image skins.\nInstall with: py -m pip install pillow", parent=self)
             return
-        patterns = " ".join(f"*{ext}" for ext in SkinManager.supported_extensions())
-        label = "Image / GIF / Video files" if HAS_PYAV else "Image / GIF files"
+        patterns = " ".join(f"*{ext}" for ext in SKIN_IMAGE_EXTS)
         path = filedialog.askopenfilename(
             parent=self,
-            title=f"Select Skin for {FACE_DEFS[fkey]['name']}",
-            filetypes=[(label, patterns), ("All files", "*.*")],
+            title=f"Select Image for {FACE_DEFS[fkey]['name']}",
+            filetypes=[("Image files", patterns), ("All files", "*.*")],
         )
         if path:
             ok, msg = self.app.skins.load_face_file(fkey, path)
@@ -2850,7 +2261,7 @@ class SkinsDialog(tk.Toplevel):
                 self.app.on_skins_updated()
                 self._refresh_save_btn_state()
             else:
-                messagebox.showerror("Skin Load Error", f"Could not load skin:\n{msg}", parent=self)
+                messagebox.showerror("Skin Load Error", f"Could not load image:\n{msg}", parent=self)
 
     def _clear_face(self, fkey):
         self.app.skins.clear_face(fkey)
@@ -2892,7 +2303,7 @@ class PreferencesDialog(tk.Toplevel):
         self.tab_files = ttk.Frame(nb, padding=12)
         self.tab_perf = ttk.Frame(nb, padding=12)
         nb.add(self.tab_files, text="Files & Storage")
-        nb.add(self.tab_perf, text="Animation & GIF Performance")
+        nb.add(self.tab_perf, text="Animation & Performance")
 
         self._build_files_tab()
         self._build_perf_tab()
@@ -2901,7 +2312,7 @@ class PreferencesDialog(tk.Toplevel):
         bottom.pack(fill=tk.X)
         ttk.Button(bottom, text="Close", command=self.destroy).pack(side=tk.RIGHT)
 
-        center_window_on_parent(self, app.root, 660, 520)
+        center_window_on_parent(self, app.root, width=640)
 
     def _build_files_tab(self):
         f = self.tab_files
@@ -2923,7 +2334,7 @@ class PreferencesDialog(tk.Toplevel):
             ttk.Radiobutton(f, text=label, variable=self.fmt_var, value=val, command=self._save_file_prefs).pack(anchor="w", pady=2)
 
         self.file_note_var = tk.StringVar(value=f"Active library path: {self.app.get_library_filepath()}")
-        ttk.Label(f, textvariable=self.file_note_var, wraplength=600).pack(anchor="w", pady=(14, 0))
+        ttk.Label(f, textvariable=self.file_note_var, wraplength=580).pack(anchor="w", pady=(14, 0))
 
     def _choose_alg_dir(self):
         d = filedialog.askdirectory(initialdir=self.dir_var.get(), title="Select Saved Algorithms Folder", parent=self)
@@ -2991,38 +2402,15 @@ class PreferencesDialog(tk.Toplevel):
         self.sens_var = tk.DoubleVar(value=perf.get("mouse_sens", 1.0))
         ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_perf()).pack(side=tk.LEFT, padx=8)
 
-        gif_box = ttk.LabelFrame(p, text="Animated GIF & Skin Performance", padding=10)
-        gif_box.pack(fill=tk.X)
+        skin_box = ttk.LabelFrame(p, text="Skin Rendering", padding=10)
+        skin_box.pack(fill=tk.X)
 
-        self.pause_drag_var = tk.BooleanVar(value=perf.get("pause_gifs_on_drag", True))
-        ttk.Checkbutton(
-            gif_box,
-            text="Pause Animated GIFs while dragging cube or turning layers",
-            variable=self.pause_drag_var,
-            command=self._save_perf,
-        ).pack(anchor="w", pady=2)
-
-        row_res = ttk.Frame(gif_box)
-        row_res.pack(fill=tk.X, pady=(6, 2))
-        ttk.Label(row_res, text="GIF Frame Resolution:").pack(side=tk.LEFT)
-        self.gif_res_var = tk.IntVar(value=perf.get("gif_res", 512))
-        for res_val, lbl in [(256, "256x256 (Fast)"), (512, "512x512 (Balanced)"), (1024, "1024x1024 (Max RAM)")]:
-            ttk.Radiobutton(row_res, text=lbl, variable=self.gif_res_var, value=res_val, command=self._save_gif_res).pack(side=tk.LEFT, padx=8)
-
-        row_fps = ttk.Frame(gif_box)
-        row_fps.pack(fill=tk.X, pady=(4, 4))
-        ttk.Label(row_fps, text="GIF Frame Rate Cap:").pack(side=tk.LEFT)
-        self.gif_fps_var = tk.IntVar(value=perf.get("gif_fps", 20))
-        for fps_val, lbl in [(12, "12 FPS (Eco)"), (20, "20 FPS (Smooth)"), (30, "30 FPS (Max)")]:
-            ttk.Radiobutton(row_fps, text=lbl, variable=self.gif_fps_var, value=fps_val, command=self._save_perf).pack(side=tk.LEFT, padx=8)
-
-        row_be = ttk.Frame(gif_box)
-        row_be.pack(fill=tk.X, pady=(4, 2))
+        row_be = ttk.Frame(skin_box)
+        row_be.pack(fill=tk.X, pady=(2, 4))
         ttk.Label(row_be, text="Skin Render Backend:").pack(side=tk.LEFT)
         self.backend_var = tk.StringVar(value=perf.get("render_backend", "auto"))
         backends = [
             ("auto", "Auto (Best)", True),
-            ("moderngl", "ModernGL (GPU)", self.app.renderer.gl_backend.available),
             ("opencv", "OpenCV (SIMD)", HAS_OPENCV and HAS_NUMPY),
             ("pillow", "Pillow (CPU)", HAS_PILLOW),
         ]
@@ -3030,31 +2418,21 @@ class PreferencesDialog(tk.Toplevel):
             rb = ttk.Radiobutton(row_be, text=lbl, variable=self.backend_var, value=val, command=self._save_perf)
             if not enabled:
                 rb.config(state=tk.DISABLED)
-            rb.pack(side=tk.LEFT, padx=6)
+            rb.pack(side=tk.LEFT, padx=8)
 
         self.active_be_var = tk.StringVar()
-        ttk.Label(gif_box, textvariable=self.active_be_var).pack(anchor="w", pady=(6, 0))
+        ttk.Label(skin_box, textvariable=self.active_be_var).pack(anchor="w", pady=(4, 0))
         self._refresh_backend_status()
 
     def _refresh_backend_status(self):
         resolved = self.app.renderer.resolve_skin_backend(self.backend_var.get())
-        pretty = {"moderngl": "ModernGL (GPU)", "opencv": "OpenCV + NumPy (SIMD)", "pillow": "Pillow (CPU)"}.get(resolved, resolved)
+        pretty = {"opencv": "OpenCV + NumPy (SIMD)", "pillow": "Pillow (CPU)"}.get(resolved, resolved)
         self.active_be_var.set(f"Active Skin Backend: {pretty}  •  Current Viewport: {self.app.renderer.active_backend_label()}")
-
-    def _save_gif_res(self):
-        new_res = self.gif_res_var.get()
-        if self.app.skins.gif_res != new_res:
-            self.app.skins.gif_res = new_res
-            self.app.skins.reload_all()
-        self._save_perf()
 
     def _save_perf(self):
         s = self.app.settings
         s["anim_mode"] = self.anim_mode_var.get()
         s["mouse_sens"] = round(self.sens_var.get(), 2)
-        s["pause_gifs_on_drag"] = self.pause_drag_var.get()
-        s["gif_res"] = self.gif_res_var.get()
-        s["gif_fps"] = self.gif_fps_var.get()
         s["render_backend"] = self.backend_var.get()
         self.app.save_settings()
         self.app.renderer.invalidate_cache()
@@ -3150,8 +2528,7 @@ class AboutDialog(tk.Toplevel):
             box,
             text=(
                 f"Python {platform.python_version()}  •  Tkinter {tk.TkVersion}\n"
-                f"NumPy: {NUMPY_VERSION}  •  Pillow: {PILLOW_VERSION}\n"
-                f"OpenCV: {OPENCV_VERSION}  •  ModernGL: {MODERNGL_VERSION}  •  PyAV: {PYAV_VERSION}"
+                f"NumPy: {NUMPY_VERSION}  •  Pillow: {PILLOW_VERSION}  •  OpenCV: {OPENCV_VERSION}"
             ),
             font=("Consolas", 9),
             justify=tk.CENTER,
@@ -3175,7 +2552,6 @@ class RubiksCubeApp:
 
         self.settings = load_settings_file()
         self.skins = SkinManager()
-        self.skins.gif_res = self.settings.get("gif_res", 512)
         self._restore_skin_settings()
 
         self.renderer = CubeRenderer()
@@ -3204,9 +2580,7 @@ class RubiksCubeApp:
         self.view_top_dir = mat_vec(self.view_base_mat, (0.0, 1.0, 0.0))
 
         self.theme_var = tk.StringVar(value=self.settings["theme"])
-
         self.show_playback_var = tk.BooleanVar(value=True)
-        self.pause_gifs_var = tk.BooleanVar(value=False)
 
         self.output_visible_vars = {
             k: tk.BooleanVar(value=self.settings["output_visible"].get(k, True))
@@ -3282,10 +2656,8 @@ class RubiksCubeApp:
         self.apply_active_theme()
 
         self.root.after(45, self._render_cubes)
-        self._gif_tick_loop()
 
     def _on_close(self):
-        self.renderer.release()
         self.root.destroy()
 
     # --------------------------------------------------------------------------
@@ -3571,7 +2943,7 @@ class RubiksCubeApp:
         view_menu.add_checkbutton(label="Show Playback Controls", variable=self.show_playback_var, command=self._toggle_playback_panel)
         menubar.add_cascade(label="View", menu=view_menu)
 
-        # APPEARANCE (15 Themes Directly + Skins)
+        # APPEARANCE (15 Themes Directly + Static Skins)
         self.appearance_menu = tk.Menu(menubar, tearoff=0, postcommand=self._update_appearance_menu_state)
         for name in BUILTIN_SCHEMES:
             self.appearance_menu.add_radiobutton(
@@ -3581,10 +2953,9 @@ class RubiksCubeApp:
                 command=lambda n=name: self._set_theme(n),
             )
         self.appearance_menu.add_separator()
-        self.appearance_menu.add_command(label="Cube Skins & GIFs...", command=self._open_skins)
+        self.appearance_menu.add_command(label="Cube Skins...", command=self._open_skins)
         self.appearance_menu.add_command(label="Load Skin Folder...", command=lambda: self.load_skin_folder_prompt(self.root))
         self.appearance_menu.add_command(label="Save Custom Cube Skin...", command=lambda: self.save_custom_skin_prompt(self.root))
-        self.appearance_menu.add_checkbutton(label="Pause Animated GIF Skins", variable=self.pause_gifs_var)
         self.appearance_menu.add_command(label="Clear All Skins", command=self.clear_all_skins)
         self.appearance_menu.add_separator()
         self.appearance_menu.add_command(label="Reset Default Theme", command=self.reset_default_theme)
@@ -4190,14 +3561,14 @@ class RubiksCubeApp:
 
     def load_skin_folder_prompt(self, parent_win):
         if not HAS_PILLOW:
-            messagebox.showwarning("Pillow Required", "Pillow is needed to load JPG/PNG/GIF skins.\nInstall with: py -m pip install pillow", parent=parent_win)
+            messagebox.showwarning("Pillow Required", "Pillow is needed to load image skins.\nInstall with: py -m pip install pillow", parent=parent_win)
             return
-        exts_text = ", ".join(SkinManager.supported_extensions())
+        exts_text = ", ".join(SKIN_IMAGE_EXTS)
         messagebox.showinfo(
             "Skin Folder Naming Guide",
-            "Select a folder containing skin files named:\n"
+            "Select a folder containing image files named:\n"
             "White, Yellow, Green, Blue, Orange, Red\n\n"
-            f"Supported file types (can be mixed, e.g. White.jpg + Yellow.gif):\n{exts_text} (case-insensitive).\n\n"
+            f"Supported static file types (can be mixed, e.g. White.jpg + Yellow.png):\n{exts_text} (case-insensitive).\n\n"
             "Any missing faces will keep their solid color.",
             parent=parent_win,
         )
@@ -4213,7 +3584,7 @@ class RubiksCubeApp:
 
     def save_custom_skin_prompt(self, parent_win):
         if not self.skins.has_any_skin():
-            messagebox.showinfo("No Skin Loaded", "Apply an image or GIF to at least one cube face first.", parent=parent_win)
+            messagebox.showinfo("No Skin Loaded", "Apply an image to at least one cube face first.", parent=parent_win)
             return
 
         folder = filedialog.askdirectory(parent=parent_win, title="Select Folder to Save Custom Cube Skin")
@@ -4679,7 +4050,7 @@ class RubiksCubeApp:
         self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # Continuous 1-Axis Mouse Drag + Smooth Snap-on-Release + GIF Loop
+    # Continuous 1-Axis Mouse Drag + Smooth Snap-on-Release
     # --------------------------------------------------------------------------
 
     def _on_left_press(self, event):
@@ -4788,20 +4159,6 @@ class RubiksCubeApp:
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
             self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
             self._render_cubes()
-
-    def _gif_tick_loop(self):
-        has_anim = self.skins.has_animated_skin()
-        fps = max(5, self.settings.get("gif_fps", 20))
-        busy = (
-            self.anim_state is not None
-            or self.cube_anim_state is not None
-            or (self.settings.get("pause_gifs_on_drag", True) and self.is_dragging)
-        )
-        if has_anim and not self.pause_gifs_var.get() and not busy:
-            if self.skins.advance_animations(time.perf_counter(), min_delay_s=1.0 / fps):
-                self._render_cubes()
-        interval_ms = max(16, int(1000 / fps)) if has_anim else 80
-        self.root.after(interval_ms, self._gif_tick_loop)
 
     # --------------------------------------------------------------------------
     # Viewport Render Trigger (Delegated to CubeRenderer)
