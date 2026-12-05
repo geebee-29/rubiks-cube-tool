@@ -6,37 +6,18 @@ import os
 import platform
 import random
 import re
-import shutil
 import sys
 import time
 import tkinter as tk
 from collections import deque
-from tkinter import colorchooser, filedialog, messagebox, ttk
-
-try:
-    import numpy as np
-    HAS_NUMPY = True
-    NUMPY_VERSION = getattr(np, "__version__", "Installed")
-except ImportError:
-    np = None
-    HAS_NUMPY = False
-    NUMPY_VERSION = "Not Installed"
-
-try:
-    from PIL import Image, ImageChops, ImageDraw, ImageTk
-    import PIL
-    HAS_PILLOW = True
-    PILLOW_VERSION = getattr(PIL, "__version__", "Installed")
-except ImportError:
-    HAS_PILLOW = False
-    PILLOW_VERSION = "Not Installed"
+from tkinter import filedialog, messagebox, ttk
 
 # ==============================================================================
 # Application Identity, Paths & Constants
 # ==============================================================================
 
-APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 Super Ultra Plus"
-APP_VERSION = "5.6"
+APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
+APP_VERSION = "6.0"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -52,7 +33,6 @@ FACE_DEFS = {
     "R": {"label": "Red",    "name": "Red (R)",    "color": "#C41E3A", "normal": (1, 0, 0),  "u": (0, 0, -1), "v": (0, 1, 0)},
 }
 FACE_ORDER = ["F", "U", "R", "L", "D", "B"]
-SKIN_FACE_ORDER = ["U", "D", "F", "B", "L", "R"]  # White, Yellow, Green, Blue, Orange, Red
 
 CUBIE_BASIS = {
     (0, 0, 1):  ((1, 0, 0),  (0, 1, 0)),
@@ -75,17 +55,15 @@ MOVE_AXIS_ORIG = {
 NXN_MOVE_PAT = r"(?:[2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(?:2'?|['’])?"
 NXN_MOVE_REGEX = re.compile(r"([2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(2'?|['’])?")
 NXN_TOKEN_GROUP_REGEX = re.compile(rf"(?:{NXN_MOVE_PAT})+")
-HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
 TEXT_SIZE_STEPS = [
-    (-2, "-2 (Smallest)"),
-    (-1, "-1 (Small)"),
-    (0,  "Default (0)"),
-    (1,  "+1 (Large)"),
-    (2,  "+2 (Largest)"),
+    (-2, "-2 (Smallest — 8pt)"),
+    (-1, "-1 (Small — 10pt)"),
+    (0,  "Default (0 — 12pt)"),
+    (1,  "+1 (Large — 14pt)"),
+    (2,  "+2 (Largest — 16pt)"),
 ]
 
-# Built-in Custom Color Schemes
 BUILTIN_SCHEMES = {
     "Classic Light": {
         "mode": "light", "bg": "#ECEFF4", "panel": "#F7F9FC", "fg": "#1B1E28",
@@ -129,7 +107,6 @@ BUILTIN_SCHEMES = {
     },
 }
 
-# Built-in Locked Basics
 BUILTIN_BASICS = [
     {"name": "Sexy Move",    "alg": "R U R' U'"},
     {"name": "Sune",         "alg": "R U R' U R U2 R'"},
@@ -137,7 +114,6 @@ BUILTIN_BASICS = [
     {"name": "Niklas",       "alg": "U R U' L' U R' U' L"},
 ]
 
-# Built-in Locked 2-Look OLL (listed first) + Full 57 OLL Cases
 TWOLOOK_OLL = [
     {"name": "2-Look: Line (OLL 45)",             "alg": "F R U R' U' F'"},
     {"name": "2-Look: Corner / L-Shape (OLL 44)", "alg": "f R U R' U' f'"},
@@ -338,7 +314,7 @@ PLL_SETS = {
 
 
 # ==============================================================================
-# Window Centering & Math Helpers
+# Window Centering & 3D Math Helpers
 # ==============================================================================
 
 def center_window_on_parent(win, parent, width=None, height=None):
@@ -430,55 +406,6 @@ def rotate_int_90(v, axis, cw_quarters):
         res = (axis[0] * d - cr[0], axis[1] * d - cr[1], axis[2] * d - cr[2])
     return res
 
-def rotation_to_euler_deg(M):
-    sy = max(-1.0, min(1.0, M[0][2]))
-    yaw = math.asin(sy)
-    if abs(M[0][2]) < 0.9999:
-        pitch = math.atan2(-M[1][2], M[2][2])
-        roll = math.atan2(-M[0][1], M[0][0])
-    else:
-        pitch = math.atan2(M[2][1], M[1][1])
-        roll = 0.0
-    return math.degrees(pitch), math.degrees(yaw), math.degrees(roll)
-
-def rotation_to_axis_angle(M):
-    trace = M[0][0] + M[1][1] + M[2][2]
-    cos_theta = max(-1.0, min(1.0, (trace - 1.0) / 2.0))
-    angle = math.degrees(math.acos(cos_theta))
-    if angle < 0.5:
-        return 0.0, (0.0, 1.0, 0.0)
-    dx = M[2][1] - M[1][2]
-    dy = M[0][2] - M[2][0]
-    dz = M[1][0] - M[0][1]
-    norm = math.sqrt(dx * dx + dy * dy + dz * dz)
-    if norm < 1e-6:
-        diag = [(M[0][0] + 1) / 2, (M[1][1] + 1) / 2, (M[2][2] + 1) / 2]
-        idx = diag.index(max(diag))
-        ax = [0.0, 0.0, 0.0]
-        ax[idx] = 1.0
-        return angle, tuple(ax)
-    return angle, (dx / norm, dy / norm, dz / norm)
-
-def hex_to_rgb(h):
-    h = h.lstrip("#")
-    if len(h) == 3:
-        h = "".join(c * 2 for c in h)
-    try:
-        return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
-    except Exception:
-        return (200, 200, 200)
-
-def rgb_to_hex(rgb):
-    return "#{:02X}{:02X}{:02X}".format(*(max(0, min(255, int(round(c)))) for c in rgb))
-
-def normalize_hex(h):
-    s = h.strip()
-    if not s.startswith("#"):
-        s = "#" + s
-    if not HEX_COLOR_RE.fullmatch(s):
-        return None
-    return rgb_to_hex(hex_to_rgb(s))
-
 def orientation_basis(front_face, top_face):
     v_F = FACE_DEFS[front_face]["normal"]
     v_U = FACE_DEFS[top_face]["normal"]
@@ -488,38 +415,6 @@ def orientation_basis(front_face, top_face):
         "U": v_U, "D": vec_scale(v_U, -1),
         "F": v_F, "B": vec_scale(v_F, -1),
     }
-
-def compute_perspective_coeffs(dst_pts, src_pts):
-    if HAS_NUMPY:
-        M = np.zeros((8, 8), dtype=np.float64)
-        b = np.zeros(8, dtype=np.float64)
-        for i, ((x, y), (u, v)) in enumerate(zip(dst_pts, src_pts)):
-            r1, r2 = 2 * i, 2 * i + 1
-            M[r1] = [x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y]
-            b[r1] = float(u)
-            M[r2] = [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y]
-            b[r2] = float(v)
-        return np.linalg.solve(M, b).tolist()
-
-    n = 8
-    M = []
-    for (x, y), (u, v) in zip(dst_pts, src_pts):
-        M.append([float(x), float(y), 1.0, 0.0, 0.0, 0.0, -float(u * x), -float(u * y), float(u)])
-        M.append([0.0, 0.0, 0.0, float(x), float(y), 1.0, -float(v * x), -float(v * y), float(v)])
-    for col in range(n):
-        pivot_row = max(range(col, n), key=lambda r: abs(M[r][col]))
-        if abs(M[pivot_row][col]) < 1e-12:
-            raise ValueError("Degenerate quad")
-        M[col], M[pivot_row] = M[pivot_row], M[col]
-        piv = M[col][col]
-        for j in range(col, n + 1):
-            M[col][j] /= piv
-        for r in range(n):
-            if r != col and M[r][col] != 0.0:
-                factor = M[r][col]
-                for j in range(col, n + 1):
-                    M[r][j] -= factor * M[col][j]
-    return [M[i][n] for i in range(n)]
 
 def set_windows_titlebar_dark(window, is_dark):
     if sys.platform != "win32":
@@ -737,19 +632,11 @@ class NxNCubeState:
                     stickers = {}
                     for norm, fkey in normal_to_face.items():
                         if (ix * norm[0] + iy * norm[1] + iz * norm[2]) == max_c:
-                            u_vec, v_vec = CUBIE_BASIS[norm]
-                            lu = ix * u_vec[0] + iy * u_vec[1] + iz * u_vec[2]
-                            lv = ix * v_vec[0] + iy * v_vec[1] + iz * v_vec[2]
-                            col = (lu + max_c) // 2
-                            row = (max_c - lv) // 2
                             is_center = (n % 2 == 1) and (abs(ix) + abs(iy) + abs(iz) == max_c)
                             stickers[norm] = {
                                 "orig_face": fkey,
                                 "color": FACE_DEFS[fkey]["color"],
                                 "letter": fkey if is_center else None,
-                                "col": col,
-                                "row": row,
-                                "rot_steps": 0,
                             }
                     self.cubies.append({"pos": (ix, iy, iz), "stickers": stickers})
 
@@ -804,202 +691,11 @@ class NxNCubeState:
         for c in self.cubies:
             if pred(c["pos"]):
                 c["pos"] = rotate_int_90(c["pos"], axis, cw_quarters)
-                new_stickers = {}
-                for norm, st in c["stickers"].items():
-                    new_norm = rotate_int_90(norm, axis, cw_quarters)
-                    old_u, _ = CUBIE_BASIS[norm]
-                    rot_u = rotate_int_90(old_u, axis, cw_quarters)
-                    new_u, new_v = CUBIE_BASIS[new_norm]
-                    d_u = vec_dot(rot_u, new_u)
-                    d_v = vec_dot(rot_u, new_v)
-                    if d_u == 1:
-                        delta_rot = 0
-                    elif d_v == -1:
-                        delta_rot = 1
-                    elif d_u == -1:
-                        delta_rot = 2
-                    else:
-                        delta_rot = 3
-                    st_copy = dict(st)
-                    st_copy["rot_steps"] = (st["rot_steps"] + delta_rot) % 4
-                    new_stickers[new_norm] = st_copy
-                c["stickers"] = new_stickers
+                c["stickers"] = {
+                    rotate_int_90(norm, axis, cw_quarters): st
+                    for norm, st in c["stickers"].items()
+                }
 
-
-# ==============================================================================
-# Skin Manager (1024x1024 Static & Configurable GIFs via Pillow + Tile Cache)
-# ==============================================================================
-
-class SkinManager:
-    def __init__(self):
-        self.faces = {
-            f: {
-                "path": "",
-                "mode": "Picture Cube",
-                "gaps": "inherit",
-                "frames": [],
-                "delays": [],
-                "is_animated": False,
-                "frame_idx": 0,
-                "next_tick": 0.0,
-            }
-            for f in SKIN_FACE_ORDER
-        }
-        self.global_gaps = "gapped"
-        self.crop_mode = "crop"
-        self.static_res = 1024
-        self.gif_res = 512
-        self._static_tile_cache = {}
-
-    def has_any_skin(self):
-        return HAS_PILLOW and any(bool(self.faces[f]["frames"]) for f in SKIN_FACE_ORDER)
-
-    def has_animated_skin(self):
-        return HAS_PILLOW and any(self.faces[f]["is_animated"] for f in SKIN_FACE_ORDER)
-
-    def face_is_seamless(self, fkey):
-        g = self.faces[fkey]["gaps"]
-        if g == "seamless":
-            return True
-        if g == "gapped":
-            return False
-        return self.global_gaps == "seamless"
-
-    def _invalidate_face_cache(self, fkey):
-        for k in [k for k in self._static_tile_cache if k[0] == fkey]:
-            del self._static_tile_cache[k]
-
-    def _prepare_frame(self, pil_img, target_size):
-        img = pil_img.convert("RGBA")
-        w, h = img.size
-        if self.crop_mode == "crop" and w != h:
-            side = min(w, h)
-            left = (w - side) // 2
-            top = (h - side) // 2
-            img = img.crop((left, top, left + side, top + side))
-        return img.resize((target_size, target_size), Image.Resampling.LANCZOS)
-
-    def load_face_file(self, fkey, path):
-        if not HAS_PILLOW:
-            return False, "Pillow is not installed in this Python environment.\nInstall with: py -m pip install pillow"
-        if not path or not os.path.exists(path):
-            self.clear_face(fkey)
-            return False, "File not found."
-        try:
-            with Image.open(path) as im:
-                n_frames = getattr(im, "n_frames", 1)
-                is_anim = n_frames > 1
-                target_res = self.gif_res if is_anim else self.static_res
-                frames, delays = [], []
-                max_frames = min(n_frames, 180) if is_anim else 1
-                for i in range(max_frames):
-                    im.seek(i)
-                    frames.append(self._prepare_frame(im, target_res))
-                    d = im.info.get("duration", 60)
-                    delays.append(max(30, int(d) if d else 60))
-
-            self._invalidate_face_cache(fkey)
-            info = self.faces[fkey]
-            info["path"] = path
-            info["frames"] = frames
-            info["delays"] = delays
-            info["is_animated"] = len(frames) > 1
-            info["frame_idx"] = 0
-            info["next_tick"] = time.perf_counter() + (delays[0] / 1000.0 if delays else 0.06)
-            return True, f"Loaded ({len(frames)} frame{'s' if len(frames) > 1 else ''})"
-        except Exception as exc:
-            self.clear_face(fkey)
-            return False, str(exc)
-
-    def clear_face(self, fkey):
-        self._invalidate_face_cache(fkey)
-        info = self.faces[fkey]
-        info["path"] = ""
-        info["frames"] = []
-        info["delays"] = []
-        info["is_animated"] = False
-        info["frame_idx"] = 0
-
-    def reload_all(self):
-        self._static_tile_cache.clear()
-        for f in SKIN_FACE_ORDER:
-            p = self.faces[f]["path"]
-            if p:
-                self.load_face_file(f, p)
-
-    def load_from_folder(self, folder):
-        cfg_path = os.path.join(folder, "skin_config.json")
-        if os.path.exists(cfg_path):
-            try:
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-                self.global_gaps = cfg.get("global_gaps", self.global_gaps)
-                self.crop_mode = cfg.get("crop_mode", self.crop_mode)
-                for fkey, fdata in cfg.get("faces", {}).items():
-                    if fkey in self.faces:
-                        self.faces[fkey]["mode"] = fdata.get("mode", "Picture Cube")
-                        self.faces[fkey]["gaps"] = fdata.get("gaps", "inherit")
-            except Exception:
-                pass
-
-        exts = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
-        files = {
-            os.path.splitext(fn)[0].lower(): os.path.join(folder, fn)
-            for fn in os.listdir(folder)
-            if os.path.splitext(fn)[1].lower() in exts
-        }
-        loaded, missing = [], []
-        for fkey in SKIN_FACE_ORDER:
-            name_low = FACE_DEFS[fkey]["label"].lower()
-            if name_low in files:
-                ok, _ = self.load_face_file(fkey, files[name_low])
-                (loaded if ok else missing).append(FACE_DEFS[fkey]["label"])
-            else:
-                self.clear_face(fkey)
-                missing.append(FACE_DEFS[fkey]["label"])
-        return loaded, missing
-
-    def advance_animations(self, now, min_delay_s=0.0):
-        changed = False
-        for f in SKIN_FACE_ORDER:
-            info = self.faces[f]
-            if info["is_animated"] and now >= info["next_tick"]:
-                info["frame_idx"] = (info["frame_idx"] + 1) % len(info["frames"])
-                delay = max(min_delay_s, info["delays"][info["frame_idx"]] / 1000.0)
-                info["next_tick"] = now + delay
-                changed = True
-        return changed
-
-    def get_active_image(self, fkey):
-        info = self.faces[fkey]
-        if not info["frames"]:
-            return None
-        return info["frames"][info["frame_idx"] % len(info["frames"])]
-
-    def get_sticker_tile(self, fkey, n, col, row):
-        info = self.faces[fkey]
-        if not info["frames"]:
-            return None
-        img = info["frames"][info["frame_idx"] % len(info["frames"])]
-        if info["mode"] == "Repeat Sticker" or n == 1:
-            return img
-
-        if not info["is_animated"]:
-            ckey = (fkey, n, col, row)
-            cached = self._static_tile_cache.get(ckey)
-            if cached is not None:
-                return cached
-            sw, sh = img.size
-            x0, x1 = int(round(col * sw / n)), int(round((col + 1) * sw / n))
-            y0, y1 = int(round(row * sh / n)), int(round((row + 1) * sh / n))
-            tile = img.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
-            self._static_tile_cache[ckey] = tile
-            return tile
-
-        sw, sh = img.size
-        x0, x1 = int(round(col * sw / n)), int(round((col + 1) * sw / n))
-        y0, y1 = int(round(row * sh / n)), int(round((row + 1) * sh / n))
-        return img.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
 
 # ==============================================================================
 # csTimer JSON & Playback File Loader Dialog
@@ -1100,7 +796,7 @@ class CsTimerSolveDialog(tk.Toplevel):
 
         bt_box = ttk.LabelFrame(main, text="Optional: Paste / Override Solve Moves (with or without @ms)", padding=6)
         bt_box.pack(fill=tk.X, pady=(8, 6))
-        self.bt_entry = ttk.Entry(bt_box, font=("Consolas", 9))
+        self.bt_entry = ttk.Entry(bt_box, font=("Consolas", 10))
         self.bt_entry.pack(fill=tk.X)
 
         self.mode_var = tk.StringVar(value="solve")
@@ -1132,57 +828,62 @@ class CsTimerSolveDialog(tk.Toplevel):
 
 
 # ==============================================================================
-# Preferences Window (Files + Performance & Viewport Options)
+# Simplified Preferences Window (Files + Playback & Mouse Sensitivity)
 # ==============================================================================
 
 class PreferencesDialog(tk.Toplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
-        self.title("Preferences — Files, Performance & Viewport")
+        self.title("Preferences")
         self.transient(parent)
         self.grab_set()
         self.app = app
         self.configure(bg=app.get_active_scheme()["bg"])
 
-        nb = ttk.Notebook(self, padding=8)
-        nb.pack(fill=tk.BOTH, expand=True)
+        main = ttk.Frame(self, padding=14)
+        main.pack(fill=tk.BOTH, expand=True)
 
-        self.tab_files = ttk.Frame(nb, padding=12)
-        self.tab_perf = ttk.Frame(nb, padding=12)
-        nb.add(self.tab_files, text="Files & Storage")
-        nb.add(self.tab_perf, text="Performance & Viewport")
+        files_box = ttk.LabelFrame(main, text="Algorithm Library Storage", padding=10)
+        files_box.pack(fill=tk.X, pady=(0, 10))
 
-        self._build_files_tab()
-        self._build_perf_tab()
-
-        bottom = ttk.Frame(self, padding=(10, 0, 10, 10))
-        bottom.pack(fill=tk.X)
-        ttk.Button(bottom, text="Close", command=self.destroy).pack(side=tk.RIGHT)
-
-        center_window_on_parent(self, app.root, 680, 520)
-
-    def _build_files_tab(self):
-        f = self.tab_files
-        ttk.Label(f, text="Saved Algorithms Folder:", font=("TkDefaultFont", 9, "bold")).pack(anchor="w")
-        dir_row = ttk.Frame(f)
-        dir_row.pack(fill=tk.X, pady=(4, 12))
-        self.dir_var = tk.StringVar(value=self.app.settings["alg_dir"])
+        ttk.Label(files_box, text="Saved Algorithms Folder:").pack(anchor="w")
+        dir_row = ttk.Frame(files_box)
+        dir_row.pack(fill=tk.X, pady=(4, 10))
+        self.dir_var = tk.StringVar(value=app.settings["alg_dir"])
         ttk.Entry(dir_row, textvariable=self.dir_var, state="readonly").pack(side=tk.LEFT, fill=tk.X, expand=True)
         ttk.Button(dir_row, text="Browse Folder...", command=self._choose_alg_dir).pack(side=tk.RIGHT, padx=(6, 0))
 
-        ttk.Label(f, text="Default Algorithm Library File Format:", font=("TkDefaultFont", 9, "bold")).pack(anchor="w")
-        self.fmt_var = tk.StringVar(value=self.app.settings["alg_format"])
-        fmts = [
-            ("JSON (.json) — Recommended (preserves categories & multi-line)", "json"),
-            ("Plain Text (.txt) — Human-readable blocks", "txt"),
-            ("CSV (.csv) — Excel / Google Sheets compatible", "csv"),
-            ("Markdown (.md) — Formatted notes", "md"),
-        ]
-        for label, val in fmts:
-            ttk.Radiobutton(f, text=label, variable=self.fmt_var, value=val, command=self._save_file_prefs).pack(anchor="w", pady=2)
+        ttk.Label(files_box, text="Default Library File Format:").pack(anchor="w")
+        self.fmt_var = tk.StringVar(value=app.settings["alg_format"])
+        for label, val in [
+            ("JSON (.json) — Recommended", "json"),
+            ("Plain Text (.txt)", "txt"),
+            ("CSV (.csv)", "csv"),
+            ("Markdown (.md)", "md"),
+        ]:
+            ttk.Radiobutton(files_box, text=label, variable=self.fmt_var, value=val, command=self._save_file_prefs).pack(anchor="w", pady=1)
 
-        self.file_note_var = tk.StringVar(value=f"Active library path: {self.app.get_library_filepath()}")
-        ttk.Label(f, textvariable=self.file_note_var, wraplength=620).pack(anchor="w", pady=(14, 0))
+        self.file_note_var = tk.StringVar(value=f"Active file: {app.get_library_filepath()}")
+        ttk.Label(files_box, textvariable=self.file_note_var, wraplength=540).pack(anchor="w", pady=(8, 0))
+
+        motion_box = ttk.LabelFrame(main, text="Animation & Mouse", padding=10)
+        motion_box.pack(fill=tk.X, pady=(0, 10))
+
+        r_anim = ttk.Frame(motion_box)
+        r_anim.pack(fill=tk.X, pady=3)
+        ttk.Label(r_anim, text="Move Animation Mode:").pack(side=tk.LEFT)
+        self.anim_mode_var = tk.StringVar(value=app.settings.get("anim_mode", "smooth"))
+        for val, lbl in [("smooth", "Smooth (60 FPS)"), ("balanced", "Balanced (30 FPS)"), ("instant", "Instant Snap")]:
+            ttk.Radiobutton(r_anim, text=lbl, variable=self.anim_mode_var, value=val, command=self._save_motion).pack(side=tk.LEFT, padx=8)
+
+        r_sens = ttk.Frame(motion_box)
+        r_sens.pack(fill=tk.X, pady=4)
+        ttk.Label(r_sens, text="Continuous Drag Sensitivity:").pack(side=tk.LEFT)
+        self.sens_var = tk.DoubleVar(value=app.settings.get("mouse_sens", 1.0))
+        ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_motion()).pack(side=tk.LEFT, padx=8)
+
+        ttk.Button(main, text="Close", command=self.destroy).pack(anchor="e")
+        center_window_on_parent(self, app.root, 600, 440)
 
     def _choose_alg_dir(self):
         d = filedialog.askdirectory(initialdir=self.dir_var.get(), title="Select Saved Algorithms Folder", parent=self)
@@ -1227,463 +928,13 @@ class PreferencesDialog(tk.Toplevel):
             self.app.save_settings()
             self.app.save_custom_library()
 
-        self.file_note_var.set(f"Active library path: {self.app.get_library_filepath()}")
+        self.file_note_var.set(f"Active file: {self.app.get_library_filepath()}")
         return True
 
-    def _build_perf_tab(self):
-        p = self.tab_perf
-        perf = self.app.settings
-
-        gif_box = ttk.LabelFrame(p, text="Animated GIF & Big-Cube Performance", padding=10)
-        gif_box.pack(fill=tk.X, pady=(0, 10))
-
-        self.auto_hide_var = tk.BooleanVar(value=perf.get("auto_hide_rear_big_gif", True))
-        ttk.Checkbutton(
-            gif_box,
-            text="Auto-hide Rear View on 5x5–7x7 cubes when Animated GIF skins are active",
-            variable=self.auto_hide_var,
-            command=self._save_perf,
-        ).pack(anchor="w", pady=2)
-
-        self.pause_drag_var = tk.BooleanVar(value=perf.get("pause_gifs_on_drag", True))
-        ttk.Checkbutton(
-            gif_box,
-            text="Pause Animated GIFs while dragging cube or turning layers (keeps orbiting smooth)",
-            variable=self.pause_drag_var,
-            command=self._save_perf,
-        ).pack(anchor="w", pady=2)
-
-        row_res = ttk.Frame(gif_box)
-        row_res.pack(fill=tk.X, pady=(6, 2))
-        ttk.Label(row_res, text="GIF Frame Resolution:").pack(side=tk.LEFT)
-        self.gif_res_var = tk.IntVar(value=perf.get("gif_res", 512))
-        for res_val, lbl in [(256, "256x256 (Fast)"), (512, "512x512 (Balanced)"), (1024, "1024x1024 (Max RAM)")]:
-            ttk.Radiobutton(row_res, text=lbl, variable=self.gif_res_var, value=res_val, command=self._save_gif_res).pack(side=tk.LEFT, padx=8)
-
-        row_fps = ttk.Frame(gif_box)
-        row_fps.pack(fill=tk.X, pady=(4, 2))
-        ttk.Label(row_fps, text="GIF Frame Rate Cap:").pack(side=tk.LEFT)
-        self.gif_fps_var = tk.IntVar(value=perf.get("gif_fps", 20))
-        for fps_val, lbl in [(12, "12 FPS (Eco)"), (20, "20 FPS (Smooth)"), (30, "30 FPS (Max)")]:
-            ttk.Radiobutton(row_fps, text=lbl, variable=self.gif_fps_var, value=fps_val, command=self._save_perf).pack(side=tk.LEFT, padx=8)
-
-        vp_box = ttk.LabelFrame(p, text="3D Viewport, Mouse Orbit & Animation Behavior", padding=10)
-        vp_box.pack(fill=tk.X)
-
-        r_orbit = ttk.Frame(vp_box)
-        r_orbit.pack(fill=tk.X, pady=3)
-        ttk.Label(r_orbit, text="Mouse Orbit Mode:").pack(side=tk.LEFT)
-        self.orbit_mode_var = tk.StringVar(value=perf.get("orbit_mode", "turntable"))
-        for val, lbl in [("turntable", "Turntable (Level Horizon)"), ("free", "Free 360° Trackball")]:
-            ttk.Radiobutton(r_orbit, text=lbl, variable=self.orbit_mode_var, value=val, command=self._on_orbit_mode_changed).pack(side=tk.LEFT, padx=8)
-
-        r_anim = ttk.Frame(vp_box)
-        r_anim.pack(fill=tk.X, pady=3)
-        ttk.Label(r_anim, text="Move Animation Mode:").pack(side=tk.LEFT)
-        self.anim_mode_var = tk.StringVar(value=perf.get("anim_mode", "smooth"))
-        for val, lbl in [("smooth", "Smooth (60 FPS)"), ("balanced", "Balanced (30 FPS)"), ("instant", "Instant Snap")]:
-            ttk.Radiobutton(r_anim, text=lbl, variable=self.anim_mode_var, value=val, command=self._save_perf).pack(side=tk.LEFT, padx=8)
-
-        r_persp = ttk.Frame(vp_box)
-        r_persp.pack(fill=tk.X, pady=3)
-        ttk.Label(r_persp, text="3D Perspective Strength:").pack(side=tk.LEFT)
-        self.persp_var = tk.StringVar(value=perf.get("perspective", "normal"))
-        for val, lbl in [("low", "Low / Near-Flat"), ("normal", "Normal"), ("strong", "Strong 3D")]:
-            ttk.Radiobutton(r_persp, text=lbl, variable=self.persp_var, value=val, command=self._save_perf).pack(side=tk.LEFT, padx=8)
-
-        r_sens = ttk.Frame(vp_box)
-        r_sens.pack(fill=tk.X, pady=4)
-        ttk.Label(r_sens, text="Mouse Drag Sensitivity:").pack(side=tk.LEFT)
-        self.sens_var = tk.DoubleVar(value=perf.get("mouse_sens", 1.0))
-        ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_perf()).pack(side=tk.LEFT, padx=8)
-
-    def _on_orbit_mode_changed(self):
-        self._save_perf()
-        if self.orbit_mode_var.get() == "turntable":
-            self.app._sync_turntable_from_matrix()
-
-    def _save_gif_res(self):
-        new_res = self.gif_res_var.get()
-        if self.app.skins.gif_res != new_res:
-            self.app.skins.gif_res = new_res
-            self.app.skins.reload_all()
-        self._save_perf()
-
-    def _save_perf(self):
-        s = self.app.settings
-        s["auto_hide_rear_big_gif"] = self.auto_hide_var.get()
-        s["pause_gifs_on_drag"] = self.pause_drag_var.get()
-        s["gif_res"] = self.gif_res_var.get()
-        s["gif_fps"] = self.gif_fps_var.get()
-        s["orbit_mode"] = self.orbit_mode_var.get()
-        s["anim_mode"] = self.anim_mode_var.get()
-        s["perspective"] = self.persp_var.get()
-        s["mouse_sens"] = round(self.sens_var.get(), 2)
+    def _save_motion(self):
+        self.app.settings["anim_mode"] = self.anim_mode_var.get()
+        self.app.settings["mouse_sens"] = round(self.sens_var.get(), 2)
         self.app.save_settings()
-        self.app._render_cubes()
-
-
-# ==============================================================================
-# Standalone Appearance & Color Schemes Window (Native OS Color Picker)
-# ==============================================================================
-
-class AppearanceDialog(tk.Toplevel):
-    def __init__(self, parent, app):
-        super().__init__(parent)
-        self.title("Appearance & Colour Schemes")
-        self.transient(parent)
-        self.grab_set()
-        self.app = app
-        self.configure(bg=app.get_active_scheme()["bg"])
-
-        t = ttk.Frame(self, padding=12)
-        t.pack(fill=tk.BOTH, expand=True)
-
-        all_names = app.all_scheme_names()
-        mode_box = ttk.LabelFrame(t, text="Ctrl+D Light / Dark Mode Assignments", padding=8)
-        mode_box.pack(fill=tk.X, pady=(0, 10))
-
-        ttk.Label(mode_box, text="Light Mode Scheme:").grid(row=0, column=0, sticky="w")
-        self.light_combo = ttk.Combobox(mode_box, values=all_names, state="readonly", width=26)
-        self.light_combo.set(app.settings["light_scheme"])
-        self.light_combo.grid(row=0, column=1, padx=8, pady=2)
-        self.light_combo.bind("<<ComboboxSelected>>", self._on_mode_scheme_changed)
-
-        ttk.Label(mode_box, text="Dark Mode Scheme:").grid(row=1, column=0, sticky="w")
-        self.dark_combo = ttk.Combobox(mode_box, values=all_names, state="readonly", width=26)
-        self.dark_combo.set(app.settings["dark_scheme"])
-        self.dark_combo.grid(row=1, column=1, padx=8, pady=2)
-        self.dark_combo.bind("<<ComboboxSelected>>", self._on_mode_scheme_changed)
-
-        ttk.Button(mode_box, text="Toggle Light/Dark (Ctrl+D)", command=app.toggle_light_dark).grid(row=0, column=2, rowspan=2, padx=6)
-        ttk.Button(mode_box, text="Reset Safe Defaults", command=self._reset_safe_schemes).grid(row=0, column=3, rowspan=2)
-
-        ed_box = ttk.LabelFrame(t, text="Interactive Colour Scheme Editor", padding=8)
-        ed_box.pack(fill=tk.BOTH, expand=True)
-
-        top_ed = ttk.Frame(ed_box)
-        top_ed.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(top_ed, text="Base / Edit Scheme:").pack(side=tk.LEFT)
-        self.edit_scheme_combo = ttk.Combobox(top_ed, values=all_names, state="readonly", width=26)
-        self.edit_scheme_combo.set(app.current_scheme_name())
-        self.edit_scheme_combo.pack(side=tk.LEFT, padx=6)
-        self.edit_scheme_combo.bind("<<ComboboxSelected>>", self._load_scheme_into_editor)
-
-        ttk.Button(top_ed, text="Preview Live", command=self._preview_editor_scheme).pack(side=tk.LEFT, padx=4)
-        ttk.Button(top_ed, text="Delete Custom", command=self._delete_custom_scheme).pack(side=tk.RIGHT)
-
-        self.ed_colors = {}
-        self.ed_swatches = {}
-        color_keys = [
-            ("bg",       "Window Background",     False),
-            ("panel",    "Panel / Box Surface",   True),
-            ("fg",       "Main Text Colour",      False),
-            ("input_bg", "Text Field Background", True),
-            ("input_fg", "Text Field Text",       False),
-            ("border",   "Borders & Dividers",    True),
-            ("accent",   "Accent / Highlight",    False),
-        ]
-        grid = ttk.Frame(ed_box)
-        grid.pack(fill=tk.X)
-        for row_idx, (ckey, label, allow_none) in enumerate(color_keys):
-            ttk.Label(grid, text=label, width=22).grid(row=row_idx, column=0, sticky="w", pady=3)
-            var = tk.StringVar()
-            self.ed_colors[ckey] = var
-            ttk.Entry(grid, textvariable=var, width=11, font=("Consolas", 9)).grid(row=row_idx, column=1, padx=4)
-            sw = tk.Canvas(grid, width=38, height=20, bd=1, relief=tk.SOLID, highlightthickness=0)
-            sw.grid(row=row_idx, column=2, padx=4)
-            self.ed_swatches[ckey] = sw
-            ttk.Button(
-                grid, text="Pick Colour...",
-                command=lambda k=ckey: self._pick_color_for(k),
-            ).grid(row=row_idx, column=3, padx=4)
-            if allow_none:
-                ttk.Button(
-                    grid, text="Match BG",
-                    command=lambda k=ckey: self._match_bg_for(k),
-                ).grid(row=row_idx, column=4, padx=2)
-
-        save_row = ttk.Frame(ed_box)
-        save_row.pack(fill=tk.X, pady=(10, 0))
-        ttk.Label(save_row, text="Save As Name:").pack(side=tk.LEFT)
-        self.new_scheme_name = tk.StringVar()
-        ttk.Entry(save_row, textvariable=self.new_scheme_name, width=22).pack(side=tk.LEFT, padx=6)
-        self.new_scheme_mode = tk.StringVar(value="dark")
-        ttk.Radiobutton(save_row, text="Dark", variable=self.new_scheme_mode, value="dark").pack(side=tk.LEFT)
-        ttk.Radiobutton(save_row, text="Light", variable=self.new_scheme_mode, value="light").pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(save_row, text="Save Custom Scheme", command=self._save_custom_scheme).pack(side=tk.LEFT)
-
-        ttk.Button(t, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
-
-        self._load_scheme_into_editor()
-        center_window_on_parent(self, app.root, 760, 520)
-
-    def _on_mode_scheme_changed(self, _e=None):
-        self.app.settings["light_scheme"] = self.light_combo.get()
-        self.app.settings["dark_scheme"] = self.dark_combo.get()
-        self.app.light_scheme_menu_var.set(self.light_combo.get())
-        self.app.dark_scheme_menu_var.set(self.dark_combo.get())
-        self.app.save_settings()
-        self.app.apply_active_theme()
-
-    def _reset_safe_schemes(self):
-        self.app.emergency_safe_theme()
-        self.light_combo.set(self.app.settings["light_scheme"])
-        self.dark_combo.set(self.app.settings["dark_scheme"])
-        self._load_scheme_into_editor()
-
-    def _load_scheme_into_editor(self, _e=None):
-        name = self.edit_scheme_combo.get()
-        scheme = self.app.get_scheme(name)
-        for k, var in self.ed_colors.items():
-            var.set(scheme[k])
-            self.ed_swatches[k].configure(bg=scheme[k])
-        self.new_scheme_mode.set(scheme.get("mode", "dark"))
-        if name not in BUILTIN_SCHEMES:
-            self.new_scheme_name.set(name)
-
-    def _pick_color_for(self, key):
-        cur_hex = normalize_hex(self.ed_colors[key].get()) or "#FFFFFF"
-        res = colorchooser.askcolor(color=cur_hex, title=f"Choose {key}", parent=self)
-        if res and res[1]:
-            hx = normalize_hex(res[1])
-            if hx:
-                self.ed_colors[key].set(hx)
-                self.ed_swatches[key].configure(bg=hx)
-                self._preview_editor_scheme()
-
-    def _match_bg_for(self, key):
-        bg_hx = normalize_hex(self.ed_colors["bg"].get()) or "#161822"
-        self.ed_colors[key].set(bg_hx)
-        self.ed_swatches[key].configure(bg=bg_hx)
-        self._preview_editor_scheme()
-
-    def _collect_editor_scheme(self):
-        out = {"mode": self.new_scheme_mode.get()}
-        for k, var in self.ed_colors.items():
-            norm = normalize_hex(var.get())
-            if not norm:
-                raise ValueError(f"Invalid hex colour for '{k}': {var.get()!r}")
-            var.set(norm)
-            out[k] = norm
-        return out
-
-    def _preview_editor_scheme(self):
-        try:
-            sc = self._collect_editor_scheme()
-        except ValueError as exc:
-            messagebox.showwarning("Invalid Colour", str(exc), parent=self)
-            return
-        for k, sw in self.ed_swatches.items():
-            sw.configure(bg=sc[k])
-        self.app.apply_scheme_dict(sc)
-
-    def _save_custom_scheme(self):
-        name = self.new_scheme_name.get().strip()
-        if not name or name in BUILTIN_SCHEMES:
-            messagebox.showinfo("Custom Scheme", "Please enter a unique custom name (different from built-in presets).", parent=self)
-            return
-        try:
-            sc = self._collect_editor_scheme()
-        except ValueError as exc:
-            messagebox.showwarning("Invalid Colour", str(exc), parent=self)
-            return
-
-        self.app.settings["custom_schemes"][name] = sc
-        self.app.save_settings()
-        all_names = self.app.all_scheme_names()
-        for cb in (self.light_combo, self.dark_combo, self.edit_scheme_combo):
-            cb["values"] = all_names
-        self.edit_scheme_combo.set(name)
-        if sc["mode"] == "light":
-            self.light_combo.set(name)
-            self.app.settings["light_scheme"] = name
-            self.app.light_scheme_menu_var.set(name)
-        else:
-            self.dark_combo.set(name)
-            self.app.settings["dark_scheme"] = name
-            self.app.dark_scheme_menu_var.set(name)
-        self.app.save_settings()
-        self.app._rebuild_scheme_submenus()
-        self.app.apply_active_theme()
-
-    def _delete_custom_scheme(self):
-        name = self.edit_scheme_combo.get()
-        if name in BUILTIN_SCHEMES:
-            messagebox.showinfo("Built-in Preset", "Built-in presets cannot be deleted.", parent=self)
-            return
-        self.app.settings["custom_schemes"].pop(name, None)
-        if self.app.settings["light_scheme"] == name:
-            self.app.settings["light_scheme"] = "Classic Light"
-        if self.app.settings["dark_scheme"] == name:
-            self.app.settings["dark_scheme"] = "Classic Dark"
-        self.app.light_scheme_menu_var.set(self.app.settings["light_scheme"])
-        self.app.dark_scheme_menu_var.set(self.app.settings["dark_scheme"])
-        self.app.save_settings()
-        all_names = self.app.all_scheme_names()
-        for cb in (self.light_combo, self.dark_combo, self.edit_scheme_combo):
-            cb["values"] = all_names
-        self.light_combo.set(self.app.settings["light_scheme"])
-        self.dark_combo.set(self.app.settings["dark_scheme"])
-        self.edit_scheme_combo.set(self.app.current_scheme_name())
-        self._load_scheme_into_editor()
-        self.app._rebuild_scheme_submenus()
-        self.app.apply_active_theme()
-
-
-# ==============================================================================
-# Standalone Cube Skins & GIFs Window
-# ==============================================================================
-
-class SkinsDialog(tk.Toplevel):
-    def __init__(self, parent, app):
-        super().__init__(parent)
-        self.title("Cube Skins & Animated GIFs")
-        self.transient(parent)
-        self.grab_set()
-        self.app = app
-        self.configure(bg=app.get_active_scheme()["bg"])
-
-        s = ttk.Frame(self, padding=12)
-        s.pack(fill=tk.BOTH, expand=True)
-        sm = app.skins
-
-        if not HAS_PILLOW:
-            ttk.Label(
-                s,
-                text="Note: Pillow is not installed in this Python environment. Install it with 'py -m pip install pillow' to enable image/GIF skins.",
-                foreground="#DC2626",
-                wraplength=690,
-            ).pack(anchor="w", pady=(0, 8))
-
-        top_opts = ttk.LabelFrame(s, text="Global Skin & Gap Options (1024x1024 Static / Animated GIFs)", padding=8)
-        top_opts.pack(fill=tk.X, pady=(0, 8))
-
-        r1 = ttk.Frame(top_opts)
-        r1.pack(fill=tk.X, pady=2)
-        ttk.Label(r1, text="Cube Gaps (Whole Cube):").pack(side=tk.LEFT)
-        self.global_gap_var = tk.StringVar(value=sm.global_gaps)
-        ttk.Radiobutton(r1, text="With Cube Gaps", variable=self.global_gap_var, value="gapped", command=self._apply_skin_opts).pack(side=tk.LEFT, padx=8)
-        ttk.Radiobutton(r1, text="Span Cube Gaps (Seamless)", variable=self.global_gap_var, value="seamless", command=self._apply_skin_opts).pack(side=tk.LEFT)
-
-        r2 = ttk.Frame(top_opts)
-        r2.pack(fill=tk.X, pady=2)
-        ttk.Label(r2, text="Non-square Images:").pack(side=tk.LEFT)
-        self.crop_var = tk.StringVar(value=sm.crop_mode)
-        ttk.Radiobutton(r2, text="Center-Crop to Square", variable=self.crop_var, value="crop", command=self._apply_skin_opts).pack(side=tk.LEFT, padx=8)
-        ttk.Radiobutton(r2, text="Stretch to Fit", variable=self.crop_var, value="stretch", command=self._apply_skin_opts).pack(side=tk.LEFT)
-
-        info_text = (
-            "Supported file types: .jpg, .jpeg, .png, .gif (static & animated), .webp, .bmp.\n"
-            "Formats can be mixed freely across sides (for example: White.jpg, Yellow.gif, Green.png).\n"
-            "When loading a Skin Folder, name files: White, Yellow, Green, Blue, Orange, Red."
-        )
-        ttk.Label(top_opts, text=info_text, wraplength=690).pack(anchor="w", pady=(6, 4))
-
-        r3 = ttk.Frame(top_opts)
-        r3.pack(fill=tk.X, pady=2)
-        ttk.Button(r3, text="Load Skin Folder...", command=self._load_skin_folder).pack(side=tk.LEFT)
-        self.save_skin_btn = ttk.Button(r3, text="Save Custom Cube Skin...", command=self._save_custom_skin)
-        self.save_skin_btn.pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(r3, text="Clear All Skins", command=self._clear_all_skins).pack(side=tk.LEFT, padx=8)
-
-        table = ttk.LabelFrame(s, text="Per-Side Custom Skins", padding=8)
-        table.pack(fill=tk.BOTH, expand=True)
-
-        self.face_file_vars = {}
-        self.face_mode_vars = {}
-        self.face_gap_vars = {}
-
-        for idx, fkey in enumerate(SKIN_FACE_ORDER):
-            info = sm.faces[fkey]
-            lbl = FACE_DEFS[fkey]["label"]
-            ttk.Label(table, text=f"{lbl} ({fkey}):", width=11).grid(row=idx, column=0, sticky="w", pady=4)
-
-            fvar = tk.StringVar(value=os.path.basename(info["path"]) if info["path"] else "(Solid Color)")
-            self.face_file_vars[fkey] = fvar
-            ttk.Label(table, textvariable=fvar, width=22, anchor="w").grid(row=idx, column=1, sticky="w", padx=4)
-
-            ttk.Button(table, text="File Select...", command=lambda k=fkey: self._pick_face_file(k)).grid(row=idx, column=2, padx=2)
-            ttk.Button(table, text="Clear", width=6, command=lambda k=fkey: self._clear_face(k)).grid(row=idx, column=3, padx=2)
-
-            mvar = tk.StringVar(value=info["mode"])
-            self.face_mode_vars[fkey] = mvar
-            mcb = ttk.Combobox(table, textvariable=mvar, values=["Picture Cube", "Repeat Sticker"], state="readonly", width=14)
-            mcb.grid(row=idx, column=4, padx=4)
-            mcb.bind("<<ComboboxSelected>>", lambda _e, k=fkey: self._on_face_mode_gap(k))
-
-            gvar = tk.StringVar(value=info["gaps"])
-            self.face_gap_vars[fkey] = gvar
-            gcb = ttk.Combobox(table, textvariable=gvar, values=["inherit", "gapped", "seamless"], state="readonly", width=9)
-            gcb.grid(row=idx, column=5, padx=2)
-            gcb.bind("<<ComboboxSelected>>", lambda _e, k=fkey: self._on_face_mode_gap(k))
-
-        ttk.Button(s, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
-        self._refresh_save_btn_state()
-        center_window_on_parent(self, app.root, 760, 560)
-
-    def _refresh_save_btn_state(self):
-        self.save_skin_btn.config(state=tk.NORMAL if self.app.skins.has_any_skin() else tk.DISABLED)
-
-    def _save_custom_skin(self):
-        self.app.save_custom_skin_prompt(parent_win=self)
-
-    def _apply_skin_opts(self):
-        need_reload = self.app.skins.crop_mode != self.crop_var.get()
-        self.app.skins.global_gaps = self.global_gap_var.get()
-        self.app.skins.crop_mode = self.crop_var.get()
-        if need_reload:
-            self.app.skins.reload_all()
-        self.app.save_skin_settings()
-        self.app._render_cubes()
-
-    def _on_face_mode_gap(self, fkey):
-        self.app.skins.faces[fkey]["mode"] = self.face_mode_vars[fkey].get()
-        self.app.skins.faces[fkey]["gaps"] = self.face_gap_vars[fkey].get()
-        self.app.save_skin_settings()
-        self.app._render_cubes()
-
-    def _pick_face_file(self, fkey):
-        if not HAS_PILLOW:
-            messagebox.showwarning("Pillow Required", "Pillow is needed to load JPG/PNG/GIF skins.\nInstall with: py -m pip install pillow", parent=self)
-            return
-        path = filedialog.askopenfilename(
-            parent=self,
-            title=f"Select Image / GIF for {FACE_DEFS[fkey]['name']}",
-            filetypes=[("Image / GIF files", "*.jpg *.jpeg *.png *.gif *.webp *.bmp"), ("All files", "*.*")],
-        )
-        if path:
-            ok, msg = self.app.skins.load_face_file(fkey, path)
-            if ok:
-                self.face_file_vars[fkey].set(os.path.basename(path))
-                self.app.on_skins_updated()
-                self._refresh_save_btn_state()
-            else:
-                messagebox.showerror("Skin Load Error", f"Could not load image:\n{msg}", parent=self)
-
-    def _clear_face(self, fkey):
-        self.app.skins.clear_face(fkey)
-        self.face_file_vars[fkey].set("(Solid Color)")
-        self.app.on_skins_updated()
-        self._refresh_save_btn_state()
-
-    def _load_skin_folder(self):
-        self.app.load_skin_folder_prompt(parent_win=self)
-        sm = self.app.skins
-        self.global_gap_var.set(sm.global_gaps)
-        self.crop_var.set(sm.crop_mode)
-        for fkey in SKIN_FACE_ORDER:
-            p = sm.faces[fkey]["path"]
-            self.face_file_vars[fkey].set(os.path.basename(p) if p else "(Solid Color)")
-            self.face_mode_vars[fkey].set(sm.faces[fkey]["mode"])
-            self.face_gap_vars[fkey].set(sm.faces[fkey]["gaps"])
-        self._refresh_save_btn_state()
-
-    def _clear_all_skins(self):
-        self.app.clear_all_skins()
-        for fkey in SKIN_FACE_ORDER:
-            self.face_file_vars[fkey].set("(Solid Color)")
-        self._refresh_save_btn_state()
 
 
 # ==============================================================================
@@ -1706,12 +957,11 @@ class HelpDialog(tk.Toplevel):
             ("Controls & Shortcuts", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
             ("Outputs, Library & csTimer", HELP_OUTPUTS),
-            ("Skins & GIF Resolutions", HELP_SKINS),
         ]
         for title, body in tabs:
             fr = ttk.Frame(nb, padding=8)
             nb.add(fr, text=title)
-            txt = tk.Text(fr, wrap=tk.WORD, font=("Segoe UI", 10), relief=tk.FLAT, padx=8, pady=6)
+            txt = tk.Text(fr, wrap=tk.WORD, font=("Segoe UI", 11), relief=tk.FLAT, padx=8, pady=6)
             if sc:
                 txt.configure(bg=sc["input_bg"], fg=sc["input_fg"])
             sb = ttk.Scrollbar(fr, orient=tk.VERTICAL, command=txt.yview)
@@ -1723,7 +973,7 @@ class HelpDialog(tk.Toplevel):
 
         nb.select(initial_tab)
         ttk.Button(self, text="Close", command=self.destroy).pack(pady=(0, 8))
-        center_window_on_parent(self, parent, 720, 520)
+        center_window_on_parent(self, parent, 700, 500)
 
 
 class AboutDialog(tk.Toplevel):
@@ -1741,7 +991,7 @@ class AboutDialog(tk.Toplevel):
         ttk.Label(
             box,
             text=APP_NAME,
-            font=("Segoe UI", 11, "bold"),
+            font=("Segoe UI", 12, "bold"),
             wraplength=460,
             justify=tk.CENTER,
         ).pack(pady=(0, 4))
@@ -1749,7 +999,7 @@ class AboutDialog(tk.Toplevel):
         ttk.Label(
             box,
             text=f"Version {APP_VERSION}",
-            font=("Segoe UI", 10, "bold"),
+            font=("Segoe UI", 11, "bold"),
             foreground=theme_dict["accent"],
         ).pack(pady=(0, 10))
 
@@ -1760,26 +1010,11 @@ class AboutDialog(tk.Toplevel):
 
         ttk.Separator(box, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=10)
 
-        ttk.Label(
-            box,
-            text="Algorithm & Format Credits",
-            font=("Segoe UI", 9, "bold"),
-            foreground=theme_dict["accent"],
-        ).pack(pady=(0, 4))
-
         credits_text = (
-            "• Basics (Sexy Move, Sune, Sledgehammer, Niklas):\n"
-            "  Standard Speedcubing, CFOP (Jessica Fridrich) & Petrus (Lars Petrus) Fundamentals\n\n"
-            "• OLL (2-Look & Full 57 Cases):\n"
-            "  Speedsolving.com Wiki & the Speedcubing Community\n\n"
-            "• PLL (21 Cases — 5 Curated Sets):\n"
-            "  - AI Searched (Standard CFOP / Speedsolving Wiki)\n"
-            "  - J Perm (Dylan Wang — JPerm.net)\n"
-            "  - CubeHead\n"
-            "  - CubeSkills (Feliks Zemdegs — CubeSkills.com)\n"
-            "  - Yiheng Wang (Modern Pro)\n\n"
-            "• Solve Playback Format:\n"
-            "  csTimer (Shuang Chen — JSON & Move Timestamps)"
+            "• Basics: Standard Speedcubing, CFOP & Petrus Fundamentals\n"
+            "• OLL (2-Look & Full 57): Speedsolving.com Wiki & Community\n"
+            "• PLL (21 Cases — 5 Sets): AI Searched, J Perm, CubeHead, CubeSkills, Yiheng Wang\n"
+            "• Solve Playback Format: csTimer (Shuang Chen)"
         )
         ttk.Label(
             box,
@@ -1787,37 +1022,39 @@ class AboutDialog(tk.Toplevel):
             font=("Segoe UI", 9),
             justify=tk.LEFT,
             wraplength=460,
-        ).pack(fill=tk.X, pady=(0, 6))
+        ).pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Separator(box, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=10)
-
-        env_text = (
-            f"Python {platform.python_version()}  •  Tkinter {tk.TkVersion}\n"
-            f"NumPy: {NUMPY_VERSION}  •  Pillow: {PILLOW_VERSION}"
-        )
-        ttk.Label(box, text=env_text, font=("Consolas", 9), justify=tk.CENTER).pack(pady=(0, 14))
+        ttk.Label(
+            box,
+            text=f"Python {platform.python_version()}  •  Tkinter {tk.TkVersion}",
+            font=("Consolas", 9),
+            justify=tk.CENTER,
+        ).pack(pady=(0, 14))
 
         ttk.Button(box, text="OK", width=12, command=self.destroy).pack()
         center_window_on_parent(self, parent)
 
 
 HELP_CONTROLS = """
-MOUSE CONTROLS (Works on both Main View and Rear View)
-• Left-click & Drag: Orbit the cube. Default is Turntable Orbit (keeps the horizon level so left/right spinning never tilts sideways). You can switch to Free 360° Trackball under File -> Preferences -> Performance & Viewport.
-• Right-click & Drag (or Shift + Left-Drag): Roll clockwise / counter-clockwise around the cube center.
-• Double-Click: Snap back to the selected 3/4 view (levels any roll).
-• Scroll Wheel: Zoom in and out.
+ISOMETRIC MOUSE ROTATION (One Axis at a Time)
+Each left-click drag locks onto a single axis (X, Y, or Z):
+• Drag Left / Right across the cube -> Rotates around Y-axis (horizontal spin).
+• Drag Up / Down on the LEFT half -> Rotates around X-axis (tilt forward / back).
+• Drag Up / Down on the RIGHT half -> Rotates around Z-axis (clockwise / counter-clockwise roll).
 
-VIEW SPLIT SLIDER & WORKSPACE LAYOUT
-• Drag the top View Split slider in 5% steps from 0% (Rear View hidden) up to 60%.
-• The left Rear View always shows the exact 3 opposite faces hidden from the Main View.
+Switch between both rotation modes in View -> Mouse Rotation:
+• Isometric Continuous (1-Axis Lock): Smooth continuous rotation along the locked axis.
+• Isometric 90° Snap-Turns: Each drag turns the cube cleanly by 90° so it always rests in the exact 3/4 isometric pose.
+
+UPPER-RIGHT REFERENCE MINI-CUBE
+• Shows the active Puzzle grid and selected Reference FRONT / TOP faces in a static 3/4 isometric pose.
+• Updates only when Puzzle, Reference Front, or Reference Top changes.
+
+WORKSPACE & KEYBOARD SHORTCUTS
+• View -> Text Size adjusts UI and Algorithm fonts in 2pt steps around the 12pt Default (8pt to 16pt).
 • View -> Controls on Left Side moves the control panel to the left side of the window.
-• View -> Text Size lets you adjust text size cleanly between -2, -1, Default (0), +1, and +2.
-
-KEYBOARD SHORTCUTS
-• Ctrl + D: Toggle Light Mode <-> Dark Mode at all times (assigned under Appearance).
-• Ctrl + Shift + D: Emergency Safe Theme Reset (restores Classic Light / Dark defaults).
-• Space: Play Forward / Pause (when not typing inside a text field or focused on a button).
+• Appearance menu switches between 10 built-in Light and Dark preset themes.
+• Space: Play Forward / Pause (when not typing or focused on a button).
 • Left / Right Arrows: Step Backward / Forward one move (when not typing).
 • R: Reset cube back to Solved state (when not typing).
 """
@@ -1837,41 +1074,18 @@ HELP_NOTATION = """
 HELP_OUTPUTS = """
 REFERENCE ORIENTATION & ALGORITHM OUTPUTS
 • Default Starting Orientation: Green in Front (F), White on Top (U).
-• Selecting a new Front & Top shows the shortest cube rotation from Start and updates all outputs:
-  1. Re-oriented (Selected F/T): Performs the exact same physical turns from your chosen Front & Top.
-  2. Swapped L/R (Selected F/T): Mirrors Left and Right sides (R <-> L', U <-> U', F <-> F', etc.) in your chosen view.
+• Changing Front or Top in section 2. vs Start automatically rotates the main cube and updates the upper-right Reference mini-cube.
+• Output transformations:
+  1. Re-oriented (Selected F/T): Exact same physical turns from your chosen Front & Top.
+  2. Swapped L/R (Selected F/T): Mirrors Left and Right sides in your chosen view.
   3. Swapped L/R (Original): Mirrors Left and Right sides in the starting orientation.
-  4. Reverse Order: Reverses move order without inverting turns (e.g. R U R' U' -> U' R' U R).
-  5. True Undo / Inverse: Reverses order AND inverts every turn (e.g. R U R' U' -> U R U' R').
+  4. Reverse Order: Reverses move order without inverting turns.
+  5. True Undo / Inverse: Reverses order AND inverts every turn.
 
-LIBRARY & MULTI-LINE INPUT
-• Built-in Basics (including Niklas), OLL (with 2-Look OLL listed first), and PLL (AI Searched, J Perm, CubeHead, CubeSkills, Yiheng Wang) are locked references. Click 'Save Copy to Custom' to save variations.
-• Press Enter inside the Algorithm box to group moves into 4–6 move sets across lines.
-• Click any output header (▾ / ▸) to collapse/expand it, or toggle outputs under View -> Show Outputs.
-• File -> Preferences sets your Saved Alg folder and format (.json, .txt, .csv, .md).
-
-PLAYBACK FILES & csTimer JSON
-• Puzzle -> Apply Inverse Setup scrambles the cube with the inverse of your algorithm so clicking Play solves the cube.
-• File -> Load Playback File supports simple JSON/TXT/CSV/MD move files as well as csTimer JSON exports: pick any solve to auto-apply its Scramble and play back move data (or play the Scramble alone).
-"""
-
-HELP_SKINS = """
-CUSTOM PHOTO & ANIMATED GIF SKINS (Requires Pillow)
-• Supported File Types: .jpg, .jpeg, .png, .gif (static & animated), .webp, .bmp.
-• Formats Can Be Mixed Freely: You can mix any supported formats across sides — for example, White.jpg, Yellow.gif, Green.png, Blue.webp, Orange.bmp, Red.jpeg.
-• Recommended Resolution for a 1080p Monitor:
-  - Static Images: 1024 x 1024 pixels (square 1:1). Larger images are automatically resized to 1024x1024 in memory.
-  - Animated GIFs: 512 x 512 pixels recommended (configurable in File -> Preferences -> Performance & Viewport).
-• Non-Square Photos: Choose 'Center-Crop to Square' or 'Stretch to Fit' in Skins -> Custom Cube Skins & GIFs.
-
-SAVE & LOAD SKIN FOLDER NAMING RULE
-• 'Save Custom Cube Skin...' (available once at least one face has an image) exports applied face images as White, Yellow, Green, Blue, Orange, Red (keeping original formats) plus skin_config.json (Picture/Repeat & Gap settings).
-• 'Load Skin Folder...' reloads any matching White/Yellow/Green/Blue/Orange/Red images and restores skin_config.json if present. Missing faces keep their solid color.
-
-SKIN MODES & CUBE GAPS
-• Picture Cube: Spans one image across the whole NxN face (scrambling splits the picture across cubies!).
-• Repeat Sticker: Repeats the full image on every individual sticker.
-• With Cube Gaps vs. Span Cube Gaps (Seamless): Keep classic black plastic gaps between cubies or span seamlessly edge-to-edge (globally or per side).
+LIBRARY & PLAYBACK FILES
+• Built-in Basics, OLL (with 2-Look OLL listed first), and PLL (5 sets) are locked references. Click 'Save Copy to Custom' to save variations.
+• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), and animation mode.
+• File -> Load Playback File supports simple JSON/TXT/CSV/MD move files and csTimer JSON exports.
 """
 
 # ==============================================================================
@@ -1895,18 +1109,19 @@ OUTPUT_META = [
     ("undo",       "True Undo / Inverse (→ U R U' R'):"),
 ]
 
+ISO_BASE_MAT = mat_mul(rot_x(math.asin(math.tan(math.radians(30)))), rot_y(math.radians(-45)))
+ISO_FRONT_DIR = mat_vec(ISO_BASE_MAT, (0.0, 0.0, 1.0))
+ISO_TOP_DIR = mat_vec(ISO_BASE_MAT, (0.0, 1.0, 0.0))
+
 
 class RubiksCubeApp:
     def __init__(self, root):
         self.root = root
         self.root.title(f"{APP_NAME} (v{APP_VERSION})")
-        self.root.geometry("1280x840")
-        self.root.minsize(1020, 680)
+        self.root.geometry("1340x880")
+        self.root.minsize(1060, 720)
 
         self.settings = self._load_settings()
-        self.skins = SkinManager()
-        self.skins.gif_res = self.settings.get("gif_res", 512)
-        self._restore_skin_settings()
 
         self.custom_algs = []
         self.user_basics = []
@@ -1920,18 +1135,15 @@ class RubiksCubeApp:
         self.top_var = tk.StringVar(value="U")
         self.show_labels_var = tk.BooleanVar(value=True)
         self.show_letters_var = tk.BooleanVar(value=True)
-        self.rear_split_var = tk.IntVar(value=self.settings.get("rear_split", 30))
-        self.split_label_var = tk.StringVar()
 
         self.controls_on_left_var = tk.BooleanVar(value=self.settings.get("controls_on_left", False))
         self.text_size_var = tk.IntVar(value=self.settings.get("text_size_step", 0))
+        self.rotation_mode_var = tk.StringVar(value=self.settings.get("rotation_mode", "snap90"))
 
         self.light_scheme_menu_var = tk.StringVar(value=self.settings["light_scheme"])
         self.dark_scheme_menu_var = tk.StringVar(value=self.settings["dark_scheme"])
 
         self.show_playback_var = tk.BooleanVar(value=True)
-        self.show_telemetry_var = tk.BooleanVar(value=True)
-        self.pause_gifs_var = tk.BooleanVar(value=False)
 
         self.output_visible_vars = {
             k: tk.BooleanVar(value=self.settings["output_visible"].get(k, True))
@@ -1944,8 +1156,6 @@ class RubiksCubeApp:
         self.parse_warn_var = tk.StringVar()
         self.alg_menu_btn_var = tk.StringVar(value="Basics ▸ Sexy Move")
 
-        self.euler_var = tk.StringVar()
-        self.axis_angle_var = tk.StringVar()
         self.view_facing_var = tk.StringVar()
         self.rot_seq_var = tk.StringVar()
         self.face_map_var = tk.StringVar()
@@ -1970,23 +1180,24 @@ class RubiksCubeApp:
         self.anim_state = None
         self.anim_after_id = None
 
-        self.orbit_base_mat = self._flat_matrix_for("F", "U")
-        self.orbit_yaw = math.radians(-28)
-        self.orbit_pitch = math.radians(22)
-        self.orbit_roll = 0.0
-        self.rot_matrix = self._compute_turntable_matrix()
-        self.zoom = 1.0
-        self.drag_mode = None
-        self.is_dragging = False
+        self.cube_orient_mat = self._flat_matrix_for("F", "U")
+        self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+        self.cube_anim_state = None
+        self.cube_anim_after_id = None
+
+        self.drag_start = (0, 0)
         self.last_mouse = (0, 0)
-        self.last_roll_angle = 0.0
+        self.drag_axis = None
+        self.drag_side = "left"
+        self.snap_triggered = False
+
+        self._mini_ref_key = None
+        self._mini_ref_faces = []
 
         self.output_frames = {}
         self.output_headers = {}
         self.output_bodies = {}
         self.output_widgets = {}
-        self._tk_imgs = {}
-        self._tk_img_sizes = {}
         self._render_pending = False
         self._status_packed = False
         self._warn_packed = False
@@ -2003,16 +1214,14 @@ class RubiksCubeApp:
 
         self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
         self._update_top_options()
-        self._on_split_changed()
         self._update_outputs()
         self._apply_text_fonts(save=False)
         self.apply_active_theme()
 
-        self.root.after(45, lambda: (self._layout_viewports(), self._render_cubes()))
-        self._gif_tick_loop()
+        self.root.after(45, self._render_cubes)
 
     # --------------------------------------------------------------------------
-    # Settings, Themes & Persistence
+    # Settings, Preset Themes & Persistence
     # --------------------------------------------------------------------------
 
     def _default_settings(self):
@@ -2020,27 +1229,15 @@ class RubiksCubeApp:
             "alg_dir": APP_DIR,
             "alg_format": "json",
             "puzzle": "3x3x3",
-            "rear_split": 30,
             "controls_on_left": False,
             "text_size_step": 0,
-            "auto_hide_rear_big_gif": True,
-            "pause_gifs_on_drag": True,
-            "gif_res": 512,
-            "gif_fps": 20,
-            "orbit_mode": "turntable",
+            "rotation_mode": "snap90",
             "anim_mode": "smooth",
-            "perspective": "normal",
             "mouse_sens": 1.0,
             "active_mode": "dark",
             "light_scheme": "Sky Daydream",
             "dark_scheme": "Classic Dark",
-            "custom_schemes": {},
             "output_visible": {k: True for k, _ in OUTPUT_META},
-            "skins": {
-                "global_gaps": "gapped",
-                "crop_mode": "crop",
-                "faces": {f: {"path": "", "mode": "Picture Cube", "gaps": "inherit"} for f in SKIN_FACE_ORDER},
-            },
         }
 
     def _load_settings(self):
@@ -2049,56 +1246,30 @@ class RubiksCubeApp:
             try:
                 with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
-                for k, v in loaded.items():
-                    if isinstance(v, dict) and isinstance(d.get(k), dict):
-                        d[k].update(v)
-                    else:
-                        d[k] = v
-                if "text_size_step" not in loaded and "ui_size" in loaded:
-                    d["text_size_step"] = int(loaded["ui_size"]) - 9
+                for k in d:
+                    if k in loaded:
+                        if isinstance(loaded[k], dict) and isinstance(d[k], dict):
+                            d[k].update(loaded[k])
+                        else:
+                            d[k] = loaded[k]
                 d["text_size_step"] = max(-2, min(2, int(d.get("text_size_step", 0))))
+                if d.get("rotation_mode") not in ("snap90", "continuous"):
+                    d["rotation_mode"] = "snap90"
             except Exception:
                 pass
         return d
 
     def save_settings(self):
         self.settings["puzzle"] = self.puzzle_var.get()
-        self.settings["rear_split"] = self.rear_split_var.get()
         self.settings["controls_on_left"] = self.controls_on_left_var.get()
         self.settings["text_size_step"] = max(-2, min(2, int(self.text_size_var.get())))
+        self.settings["rotation_mode"] = self.rotation_mode_var.get()
         self.settings["output_visible"] = {k: var.get() for k, var in self.output_visible_vars.items()}
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.settings, f, indent=2)
         except Exception:
             pass
-
-    def save_skin_settings(self):
-        self.settings["skins"] = {
-            "global_gaps": self.skins.global_gaps,
-            "crop_mode": self.skins.crop_mode,
-            "faces": {
-                f: {
-                    "path": self.skins.faces[f]["path"],
-                    "mode": self.skins.faces[f]["mode"],
-                    "gaps": self.skins.faces[f]["gaps"],
-                }
-                for f in SKIN_FACE_ORDER
-            },
-        }
-        self.save_settings()
-
-    def _restore_skin_settings(self):
-        sk = self.settings.get("skins", {})
-        self.skins.global_gaps = sk.get("global_gaps", "gapped")
-        self.skins.crop_mode = sk.get("crop_mode", "crop")
-        for fkey, fdata in sk.get("faces", {}).items():
-            if fkey in self.skins.faces:
-                self.skins.faces[fkey]["mode"] = fdata.get("mode", "Picture Cube")
-                self.skins.faces[fkey]["gaps"] = fdata.get("gaps", "inherit")
-                p = fdata.get("path", "")
-                if p and os.path.exists(p) and HAS_PILLOW:
-                    self.skins.load_face_file(fkey, p)
 
     def get_library_filepath(self):
         ext = self.settings.get("alg_format", "json")
@@ -2210,14 +1381,12 @@ class RubiksCubeApp:
         except Exception as exc:
             messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{exc}")
 
-    # --- Themes & Text Size ---
+    # --- Preset Themes & Dramatic Text Size (Default 12pt ± 2pt steps) ---
     def all_scheme_names(self):
-        return list(BUILTIN_SCHEMES.keys()) + list(self.settings.get("custom_schemes", {}).keys())
+        return list(BUILTIN_SCHEMES.keys())
 
     def get_scheme(self, name):
-        if name in BUILTIN_SCHEMES:
-            return BUILTIN_SCHEMES[name]
-        return self.settings.get("custom_schemes", {}).get(name, BUILTIN_SCHEMES["Classic Dark"])
+        return BUILTIN_SCHEMES.get(name, BUILTIN_SCHEMES["Classic Dark"])
 
     def current_scheme_name(self):
         mode = self.settings.get("active_mode", "dark")
@@ -2226,14 +1395,13 @@ class RubiksCubeApp:
     def get_active_scheme(self):
         return self.get_scheme(self.current_scheme_name())
 
-    def toggle_light_dark(self, _event=None):
+    def toggle_light_dark(self):
         cur = self.settings.get("active_mode", "dark")
         self.settings["active_mode"] = "light" if cur == "dark" else "dark"
         self.save_settings()
         self.apply_active_theme()
-        return "break"
 
-    def emergency_safe_theme(self, _event=None):
+    def emergency_safe_theme(self):
         self.settings["light_scheme"] = "Classic Light"
         self.settings["dark_scheme"] = "Classic Dark"
         self.settings["active_mode"] = "dark"
@@ -2241,7 +1409,6 @@ class RubiksCubeApp:
         self.dark_scheme_menu_var.set("Classic Dark")
         self.save_settings()
         self.apply_active_theme()
-        return "break"
 
     def _on_text_size_changed(self):
         self.settings["text_size_step"] = max(-2, min(2, int(self.text_size_var.get())))
@@ -2249,14 +1416,13 @@ class RubiksCubeApp:
 
     def _apply_text_fonts(self, save=True):
         step = max(-2, min(2, int(self.settings.get("text_size_step", 0))))
-        ui_sz = 9 + step
-        mono_sz = 9 + step
+        base_sz = 12 + step * 2  # 8, 10, 12, 14, 16
 
-        ui_fnt = ("Segoe UI", ui_sz)
-        ui_hdr_fnt = ("Segoe UI", ui_sz, "bold")
-        ui_sm_bold = ("Segoe UI", max(7, 8 + step), "bold")
-        mono_fnt = ("Consolas", mono_sz)
-        mono_lg_fnt = ("Consolas", mono_sz + 1, "bold")
+        ui_fnt = ("Segoe UI", base_sz)
+        ui_hdr_fnt = ("Segoe UI", base_sz, "bold")
+        ui_sm_bold = ("Segoe UI", max(7, base_sz - 1), "bold")
+        mono_fnt = ("Consolas", base_sz)
+        mono_lg_fnt = ("Consolas", base_sz + 1, "bold")
 
         self.style.configure(".", font=ui_fnt)
         self.style.configure("TLabel", font=ui_fnt)
@@ -2278,7 +1444,7 @@ class RubiksCubeApp:
             self.name_entry.configure(font=ui_fnt)
 
         if hasattr(self, "side_panel_outer"):
-            w = max(296, min(420, 336 + step * 24))
+            w = max(310, min(500, 380 + step * 44))
             self.side_panel_outer.configure(width=w)
 
         if save:
@@ -2330,14 +1496,9 @@ class RubiksCubeApp:
         st.configure("Treeview", background=in_bg, fieldbackground=in_bg, foreground=in_fg, bordercolor=border)
         st.configure("Treeview.Heading", background=panel, foreground=fg)
 
-        if hasattr(self, "split_scale"):
-            self.split_scale.configure(bg=bg, troughcolor=panel, activebackground=accent)
         if hasattr(self, "viewport_frame"):
             self.viewport_frame.configure(bg=border)
-            self.divider_line.configure(bg=border)
             self.main_canvas.configure(bg=panel if not is_dark else "#151722")
-            self.rear_canvas.configure(bg=bg if not is_dark else "#10121B")
-
         if hasattr(self, "right_canvas"):
             self.right_canvas.configure(bg=bg)
 
@@ -2376,7 +1537,7 @@ class RubiksCubeApp:
             self._schedule_render()
 
     # --------------------------------------------------------------------------
-    # Menu Bar (File, Puzzle, View, Orientation, Appearance, Skins, Help)
+    # Menu Bar (File, Puzzle, View, Orientation, Appearance, Help)
     # --------------------------------------------------------------------------
 
     def _build_menu_bar(self):
@@ -2419,10 +1580,18 @@ class RubiksCubeApp:
         outputs_sub.add_command(label="Show All Outputs", command=self._show_all_outputs)
         view_menu.add_cascade(label="Show Outputs", menu=outputs_sub)
 
-        split_sub = tk.Menu(view_menu, tearoff=0)
-        for pct, lbl in [(0, "Rear Off (0% / 100%)"), (25, "25% Rear / 75% Main"), (30, "30% Rear / 70% Main"), (50, "50% / 50% Split")]:
-            split_sub.add_command(label=lbl, command=lambda p=pct: self._set_split_pct(p))
-        view_menu.add_cascade(label="View Split", menu=split_sub)
+        rot_sub = tk.Menu(view_menu, tearoff=0)
+        rot_sub.add_radiobutton(
+            label="Isometric 90° Snap-Turns (1-Axis Lock)",
+            variable=self.rotation_mode_var, value="snap90",
+            command=self._on_rotation_mode_changed,
+        )
+        rot_sub.add_radiobutton(
+            label="Isometric Continuous (1-Axis Lock)",
+            variable=self.rotation_mode_var, value="continuous",
+            command=self._on_rotation_mode_changed,
+        )
+        view_menu.add_cascade(label="Mouse Rotation", menu=rot_sub)
 
         view_menu.add_checkbutton(
             label="Controls on Left Side",
@@ -2441,64 +1610,42 @@ class RubiksCubeApp:
         view_menu.add_cascade(label="Text Size", menu=size_sub)
 
         view_menu.add_separator()
-        view_menu.add_command(label="Snap 3/4 View", command=lambda: self._snap_view(flat=False))
-        view_menu.add_command(label="Snap Flat View", command=lambda: self._snap_view(flat=True))
-        view_menu.add_command(label="Reset Camera", command=self._reset_default)
+        view_menu.add_command(label="Reset View", command=self._reset_view_only)
         view_menu.add_separator()
         view_menu.add_checkbutton(label="FRONT / TOP Labels", variable=self.show_labels_var, command=self._schedule_render)
         view_menu.add_checkbutton(label="Center Letters", variable=self.show_letters_var, command=self._schedule_render)
-        view_menu.add_checkbutton(label="Show Playback Controls", variable=self.show_playback_var, command=self._toggle_bottom_panels)
-        view_menu.add_checkbutton(label="Show Live Telemetry", variable=self.show_telemetry_var, command=self._toggle_bottom_panels)
+        view_menu.add_checkbutton(label="Show Playback Controls", variable=self.show_playback_var, command=self._toggle_playback_panel)
         menubar.add_cascade(label="View", menu=view_menu)
 
         # ORIENTATION
         orient_menu = tk.Menu(menubar, tearoff=0)
         orient_menu.add_command(label="Default (Green Front / White Top)", command=lambda: self._set_front_top("F", "U"))
         orient_menu.add_command(label="CFOP Last Layer (Green Front / Yellow Top)", command=lambda: self._set_front_top("F", "D"))
-        orient_menu.add_command(label="Set Selected from Current View", command=self._set_selected_from_view)
+        orient_menu.add_command(label="Set Selected from View", command=self._set_selected_from_view)
         orient_menu.add_separator()
         orient_menu.add_command(label="Auto-Format Alg into 4-Move Lines", command=self._auto_format_4_moves)
         menubar.add_cascade(label="Orientation", menu=orient_menu)
 
-        # APPEARANCE
+        # APPEARANCE (Presets Only)
         self.appearance_menu = tk.Menu(menubar, tearoff=0)
-        self.appearance_menu.add_command(label="Colour Schemes & Theme Editor...", command=self._open_appearance)
-        self.appearance_menu.add_separator()
-
         self.light_sub = tk.Menu(self.appearance_menu, tearoff=0)
         self.dark_sub = tk.Menu(self.appearance_menu, tearoff=0)
         self._rebuild_scheme_submenus()
         self.appearance_menu.add_cascade(label="Light Mode Scheme", menu=self.light_sub)
         self.appearance_menu.add_cascade(label="Dark Mode Scheme", menu=self.dark_sub)
-
         self.appearance_menu.add_separator()
-        self.appearance_menu.add_command(label="Toggle Light / Dark Mode (Ctrl+D)", command=self.toggle_light_dark)
-        self.appearance_menu.add_command(label="Emergency Safe Reset (Ctrl+Shift+D)", command=self.emergency_safe_theme)
+        self.appearance_menu.add_command(label="Switch Light / Dark Mode", command=self.toggle_light_dark)
+        self.appearance_menu.add_command(label="Reset Safe Defaults", command=self.emergency_safe_theme)
         menubar.add_cascade(label="Appearance", menu=self.appearance_menu)
-
-        # SKINS
-        self.skins_menu = tk.Menu(menubar, tearoff=0, postcommand=self._update_skins_menu_state)
-        self.skins_menu.add_command(label="Custom Cube Skins & GIFs...", command=self._open_skins)
-        self.skins_menu.add_command(label="Load Skin Folder...", command=lambda: self.load_skin_folder_prompt(self.root))
-        self.skins_menu.add_command(label="Save Custom Cube Skin...", command=lambda: self.save_custom_skin_prompt(self.root))
-        self.skins_menu.add_separator()
-        self.skins_menu.add_checkbutton(label="Pause Animated GIF Skins", variable=self.pause_gifs_var)
-        self.skins_menu.add_command(label="Clear All Skins", command=self.clear_all_skins)
-        menubar.add_cascade(label="Skins", menu=self.skins_menu)
 
         # HELP
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Controls & Shortcuts", command=lambda: HelpDialog(self.root, 0, self))
         help_menu.add_command(label="Move Notation (2x2–7x7)", command=lambda: HelpDialog(self.root, 1, self))
         help_menu.add_command(label="Outputs, Library & csTimer", command=lambda: HelpDialog(self.root, 2, self))
-        help_menu.add_command(label="Skins & GIF Resolutions", command=lambda: HelpDialog(self.root, 3, self))
         help_menu.add_separator()
         help_menu.add_command(label="About...", command=lambda: AboutDialog(self.root, self.get_active_scheme()))
         menubar.add_cascade(label="Help", menu=help_menu)
-
-    def _update_skins_menu_state(self):
-        state = tk.NORMAL if self.skins.has_any_skin() else tk.DISABLED
-        self.skins_menu.entryconfig("Save Custom Cube Skin...", state=state)
 
     def _rebuild_scheme_submenus(self):
         self.light_sub.delete(0, tk.END)
@@ -2530,55 +1677,28 @@ class RubiksCubeApp:
         self.main_container = ttk.Frame(self.root, padding=8)
         self.main_container.pack(fill=tk.BOTH, expand=True)
 
-        # VIEWPORT + PLAYBACK + TELEMETRY PANE
+        # VIEWPORT + PLAYBACK PANE
         self.viewport_pane = ttk.Frame(self.main_container)
-
-        split_bar = ttk.Frame(self.viewport_pane)
-        split_bar.pack(fill=tk.X, pady=(0, 4))
-        ttk.Label(split_bar, text="View Split:", font=("TkDefaultFont", 8)).pack(side=tk.LEFT)
-        self.split_scale = tk.Scale(
-            split_bar, from_=0, to=60, resolution=5, orient=tk.HORIZONTAL,
-            variable=self.rear_split_var, showvalue=False, sliderlength=16, width=10,
-            bd=0, highlightthickness=0, command=self._on_split_changed,
-        )
-        self.split_scale.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 8))
-        ttk.Label(split_bar, textvariable=self.split_label_var, font=("Consolas", 8), width=22, anchor="e").pack(side=tk.RIGHT)
 
         self.viewport_frame = tk.Frame(self.viewport_pane, bd=1, relief=tk.SOLID)
         self.viewport_frame.pack(fill=tk.BOTH, expand=True)
-        self.viewport_frame.bind("<Configure>", lambda _e: (self._layout_viewports(), self._schedule_render()))
 
-        self.rear_canvas = tk.Canvas(self.viewport_frame, highlightthickness=0)
-        self.divider_line = tk.Frame(self.viewport_frame, width=2)
         self.main_canvas = tk.Canvas(self.viewport_frame, highlightthickness=0)
-
-        self.rear_canvas.bind("<Configure>", lambda _e: self._schedule_render())
+        self.main_canvas.pack(fill=tk.BOTH, expand=True)
         self.main_canvas.bind("<Configure>", lambda _e: self._schedule_render())
-
-        for cvs in (self.rear_canvas, self.main_canvas):
-            cvs.bind("<ButtonPress-1>", self._on_left_press)
-            cvs.bind("<B1-Motion>", self._on_mouse_drag)
-            cvs.bind("<ButtonRelease-1>", self._on_mouse_release)
-            cvs.bind("<Double-Button-1>", lambda _e: self._snap_view(flat=False))
-            cvs.bind("<ButtonPress-3>", self._on_right_press)
-            cvs.bind("<B3-Motion>", self._on_mouse_drag)
-            cvs.bind("<ButtonRelease-3>", self._on_mouse_release)
-            cvs.bind("<ButtonPress-2>", self._on_right_press)
-            cvs.bind("<B2-Motion>", self._on_mouse_drag)
-            cvs.bind("<ButtonRelease-2>", self._on_mouse_release)
-            cvs.bind("<MouseWheel>", self._on_mouse_wheel)
-            cvs.bind("<Button-4>", lambda _e: self._adjust_zoom(1.08))
-            cvs.bind("<Button-5>", lambda _e: self._adjust_zoom(0.92))
+        self.main_canvas.bind("<ButtonPress-1>", self._on_left_press)
+        self.main_canvas.bind("<B1-Motion>", self._on_mouse_drag)
+        self.main_canvas.bind("<ButtonRelease-1>", self._on_mouse_release)
 
         ttk.Label(
             self.viewport_pane,
-            text="Mouse: Left-drag = Orbit | Right-drag / Shift+Left-drag = Roll | Double-click = Snap 3/4 | Scroll = Zoom | Ctrl+D = Light/Dark",
-            font=("TkDefaultFont", 8),
-        ).pack(anchor="w", pady=(3, 4))
+            text="Mouse (1 axis at a time): Left/Right = Y-axis Spin  |  Left-Half Up/Down = X-axis Tilt  |  Right-Half Up/Down = Z-axis Roll",
+            font=("TkDefaultFont", 9),
+        ).pack(anchor="w", pady=(4, 5))
 
         # Playback Box
         self.play_box = ttk.LabelFrame(self.viewport_pane, text="Algorithm Playback & Step Controls", padding=7)
-        self.play_box.pack(fill=tk.X, pady=(0, 6))
+        self.play_box.pack(fill=tk.X)
 
         src_row = ttk.Frame(self.play_box)
         src_row.pack(fill=tk.X, pady=(0, 4))
@@ -2597,12 +1717,12 @@ class RubiksCubeApp:
         ttk.Button(src_row, text="Load Playback File...", command=self._load_playback_file).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Checkbutton(src_row, text="Real Pace", variable=self.real_pace_var).pack(side=tk.LEFT)
 
-        l_st = ttk.Label(src_row, textvariable=self.step_status_var, font=("Consolas", 10, "bold"))
+        l_st = ttk.Label(src_row, textvariable=self.step_status_var, font=("Consolas", 11, "bold"))
         l_st.pack(side=tk.RIGHT)
         self.themed_labels.append(l_st)
 
         self.token_text = tk.Text(
-            self.play_box, height=2, wrap=tk.WORD, font=("Consolas", 10, "bold"),
+            self.play_box, height=2, wrap=tk.WORD, font=("Consolas", 12, "bold"),
             relief=tk.SOLID, bd=1, padx=6, pady=4, cursor="arrow",
         )
         self.token_text.pack(fill=tk.X, pady=(0, 6))
@@ -2625,39 +1745,12 @@ class RubiksCubeApp:
             ctrl_row, from_=0.2, to=4.0, variable=self.speed_var, orient=tk.HORIZONTAL, length=85,
             command=lambda _v: self.speed_label_var.set(f"{self.speed_var.get():.1f}x"),
         ).pack(side=tk.LEFT, padx=(4, 4))
-        l_spl = ttk.Label(ctrl_row, textvariable=self.speed_label_var, width=5, font=("Consolas", 9))
+        l_spl = ttk.Label(ctrl_row, textvariable=self.speed_label_var, width=5, font=("Consolas", 10))
         l_spl.pack(side=tk.LEFT)
         self.themed_labels.append(l_spl)
 
-        # Telemetry Box
-        self.telem_box = ttk.LabelFrame(self.viewport_pane, text="Live Cube Angle & View Telemetry", padding=7)
-        self.telem_box.pack(fill=tk.X)
-
-        for txt, var, fnt, r in [
-            ("Euler (Pitch / Yaw / Roll):", self.euler_var, ("Consolas", 9, "bold"), 0),
-            ("Total Rotation (Angle & Axis):", self.axis_angle_var, ("Consolas", 9), 1),
-        ]:
-            l1 = ttk.Label(self.telem_box, text=txt)
-            l1.grid(row=r, column=0, sticky="w")
-            l2 = ttk.Label(self.telem_box, textvariable=var, font=fnt)
-            l2.grid(row=r, column=1, sticky="w", padx=8)
-            self.themed_labels.extend([l1, l2])
-
-        l3 = ttk.Label(self.telem_box, text="Current View Facing:")
-        l3.grid(row=2, column=0, sticky="w", pady=(2, 0))
-        self.themed_labels.append(l3)
-
-        view_row = ttk.Frame(self.telem_box)
-        view_row.grid(row=2, column=1, sticky="ew", padx=8, pady=(2, 0))
-        self.themed_panel_frames.append(view_row)
-        l4 = ttk.Label(view_row, textvariable=self.view_facing_var, font=("Consolas", 9, "bold"))
-        l4.pack(side=tk.LEFT)
-        self.themed_labels.append(l4)
-        ttk.Button(view_row, text="Set Selected from View", command=self._set_selected_from_view).pack(side=tk.RIGHT, padx=(8, 0))
-        self.telem_box.columnconfigure(1, weight=1)
-
         # CONTROLS / ALGORITHMS SIDE PANE
-        self.side_panel_outer = ttk.Frame(self.main_container, width=336)
+        self.side_panel_outer = ttk.Frame(self.main_container, width=380)
         self.side_panel_outer.pack_propagate(False)
 
         self.right_canvas = tk.Canvas(self.side_panel_outer, highlightthickness=0, bd=0)
@@ -2673,54 +1766,65 @@ class RubiksCubeApp:
         self.right_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         right_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # 1. Puzzle + Reference Front & Top
-        orient_box = ttk.LabelFrame(right, text="1. Puzzle & Reference FRONT / TOP", padding=6)
-        orient_box.pack(fill=tk.X, pady=(0, 5), padx=(0, 3))
+        # 1. Puzzle
+        puz_box = ttk.LabelFrame(right, text="1. Puzzle", padding=6)
+        puz_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
 
-        l_puz = ttk.Label(orient_box, text="Puzzle:")
-        l_puz.grid(row=0, column=0, sticky="w")
+        puz_row = ttk.Frame(puz_box)
+        puz_row.pack(fill=tk.X, pady=(0, 4))
+        self.themed_panel_frames.append(puz_row)
+        l_puz = ttk.Label(puz_row, text="Puzzle:")
+        l_puz.pack(side=tk.LEFT)
         self.themed_labels.append(l_puz)
-        self.puzzle_combo = ttk.Combobox(orient_box, textvariable=self.puzzle_var, values=PUZZLES, state="readonly", width=18)
-        self.puzzle_combo.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.puzzle_combo = ttk.Combobox(puz_row, textvariable=self.puzzle_var, values=PUZZLES, state="readonly", width=11)
+        self.puzzle_combo.pack(side=tk.LEFT, padx=(6, 8))
         self.puzzle_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_puzzle_changed())
+        ttk.Button(puz_row, text="Reset View", command=self._reset_view_only).pack(side=tk.RIGHT)
+
+        chk_row = ttk.Frame(puz_box)
+        chk_row.pack(fill=tk.X)
+        self.themed_panel_frames.append(chk_row)
+        ttk.Checkbutton(chk_row, text="FRONT / TOP Labels", variable=self.show_labels_var, command=self._schedule_render).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Checkbutton(chk_row, text="Center Letters", variable=self.show_letters_var, command=self._schedule_render).pack(side=tk.LEFT)
+
+        # 2. vs Start (Front & Top first, Current View Facing + Set Selected from View last)
+        rel_box = ttk.LabelFrame(right, text="2. vs Start (F=Green, U=White)", padding=6)
+        rel_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
 
         face_choices = [f"{k} — {FACE_DEFS[k]['name']}" for k in FACE_ORDER]
-        l_f = ttk.Label(orient_box, text="Front:")
-        l_f.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        l_f = ttk.Label(rel_box, text="Front:")
+        l_f.grid(row=0, column=0, sticky="w")
         self.themed_labels.append(l_f)
-        self.front_combo = ttk.Combobox(orient_box, values=face_choices, state="readonly", width=18)
+        self.front_combo = ttk.Combobox(rel_box, values=face_choices, state="readonly", width=18)
         self.front_combo.current(0)
-        self.front_combo.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
+        self.front_combo.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self.front_combo.bind("<<ComboboxSelected>>", self._on_front_selected)
 
-        l_t = ttk.Label(orient_box, text="Top:")
-        l_t.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        l_t = ttk.Label(rel_box, text="Top:")
+        l_t.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.themed_labels.append(l_t)
-        self.top_combo = ttk.Combobox(orient_box, state="readonly", width=18)
-        self.top_combo.grid(row=2, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
+        self.top_combo = ttk.Combobox(rel_box, state="readonly", width=18)
+        self.top_combo.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
         self.top_combo.bind("<<ComboboxSelected>>", self._on_top_selected)
 
-        btn_row = ttk.Frame(orient_box)
-        btn_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(5, 0))
-        self.themed_panel_frames.append(btn_row)
-        ttk.Button(btn_row, text="Snap 3/4", command=lambda: self._snap_view(flat=False)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        ttk.Button(btn_row, text="Snap Flat", command=lambda: self._snap_view(flat=True)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(btn_row, text="Reset View", command=self._reset_default).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
-        orient_box.columnconfigure(1, weight=1)
-
-        # 2. Orientation vs Start
-        rel_box = ttk.LabelFrame(right, text="2. vs Start (F=Green, U=White)", padding=6)
-        rel_box.pack(fill=tk.X, pady=(0, 5), padx=(0, 3))
-
         lr1 = ttk.Label(rel_box, text="Rotation:")
-        lr1.grid(row=0, column=0, sticky="w")
-        lr2 = ttk.Label(rel_box, textvariable=self.rot_seq_var, font=("Consolas", 9, "bold"))
-        lr2.grid(row=0, column=1, sticky="w", padx=4)
+        lr1.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        lr2 = ttk.Label(rel_box, textvariable=self.rot_seq_var)
+        lr2.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
         lr3 = ttk.Label(rel_box, text="Mapping:")
-        lr3.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        lr4 = ttk.Label(rel_box, textvariable=self.face_map_var, font=("Consolas", 8), wraplength=220)
-        lr4.grid(row=1, column=1, sticky="w", padx=4, pady=(2, 0))
-        self.themed_labels.extend([lr1, lr2, lr3, lr4])
+        lr3.grid(row=3, column=0, sticky="w", pady=(3, 0))
+        lr4 = ttk.Label(rel_box, textvariable=self.face_map_var, wraplength=260)
+        lr4.grid(row=3, column=1, sticky="w", padx=(6, 0), pady=(3, 0))
+
+        l_cvf = ttk.Label(rel_box, text="Current View:")
+        l_cvf.grid(row=4, column=0, sticky="w", pady=(6, 0))
+        l_vfv = ttk.Label(rel_box, textvariable=self.view_facing_var, wraplength=260)
+        l_vfv.grid(row=4, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
+        self.themed_labels.extend([lr1, lr2, lr3, lr4, l_cvf, l_vfv])
+
+        ttk.Button(rel_box, text="Set Selected from View", command=self._set_selected_from_view).grid(
+            row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0),
+        )
         rel_box.columnconfigure(1, weight=1)
 
         # 3. Algorithm Library & Outputs
@@ -2747,23 +1851,23 @@ class RubiksCubeApp:
         ln = ttk.Label(name_row, text="Name:")
         ln.pack(side=tk.LEFT)
         self.themed_labels.append(ln)
-        self.name_entry = ttk.Entry(name_row, textvariable=self.alg_name_var, font=("TkDefaultFont", 9))
+        self.name_entry = ttk.Entry(name_row, textvariable=self.alg_name_var)
         self.name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
-        la = ttk.Label(self.alg_box, text="Algorithm (default 4 lines, auto-expands):")
+        la = ttk.Label(self.alg_box, text="Algorithm (auto-expands):")
         la.pack(anchor="w")
         self.themed_labels.append(la)
 
         self.alg_text_widget = tk.Text(
-            self.alg_box, height=4, wrap=tk.WORD, font=("Consolas", 9),
+            self.alg_box, height=4, wrap=tk.WORD,
             relief=tk.SOLID, bd=1, padx=4, pady=3,
         )
         self.alg_text_widget.pack(fill=tk.X, pady=(2, 0))
         self.alg_text_widget.bind("<<Modified>>", self._on_alg_widget_modified)
         self.alg_name_var.trace_add("write", lambda *_: self._check_dirty_state())
 
-        self.status_lbl = ttk.Label(self.alg_box, textvariable=self.save_status_var, font=("TkDefaultFont", 8), wraplength=280)
-        self.warn_lbl = ttk.Label(self.alg_box, textvariable=self.parse_warn_var, foreground="#DC2626", font=("TkDefaultFont", 8), wraplength=280)
+        self.status_lbl = ttk.Label(self.alg_box, textvariable=self.save_status_var, wraplength=320)
+        self.warn_lbl = ttk.Label(self.alg_box, textvariable=self.parse_warn_var, foreground="#DC2626", wraplength=320)
         self.themed_labels.append(self.status_lbl)
 
         self.outputs_container = ttk.Frame(self.alg_box)
@@ -2803,7 +1907,7 @@ class RubiksCubeApp:
             self.viewport_pane.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
             self.side_panel_outer.pack(side=tk.RIGHT, fill=tk.Y)
         self.save_settings()
-        self.root.after(20, lambda: (self._layout_viewports(), self._schedule_render()))
+        self.root.after(20, self._schedule_render)
 
     def _build_collapsible_output(self, parent, key, label):
         fr = ttk.Frame(parent)
@@ -2813,7 +1917,7 @@ class RubiksCubeApp:
         hdr.pack(fill=tk.X, pady=(4, 1))
         self.themed_panel_frames.append(hdr)
 
-        lbl = ttk.Label(hdr, text=f"▾ {label}", font=("TkDefaultFont", 8, "bold"), cursor="hand2")
+        lbl = ttk.Label(hdr, text=f"▾ {label}", cursor="hand2")
         lbl.pack(side=tk.LEFT)
         lbl.bind("<Button-1>", lambda _e, k=key: self._toggle_output_collapse(k))
         self.output_headers[key] = lbl
@@ -2821,7 +1925,7 @@ class RubiksCubeApp:
         ttk.Button(hdr, text="Copy", width=5, command=lambda k=key: self._copy_output(k)).pack(side=tk.RIGHT)
 
         txt = tk.Text(
-            fr, height=2, wrap=tk.WORD, font=("Consolas", 9),
+            fr, height=2, wrap=tk.WORD,
             relief=tk.SOLID, bd=1, padx=4, pady=2, state=tk.DISABLED,
         )
         txt.pack(fill=tk.X)
@@ -2854,15 +1958,11 @@ class RubiksCubeApp:
             var.set(True)
         self._refresh_output_visibility()
 
-    def _toggle_bottom_panels(self):
+    def _toggle_playback_panel(self):
         if self.show_playback_var.get():
-            self.play_box.pack(fill=tk.X, pady=(0, 6), before=self.telem_box if self.show_telemetry_var.get() else None)
+            self.play_box.pack(fill=tk.X)
         else:
             self.play_box.pack_forget()
-        if self.show_telemetry_var.get():
-            self.telem_box.pack(fill=tk.X)
-        else:
-            self.telem_box.pack_forget()
 
     def _update_dynamic_status_labels(self):
         want_status = bool(self.save_status_var.get().strip())
@@ -2882,20 +1982,11 @@ class RubiksCubeApp:
             self._warn_packed = want_warn
 
     def _bind_shortcuts(self):
-        self.root.bind_all("<Control-d>", self.toggle_light_dark)
-        self.root.bind_all("<Control-D>", self.toggle_light_dark)
-        self.alg_text_widget.bind("<Control-d>", self.toggle_light_dark)
-        self.alg_text_widget.bind("<Control-D>", self.toggle_light_dark)
-        self.name_entry.bind("<Control-d>", self.toggle_light_dark)
-        self.name_entry.bind("<Control-D>", self.toggle_light_dark)
-        self.root.bind_all("<Control-Shift-D>", self.emergency_safe_theme)
-        self.root.bind_all("<Control-Shift-d>", self.emergency_safe_theme)
         self.root.bind("<space>", self._shortcut_play_pause)
         self.root.bind("<Left>", self._shortcut_step_back)
         self.root.bind("<Right>", self._shortcut_step_fwd)
         self.root.bind("<r>", self._shortcut_reset)
         self.root.bind("<R>", self._shortcut_reset)
-        self.root.bind("<FocusOut>", lambda _e: setattr(self, "is_dragging", False))
 
     def _safe_focus(self):
         try:
@@ -3138,85 +2229,6 @@ class RubiksCubeApp:
     def _open_preferences(self):
         PreferencesDialog(self.root, self)
 
-    def _open_appearance(self):
-        dlg = AppearanceDialog(self.root, self)
-        self.root.wait_window(dlg)
-        self._rebuild_scheme_submenus()
-
-    def _open_skins(self):
-        SkinsDialog(self.root, self)
-
-    def load_skin_folder_prompt(self, parent_win):
-        if not HAS_PILLOW:
-            messagebox.showwarning("Pillow Required", "Pillow is needed to load JPG/PNG/GIF skins.\nInstall with: py -m pip install pillow", parent=parent_win)
-            return
-        messagebox.showinfo(
-            "Skin Folder Naming Guide",
-            "Select a folder containing image files named:\n"
-            "White, Yellow, Green, Blue, Orange, Red\n\n"
-            "Supported file types (can be mixed, e.g. White.jpg + Yellow.gif):\n"
-            ".jpg, .jpeg, .png, .gif, .webp, .bmp (case-insensitive).\n\n"
-            "Any missing faces will keep their solid color.",
-            parent=parent_win,
-        )
-        folder = filedialog.askdirectory(parent=parent_win, title="Select Skin Folder")
-        if not folder:
-            return
-        loaded, missing = self.skins.load_from_folder(folder)
-        self.on_skins_updated()
-        msg = f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"
-        if missing:
-            msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
-        messagebox.showinfo("Skin Folder Loaded", msg, parent=parent_win)
-
-    def save_custom_skin_prompt(self, parent_win):
-        if not self.skins.has_any_skin():
-            messagebox.showinfo("No Skin Loaded", "Apply an image or GIF to at least one cube face first.", parent=parent_win)
-            return
-
-        folder = filedialog.askdirectory(parent=parent_win, title="Select Folder to Save Custom Cube Skin")
-        if not folder:
-            return
-
-        saved_faces = []
-        try:
-            for fkey in SKIN_FACE_ORDER:
-                src = self.skins.faces[fkey]["path"]
-                if src and os.path.exists(src):
-                    ext = os.path.splitext(src)[1].lower()
-                    dst = os.path.join(folder, f"{FACE_DEFS[fkey]['label']}{ext}")
-                    if os.path.abspath(src) != os.path.abspath(dst):
-                        shutil.copy2(src, dst)
-                    saved_faces.append(FACE_DEFS[fkey]["label"])
-
-            cfg = {
-                "global_gaps": self.skins.global_gaps,
-                "crop_mode": self.skins.crop_mode,
-                "faces": {
-                    fkey: {
-                        "mode": self.skins.faces[fkey]["mode"],
-                        "gaps": self.skins.faces[fkey]["gaps"],
-                    }
-                    for fkey in SKIN_FACE_ORDER
-                },
-            }
-            with open(os.path.join(folder, "skin_config.json"), "w", encoding="utf-8") as f:
-                json.dump(cfg, f, indent=2)
-
-            messagebox.showinfo(
-                "Custom Skin Saved",
-                f"Saved {len(saved_faces)} face image(s) ({', '.join(saved_faces)}) and skin_config.json to:\n{folder}\n\n"
-                "Use 'Load Skin Folder...' anytime to reload this skin.",
-                parent=parent_win,
-            )
-        except Exception as exc:
-            messagebox.showerror("Save Skin Error", f"Could not save custom skin:\n{exc}", parent=parent_win)
-
-    def clear_all_skins(self):
-        for fkey in SKIN_FACE_ORDER:
-            self.skins.clear_face(fkey)
-        self.on_skins_updated()
-
     def _import_algs_dialog(self):
         path = filedialog.askopenfilename(
             title="Import Algorithms",
@@ -3339,7 +2351,6 @@ class RubiksCubeApp:
         self._pause_playback(snap_anim=True)
         n = int(self.puzzle_var.get()[0])
         self.nxn_cube.set_size(n)
-        self._check_auto_hide_rear_for_gif()
         self._update_outputs(reset_cube=True)
         self._render_cubes()
         self.save_settings()
@@ -3383,8 +2394,14 @@ class RubiksCubeApp:
         self._update_outputs()
 
     # --------------------------------------------------------------------------
-    # Orientation, Outputs & Skin Performance Hooks
+    # Orientation, Isometric View & Outputs
     # --------------------------------------------------------------------------
+
+    def _flat_matrix_for(self, front_face, top_face):
+        v_F = FACE_DEFS[front_face]["normal"]
+        v_U = FACE_DEFS[top_face]["normal"]
+        v_R = vec_cross(v_U, v_F)
+        return [list(v_R), list(v_U), list(v_F)]
 
     def _update_top_options(self):
         front = self.front_var.get()
@@ -3402,12 +2419,12 @@ class RubiksCubeApp:
         self.front_var.set(self.front_combo.get()[0])
         self._update_top_options()
         self._update_outputs()
-        self._render_cubes()
+        self._snap_iso_to_selected()
 
     def _on_top_selected(self, _e=None):
         self.top_var.set(self.top_combo.get()[0])
         self._update_outputs()
-        self._render_cubes()
+        self._snap_iso_to_selected()
 
     def _set_front_top(self, f, t):
         self.front_var.set(f)
@@ -3415,48 +2432,37 @@ class RubiksCubeApp:
         self.top_var.set(t)
         self._update_top_options()
         self._update_outputs()
-        self._snap_view(flat=False)
+        self._snap_iso_to_selected()
 
-    def _flat_matrix_for(self, front_face, top_face):
-        v_F = FACE_DEFS[front_face]["normal"]
-        v_U = FACE_DEFS[top_face]["normal"]
-        v_R = vec_cross(v_U, v_F)
-        return [list(v_R), list(v_U), list(v_F)]
-
-    def _compute_turntable_matrix(self):
-        m = mat_mul(rot_x(self.orbit_pitch), mat_mul(rot_y(self.orbit_yaw), self.orbit_base_mat))
-        if abs(self.orbit_roll) > 1e-6:
-            m = mat_mul(rot_z(self.orbit_roll), m)
-        return orthonormalize_matrix(m)
-
-    def _sync_turntable_from_matrix(self):
-        self.orbit_base_mat = self._flat_matrix_for("F", "U")
-        self.orbit_yaw = math.atan2(self.rot_matrix[0][2], self.rot_matrix[0][0])
-        self.orbit_pitch = max(
-            -math.radians(85),
-            min(math.radians(85), math.asin(max(-1.0, min(1.0, self.rot_matrix[2][1])))),
-        )
-        self.orbit_roll = 0.0
-        self.rot_matrix = self._compute_turntable_matrix()
+    def _snap_iso_to_selected(self):
+        self._cancel_cube_snap_anim()
+        self.cube_orient_mat = self._flat_matrix_for(self.front_var.get(), self.top_var.get())
+        self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
         self._render_cubes()
 
-    def _snap_view(self, flat=False):
-        self.orbit_base_mat = self._flat_matrix_for(self.front_var.get(), self.top_var.get())
-        self.orbit_yaw = 0.0 if flat else math.radians(-28)
-        self.orbit_pitch = 0.0 if flat else math.radians(22)
-        self.orbit_roll = 0.0
-        self.rot_matrix = self._compute_turntable_matrix()
-        self._render_cubes()
+    def _reset_view_only(self):
+        self._snap_iso_to_selected()
 
-    def _reset_default(self):
-        self.zoom = 1.0
-        self._set_front_top("F", "U")
+    def _on_rotation_mode_changed(self):
+        self.save_settings()
+        if self.rotation_mode_var.get() == "snap90":
+            self._cancel_cube_snap_anim()
+            vf, vt = self._detect_view_faces()
+            self.cube_orient_mat = self._flat_matrix_for(vf, vt)
+            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+            self._render_cubes()
 
     def _detect_view_faces(self):
-        best_front = max(FACE_ORDER, key=lambda f: mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"])[2])
+        best_front = max(
+            FACE_ORDER,
+            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), ISO_FRONT_DIR),
+        )
         v_F = FACE_DEFS[best_front]["normal"]
         ortho = [f for f in FACE_ORDER if vec_dot(FACE_DEFS[f]["normal"], v_F) == 0]
-        best_top = max(ortho, key=lambda f: mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"])[1])
+        best_top = max(
+            ortho,
+            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), ISO_TOP_DIR),
+        )
         return best_front, best_top
 
     def _set_selected_from_view(self):
@@ -3524,49 +2530,8 @@ class RubiksCubeApp:
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
 
-    def on_skins_updated(self):
-        self.save_skin_settings()
-        self._check_auto_hide_rear_for_gif()
-        self._render_cubes()
-
-    def _check_auto_hide_rear_for_gif(self):
-        p = self.puzzle_var.get()
-        if (
-            self.settings.get("auto_hide_rear_big_gif", True)
-            and p in ("5x5x5", "6x6x6", "7x7x7")
-            and self.skins.has_animated_skin()
-            and self.rear_split_var.get() > 0
-        ):
-            self._set_split_pct(0)
-
     # --------------------------------------------------------------------------
-    # Viewport Split Layout
-    # --------------------------------------------------------------------------
-
-    def _set_split_pct(self, pct):
-        self.rear_split_var.set(pct)
-        self._on_split_changed()
-
-    def _on_split_changed(self, _val=None):
-        pct = self.rear_split_var.get()
-        self.split_label_var.set("Rear Off | Main 100%" if pct == 0 else f"Rear {pct}% | Main {100 - pct}%")
-        self._layout_viewports()
-        self._schedule_render()
-
-    def _layout_viewports(self):
-        pct = self.rear_split_var.get()
-        if pct <= 0:
-            self.rear_canvas.place_forget()
-            self.divider_line.place_forget()
-            self.main_canvas.place(relx=0.0, rely=0.0, relwidth=1.0, relheight=1.0)
-        else:
-            r = pct / 100.0
-            self.rear_canvas.place(relx=0.0, rely=0.0, relwidth=r, relheight=1.0)
-            self.divider_line.place(relx=r, rely=0.0, width=2, relheight=1.0)
-            self.main_canvas.place(relx=r, rely=0.0, relwidth=1.0 - r, relheight=1.0)
-
-    # --------------------------------------------------------------------------
-    # Playback & Animation Engine
+    # Playback & Step Animation Engine
     # --------------------------------------------------------------------------
 
     def _on_play_source_changed(self, _e=None):
@@ -3734,85 +2699,114 @@ class RubiksCubeApp:
         self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # Mouse Drag (Turntable & Free Trackball), Zoom & GIF Timer Loop
+    # Single-Axis Isometric Mouse Rotation (90° Snap & Continuous Modes)
     # --------------------------------------------------------------------------
 
-    def _canvas_pointer_angle(self, event):
-        w = max(1, event.widget.winfo_width())
-        h = max(1, event.widget.winfo_height())
-        return math.atan2(event.y - h / 2.0, event.x - w / 2.0)
-
     def _on_left_press(self, event):
-        shift_held = (event.state & 0x0001) != 0
-        self.drag_mode = "roll" if shift_held else "orbit"
-        self.is_dragging = True
+        self.drag_start = (event.x, event.y)
         self.last_mouse = (event.x, event.y)
-        self.last_roll_angle = self._canvas_pointer_angle(event)
-
-    def _on_right_press(self, event):
-        self.drag_mode = "roll"
-        self.is_dragging = True
-        self.last_mouse = (event.x, event.y)
-        self.last_roll_angle = self._canvas_pointer_angle(event)
+        self.drag_axis = None
+        self.snap_triggered = False
+        w = max(1, event.widget.winfo_width())
+        self.drag_side = "left" if event.x < (w / 2.0) else "right"
 
     def _on_mouse_release(self, _event):
-        self.is_dragging = False
+        self.drag_axis = None
+        self.snap_triggered = False
 
     def _on_mouse_drag(self, event):
+        tot_dx = event.x - self.drag_start[0]
+        tot_dy = event.y - self.drag_start[1]
+
+        if self.drag_axis is None:
+            if abs(tot_dx) < 5 and abs(tot_dy) < 5:
+                return
+            if abs(tot_dx) >= abs(tot_dy):
+                self.drag_axis = "Y"
+            else:
+                self.drag_axis = "X" if self.drag_side == "left" else "Z"
+            self.last_mouse = (event.x, event.y)
+
+        if self.rotation_mode_var.get() == "snap90":
+            if self.snap_triggered or self.cube_anim_state is not None:
+                return
+            thresh = 24
+            if self.drag_axis == "Y" and abs(tot_dx) >= thresh:
+                self.snap_triggered = True
+                self._start_90_snap("Y", math.pi / 2.0 if tot_dx > 0 else -math.pi / 2.0)
+            elif self.drag_axis == "X" and abs(tot_dy) >= thresh:
+                self.snap_triggered = True
+                self._start_90_snap("X", math.pi / 2.0 if tot_dy > 0 else -math.pi / 2.0)
+            elif self.drag_axis == "Z" and abs(tot_dy) >= thresh:
+                self.snap_triggered = True
+                self._start_90_snap("Z", -math.pi / 2.0 if tot_dy > 0 else math.pi / 2.0)
+            return
+
         dx = event.x - self.last_mouse[0]
         dy = event.y - self.last_mouse[1]
         self.last_mouse = (event.x, event.y)
-
         sens = 0.0085 * self.settings.get("mouse_sens", 1.0)
-        orbit_mode = self.settings.get("orbit_mode", "turntable")
 
-        if self.drag_mode == "orbit":
-            if orbit_mode == "turntable":
-                self.orbit_yaw += dx * sens
-                self.orbit_pitch = max(
-                    -math.radians(85),
-                    min(math.radians(85), self.orbit_pitch + dy * sens),
-                )
-                self.rot_matrix = self._compute_turntable_matrix()
-            else:
-                ry = rot_y(dx * sens)
-                rx = rot_x(dy * sens)
-                self.rot_matrix = orthonormalize_matrix(mat_mul(rx, mat_mul(ry, self.rot_matrix)))
-        elif self.drag_mode == "roll":
-            cur_ang = self._canvas_pointer_angle(event)
-            d_ang = cur_ang - self.last_roll_angle
-            self.last_roll_angle = cur_ang
-            if d_ang > math.pi:
-                d_ang -= 2.0 * math.pi
-            elif d_ang < -math.pi:
-                d_ang += 2.0 * math.pi
-            if orbit_mode == "turntable":
-                self.orbit_roll += -d_ang
-                self.rot_matrix = self._compute_turntable_matrix()
-            else:
-                rz = rot_z(-d_ang)
-                self.rot_matrix = orthonormalize_matrix(mat_mul(rz, self.rot_matrix))
+        if self.drag_axis == "Y":
+            self.rot_matrix = orthonormalize_matrix(mat_mul(rot_y(dx * sens), self.rot_matrix))
+        elif self.drag_axis == "X":
+            self.rot_matrix = orthonormalize_matrix(mat_mul(rot_x(dy * sens), self.rot_matrix))
+        elif self.drag_axis == "Z":
+            self.rot_matrix = orthonormalize_matrix(mat_mul(rot_z(-dy * sens), self.rot_matrix))
         self._render_cubes()
 
-    def _on_mouse_wheel(self, event):
-        self._adjust_zoom(1.08 if event.delta > 0 else 0.92)
+    def _cancel_cube_snap_anim(self):
+        if self.cube_anim_after_id is not None:
+            self.root.after_cancel(self.cube_anim_after_id)
+            self.cube_anim_after_id = None
+        if self.cube_anim_state is not None:
+            st = self.cube_anim_state
+            self.cube_anim_state = None
+            rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[st["axis"]]
+            self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
+            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
 
-    def _adjust_zoom(self, factor):
-        self.zoom = max(0.5, min(2.2, self.zoom * factor))
+    def _start_90_snap(self, axis_key, target_angle):
+        anim_mode = self.settings.get("anim_mode", "smooth")
+        rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[axis_key]
+        if anim_mode == "instant":
+            self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(target_angle), self.cube_orient_mat))
+            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+            self._render_cubes()
+            return
+
+        self.cube_anim_state = {
+            "axis": axis_key,
+            "target": target_angle,
+            "start_mat": [list(r) for r in self.cube_orient_mat],
+            "start_time": time.perf_counter(),
+            "duration": 0.18,
+            "tick_ms": 16 if anim_mode == "smooth" else 33,
+        }
+        self._tick_90_snap()
+
+    def _tick_90_snap(self):
+        if self.cube_anim_state is None:
+            return
+        st = self.cube_anim_state
+        elapsed = time.perf_counter() - st["start_time"]
+        t = min(1.0, elapsed / st["duration"])
+        eased = t * t * (3.0 - 2.0 * t)
+        rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[st["axis"]]
+        self.rot_matrix = mat_mul(ISO_BASE_MAT, mat_mul(rot_fn(st["target"] * eased), st["start_mat"]))
         self._render_cubes()
 
-    def _gif_tick_loop(self):
-        has_anim = self.skins.has_animated_skin()
-        fps = max(5, self.settings.get("gif_fps", 20))
-        busy = self.anim_state is not None or (self.settings.get("pause_gifs_on_drag", True) and self.is_dragging)
-        if has_anim and not self.pause_gifs_var.get() and not busy:
-            if self.skins.advance_animations(time.perf_counter(), min_delay_s=1.0 / fps):
-                self._render_cubes()
-        interval_ms = max(16, int(1000 / fps)) if has_anim else 80
-        self.root.after(interval_ms, self._gif_tick_loop)
+        if t < 1.0:
+            self.cube_anim_after_id = self.root.after(st["tick_ms"], self._tick_90_snap)
+        else:
+            self.cube_anim_after_id = None
+            self.cube_anim_state = None
+            self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
+            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+            self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # 3D Rendering
+    # Isometric Orthographic Rendering & Static Upper-Right Mini-Cube
     # --------------------------------------------------------------------------
 
     def _schedule_render(self):
@@ -3824,92 +2818,39 @@ class RubiksCubeApp:
         self._render_pending = False
         self._render_cubes()
 
-    def _get_cam_dist(self):
-        p = self.settings.get("perspective", "normal")
-        if p == "low":
-            return 16.0
-        if p == "strong":
-            return 6.2
-        return 9.2
-
-    def _project(self, pt3, cx, cy, scale, cam_dist):
-        x, y, z = pt3
-        persp = cam_dist / (cam_dist - z)
-        return cx + x * scale * persp, cy - y * scale * persp
+    def _project_iso(self, pt3, cx, cy, scale):
+        return cx + pt3[0] * scale, cy - pt3[1] * scale
 
     def _render_cubes(self):
         self._render_pending = False
-        pitch, yaw, roll = rotation_to_euler_deg(self.rot_matrix)
-        self.euler_var.set(f"P: {pitch:+6.1f}°   Y: {yaw:+6.1f}°   R: {roll:+6.1f}°")
-        angle, axis = rotation_to_axis_angle(self.rot_matrix)
-        self.axis_angle_var.set(f"{angle:5.1f}°  around ({axis[0]:+.2f}, {axis[1]:+.2f}, {axis[2]:+.2f})")
         vf, vt = self._detect_view_faces()
         self.view_facing_var.set(f"Front: {FACE_DEFS[vf]['name']}  |  Top: {FACE_DEFS[vt]['name']}")
 
-        show_rear = self.rear_split_var.get() > 0
-        self._render_viewport(self.main_canvas, self.rot_matrix, "main", title="MAIN VIEW" if show_rear else None)
-        if show_rear:
-            rear_mat = mat_mul(rot_y(math.pi), self.rot_matrix)
-            self._render_viewport(self.rear_canvas, rear_mat, "rear", title="REAR VIEW (Opposite 3 Faces)")
-
-    def _render_viewport(self, canvas, rot_mat, tag_id, title=None):
+        canvas = self.main_canvas
         w = canvas.winfo_width()
         h = canvas.winfo_height()
         if w < 24 or h < 24:
             return
 
         cx, cy = w / 2.0, h / 2.0
-        cam_dist = self._get_cam_dist()
-        base_factor = 0.232 if cam_dist >= 8.5 else 0.195
-        scale = min(w, h) * base_factor * self.zoom
-        cam_pos = (0.0, 0.0, cam_dist)
+        scale = min(w, h) * 0.26
 
-        use_tex_buffer = self.skins.has_any_skin()
-        draw_items = self._collect_nxn_faces(rot_mat, cx, cy, scale, cam_pos, cam_dist, use_tex_buffer)
+        draw_items = self._collect_nxn_faces(self.rot_matrix, cx, cy, scale)
         draw_items.sort(key=lambda it: it[0])
 
         canvas.delete("all")
-        letter_size = max(7, int(scale * 0.085))
+        letter_size = max(8, int(scale * 0.088))
         letters_to_draw = []
         show_letters = self.show_letters_var.get()
 
-        if use_tex_buffer:
-            bg_hex = canvas.cget("bg")
-            frame_img = Image.new("RGBA", (w, h), hex_to_rgb(bg_hex) + (255,))
-            draw = ImageDraw.Draw(frame_img)
-
-            for _, base_pts, sticker in draw_items:
-                if base_pts:
-                    draw.polygon(base_pts, fill=(17, 17, 27, 255), outline=(0, 0, 0, 255))
-                if sticker is not None:
-                    s_pts, solid_hex, tex_img, src_uvs, letter, lpos = sticker
-                    draw.polygon(s_pts, fill=hex_to_rgb(solid_hex) + (255,), outline=(24, 25, 38, 255))
-                    if tex_img is not None:
-                        self._paste_warped_sticker(frame_img, tex_img, s_pts, src_uvs)
-                    if letter and show_letters and lpos is not None:
-                        letters_to_draw.append((lpos[0], lpos[1], letter))
-
-            tk_img = self._tk_imgs.get(tag_id)
-            if tk_img is None or self._tk_img_sizes.get(tag_id) != (w, h):
-                tk_img = ImageTk.PhotoImage(frame_img)
-                self._tk_imgs[tag_id] = tk_img
-                self._tk_img_sizes[tag_id] = (w, h)
-            else:
-                try:
-                    tk_img.paste(frame_img)
-                except Exception:
-                    tk_img = ImageTk.PhotoImage(frame_img)
-                    self._tk_imgs[tag_id] = tk_img
-            canvas.create_image(0, 0, anchor="nw", image=tk_img)
-        else:
-            for _, base_pts, sticker in draw_items:
-                if base_pts:
-                    canvas.create_polygon([c for p in base_pts for c in p], fill="#11111B", outline="#000000", width=1)
-                if sticker is not None:
-                    s_pts, solid_hex, _, _, letter, lpos = sticker
-                    canvas.create_polygon([c for p in s_pts for c in p], fill=solid_hex, outline="#181926", width=1)
-                    if letter and show_letters and lpos is not None:
-                        letters_to_draw.append((lpos[0], lpos[1], letter))
+        for _, base_pts, sticker in draw_items:
+            if base_pts:
+                canvas.create_polygon([c for p in base_pts for c in p], fill="#11111B", outline="#000000", width=1)
+            if sticker is not None:
+                s_pts, solid_hex, letter, lpos = sticker
+                canvas.create_polygon([c for p in s_pts for c in p], fill=solid_hex, outline="#181926", width=1)
+                if letter and show_letters and lpos is not None:
+                    letters_to_draw.append((lpos[0], lpos[1], letter))
 
         for lx, ly, letter in letters_to_draw:
             self._draw_shadow_text(canvas, lx, ly, letter, font=("Segoe UI", letter_size, "bold"))
@@ -3919,48 +2860,131 @@ class RubiksCubeApp:
             sel_top = self.top_var.get()
             v_F = FACE_DEFS[sel_front]["normal"]
             v_U = FACE_DEFS[sel_top]["normal"]
-            badge_sz = max(10, min(18, int(scale * 0.11)))
+            badge_sz = max(10, min(18, int(scale * 0.105)))
 
             for f_norm, text_lbl, accent in ((v_F, "FRONT", "#FFFFFF"), (v_U, "TOP", "#00F5D4")):
-                fn_cam = mat_vec(rot_mat, f_norm)
-                to_cam = (cam_pos[0] - fn_cam[0], cam_pos[1] - fn_cam[1], cam_pos[2] - fn_cam[2])
-                if vec_dot(fn_cam, to_cam) > 0.18:
-                    bx, by = self._project(mat_vec(rot_mat, vec_scale(f_norm, 1.04)), cx, cy, scale, cam_dist)
+                fn_cam = mat_vec(self.rot_matrix, f_norm)
+                if fn_cam[2] > 0.16:
+                    bx, by = self._project_iso(mat_vec(self.rot_matrix, vec_scale(f_norm, 1.04)), cx, cy, scale)
                     self._draw_face_badge(canvas, bx, by, text_lbl, ("Segoe UI", badge_sz, "bold"), fg=accent, border=accent)
 
-        if title:
-            canvas.create_text(10, 8, text=title, anchor="nw", font=("Segoe UI", 9, "bold"), fill="#9399B2")
+        self._draw_static_mini_reference_cube(canvas, w, h)
 
-    def _paste_warped_sticker(self, dst_img, src_img, dst_pts, src_uvs):
-        xs = [p[0] for p in dst_pts]
-        ys = [p[1] for p in dst_pts]
-        min_x = max(0, int(math.floor(min(xs))))
-        min_y = max(0, int(math.floor(min(ys))))
-        max_x = min(dst_img.width, int(math.ceil(max(xs))) + 1)
-        max_y = min(dst_img.height, int(math.ceil(max(ys))) + 1)
-        bw, bh = max_x - min_x, max_y - min_y
-        if bw < 2 or bh < 2:
+    def _ensure_mini_ref_faces(self):
+        n = self.nxn_cube.n
+        front = self.front_var.get()
+        top = self.top_var.get()
+        key = (n, front, top)
+        if key == self._mini_ref_key:
             return
 
-        sw, sh = src_img.size
-        local_dst = [(x - min_x, y - min_y) for x, y in dst_pts]
-        src_px = [(u * max(1, sw - 1), v * max(1, sh - 1)) for u, v in src_uvs]
+        self._mini_ref_key = key
+        ref_mat = mat_mul(ISO_BASE_MAT, self._flat_matrix_for(front, top))
+        axes = orientation_basis(front, top)
+        right_face = next(f for f in FACE_ORDER if FACE_DEFS[f]["normal"] == axes["R"])
 
-        try:
-            coeffs = compute_perspective_coeffs(local_dst, src_px)
-        except Exception:
+        face_specs = [
+            (front, "F"),
+            (top,   "T"),
+            (right_face, None),
+        ]
+
+        unit = 2.0 / n
+        polys = []
+        for fkey, badge in face_specs:
+            norm = FACE_DEFS[fkey]["normal"]
+            u_vec, v_vec = CUBIE_BASIS[norm]
+            n_cam = mat_vec(ref_mat, norm)
+            u_cam = mat_vec(ref_mat, u_vec)
+            v_cam = mat_vec(ref_mat, v_vec)
+            col_hex = FACE_DEFS[fkey]["color"]
+
+            for row in range(n):
+                for col in range(n):
+                    uc = -1.0 + (col + 0.5) * unit
+                    vc = 1.0 - (row + 0.5) * unit
+                    sh = unit * 0.43
+                    center3 = (
+                        n_cam[0] + u_cam[0] * uc + v_cam[0] * vc,
+                        n_cam[1] + u_cam[1] * uc + v_cam[1] * vc,
+                        n_cam[2] + u_cam[2] * uc + v_cam[2] * vc,
+                    )
+                    pts3 = [
+                        (
+                            center3[0] + u_cam[0] * (su * sh) + v_cam[0] * (sv * sh),
+                            center3[1] + u_cam[1] * (su * sh) + v_cam[1] * (sv * sh),
+                        )
+                        for su, sv in ((-1, 1), (-1, -1), (1, -1), (1, 1))
+                    ]
+                    polys.append((col_hex, pts3))
+
+            center_tag = (n_cam[0] * 1.02, n_cam[1] * 1.02) if badge else None
+            if badge:
+                polys.append(("__BADGE__", badge, center_tag))
+
+        # Backplate faces for clean dark cube plastic look
+        back_quads = []
+        for fkey, _ in face_specs:
+            norm = FACE_DEFS[fkey]["normal"]
+            u_vec, v_vec = CUBIE_BASIS[norm]
+            n_cam = mat_vec(ref_mat, norm)
+            u_cam = mat_vec(ref_mat, u_vec)
+            v_cam = mat_vec(ref_mat, v_vec)
+            quad = [
+                (
+                    n_cam[0] + u_cam[0] * su + v_cam[0] * sv,
+                    n_cam[1] + u_cam[1] * su + v_cam[1] * sv,
+                )
+                for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            ]
+            back_quads.append(quad)
+
+        self._mini_ref_faces = (back_quads, polys)
+
+    def _draw_static_mini_reference_cube(self, canvas, w, h):
+        if w < 220 or h < 220:
             return
+        self._ensure_mini_ref_faces()
+        back_quads, polys = self._mini_ref_faces
 
-        warped = src_img.transform((bw, bh), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BILINEAR)
-        mask = Image.new("L", (bw, bh), 0)
-        ImageDraw.Draw(mask).polygon(local_dst, fill=255)
-        if warped.mode == "RGBA":
-            comb_mask = ImageChops.darker(warped.getchannel("A"), mask)
-            dst_img.paste(warped, (min_x, min_y), comb_mask)
-        else:
-            dst_img.paste(warped, (min_x, min_y), mask)
+        sc = self.get_active_scheme()
+        mx = w - 68
+        my = 72
+        m_scale = 30.0
 
-    def _collect_nxn_faces(self, rot_mat, cx, cy, scale, cam_pos, cam_dist, use_tex_buffer):
+        canvas.create_rectangle(
+            mx - 54, my - 58, mx + 54, my + 58,
+            fill=sc["panel"], outline=sc["border"], width=1,
+        )
+        canvas.create_text(
+            mx, my - 48,
+            text=f"REF ({self.nxn_cube.n}x{self.nxn_cube.n})",
+            font=("Segoe UI", 8, "bold"),
+            fill=sc["accent"],
+        )
+
+        for quad in back_quads:
+            pts = [c for x, y in quad for c in (mx + x * m_scale, my - y * m_scale)]
+            canvas.create_polygon(pts, fill="#11111B", outline="#000000", width=1)
+
+        for item in polys:
+            if item[0] == "__BADGE__":
+                _, badge, (bx, by) = item
+                px, py = mx + bx * m_scale, my - by * m_scale
+                self._draw_shadow_text(canvas, px, py, badge, font=("Segoe UI", 9, "bold"), fill="#FFFFFF")
+            else:
+                col_hex, pts3 = item
+                pts = [c for x, y in pts3 for c in (mx + x * m_scale, my - y * m_scale)]
+                canvas.create_polygon(pts, fill=col_hex, outline="#181926", width=1)
+
+        canvas.create_text(
+            mx, my + 49,
+            text=f"F:{self.front_var.get()}  T:{self.top_var.get()}",
+            font=("Consolas", 8, "bold"),
+            fill=sc["fg"],
+        )
+
+    def _collect_nxn_faces(self, rot_mat, cx, cy, scale):
         n = self.nxn_cube.n
         half_cubie = 1.0 / n
         unit_step = 1.0 / n
@@ -3979,7 +3003,6 @@ class RubiksCubeApp:
         v_F = FACE_DEFS[self.front_var.get()]["normal"]
         v_U = FACE_DEFS[self.top_var.get()]["normal"]
         labels_on = self.show_labels_var.get()
-        uv_corners = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
 
         draw_items = []
         for cubie in self.nxn_cube.cubies:
@@ -4009,61 +3032,44 @@ class RubiksCubeApp:
                 else:
                     fn_cam, fu_cam, fv_cam = rot_basis[norm]
 
+                if fn_cam[2] <= 0.0:
+                    continue
+
                 fc_cam = (
                     c_cam[0] + fn_cam[0] * half_cubie,
                     c_cam[1] + fn_cam[1] * half_cubie,
                     c_cam[2] + fn_cam[2] * half_cubie,
                 )
-                to_cam = (cam_pos[0] - fc_cam[0], cam_pos[1] - fc_cam[1], cam_pos[2] - fc_cam[2])
-                if vec_dot(fn_cam, to_cam) <= 0:
-                    continue
 
-                dist_sq = to_cam[0] ** 2 + to_cam[1] ** 2 + to_cam[2] ** 2
-                seamless = st is not None and self.skins.face_is_seamless(st["orig_face"])
-
-                if seamless and stickers_only:
-                    base_pts = None
-                else:
-                    base_pts = [
-                        self._project(
-                            (
-                                fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
-                                fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
-                                fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
-                            ),
-                            cx, cy, scale, cam_dist,
-                        )
-                        for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
-                    ]
+                base_pts = [
+                    self._project_iso(
+                        (
+                            fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
+                            fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
+                        ),
+                        cx, cy, scale,
+                    )
+                    for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                ]
 
                 sticker = None
                 if st is not None:
-                    orig_f = st["orig_face"]
-                    pad = 0.0 if seamless else (half_cubie * 0.14)
-                    s_half = half_cubie - pad
+                    s_half = half_cubie * 0.86
                     sc_cam = (
                         fc_cam[0] + fn_cam[0] * 0.002,
                         fc_cam[1] + fn_cam[1] * 0.002,
                         fc_cam[2] + fn_cam[2] * 0.002,
                     )
-
                     s_pts = [
-                        self._project(
+                        self._project_iso(
                             (
                                 sc_cam[0] + fu_cam[0] * (su * s_half) + fv_cam[0] * (sv * s_half),
                                 sc_cam[1] + fu_cam[1] * (su * s_half) + fv_cam[1] * (sv * s_half),
-                                sc_cam[2] + fu_cam[2] * (su * s_half) + fv_cam[2] * (sv * s_half),
                             ),
-                            cx, cy, scale, cam_dist,
+                            cx, cy, scale,
                         )
                         for su, sv in ((-1, 1), (-1, -1), (1, -1), (1, 1))
                     ]
-
-                    tex_img = self.skins.get_sticker_tile(orig_f, n, st["col"], st["row"]) if use_tex_buffer else None
-                    src_uvs = None
-                    if tex_img is not None:
-                        rot_k = st["rot_steps"] % 4
-                        src_uvs = uv_corners[rot_k:] + uv_corners[:rot_k]
 
                     lpos = None
                     if st["letter"]:
@@ -4079,11 +3085,11 @@ class RubiksCubeApp:
                                     rot_mat,
                                     vec_add(vec_add(c_pos, vec_scale(norm, half_cubie + 0.002)), vec_scale(v_F, -0.58)),
                                 )
-                        lpos = self._project(lpos_cam, cx, cy, scale, cam_dist)
+                        lpos = self._project_iso(lpos_cam, cx, cy, scale)
 
-                    sticker = (s_pts, st["color"], tex_img, src_uvs, st["letter"], lpos)
+                    sticker = (s_pts, st["color"], st["letter"], lpos)
 
-                draw_items.append((-dist_sq, base_pts, sticker))
+                draw_items.append((fc_cam[2], base_pts, sticker))
         return draw_items
 
     def _draw_face_badge(self, canvas, x, y, text, font, fg="#FFFFFF", border="#FFFFFF"):
@@ -4106,3 +3112,4 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = RubiksCubeApp(root)
     root.mainloop()
+    
