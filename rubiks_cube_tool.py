@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "6.0"
+APP_VERSION = "6.1"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -56,12 +56,12 @@ NXN_MOVE_PAT = r"(?:[2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(?:2'?|['’])?"
 NXN_MOVE_REGEX = re.compile(r"([2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(2'?|['’])?")
 NXN_TOKEN_GROUP_REGEX = re.compile(rf"(?:{NXN_MOVE_PAT})+")
 
-TEXT_SIZE_STEPS = [
-    (-2, "-2 (Smallest — 8pt)"),
-    (-1, "-1 (Small — 10pt)"),
-    (0,  "Default (0 — 12pt)"),
-    (1,  "+1 (Large — 14pt)"),
-    (2,  "+2 (Largest — 16pt)"),
+TRUE_ISO_DEG = round(math.degrees(math.asin(math.tan(math.radians(30)))), 2)
+CUBE_VIEW_PRESETS = [
+    (TRUE_ISO_DEG, f"True Isometric ({TRUE_ISO_DEG:.2f}°)"),
+    (45.0,         "Steep Isometric (45° — Default)"),
+    (60.0,         "High Isometric (60°)"),
+    (90.0,         "Top-Down Flat (90°)"),
 ]
 
 BUILTIN_SCHEMES = {
@@ -385,6 +385,9 @@ def rot_y(rad):
 def rot_z(rad):
     c, s = math.cos(rad), math.sin(rad)
     return [[c, -s, 0], [s, c, 0], [0, 0, 1]]
+
+def build_iso_base_matrix(elev_deg):
+    return mat_mul(rot_x(math.radians(elev_deg)), rot_y(math.radians(-45.0)))
 
 def rotate_axis_angle(v, axis, angle_rad):
     c = math.cos(angle_rad)
@@ -828,7 +831,126 @@ class CsTimerSolveDialog(tk.Toplevel):
 
 
 # ==============================================================================
-# Simplified Preferences Window (Files + Playback & Mouse Sensitivity)
+# Custom Cube View Angle Popup (0-360° Slider + Editable Entry + Set As / Cancel)
+# ==============================================================================
+
+class CustomAngleDialog(tk.Toplevel):
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.title("Custom Cube View Angle (0° – 360°)")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+        self.app = app
+        self.configure(bg=app.get_active_scheme()["bg"])
+
+        self._orig_angle = float(app.settings.get("view_angle_deg", 45.0))
+        self._syncing = False
+
+        main = ttk.Frame(self, padding=14)
+        main.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            main,
+            text="Choose any cube elevation angle from 0° to 360° (live preview on the cube):",
+            wraplength=400,
+        ).pack(anchor="w", pady=(0, 10))
+
+        row = ttk.Frame(main)
+        row.pack(fill=tk.X, pady=(0, 8))
+
+        self.slider_var = tk.DoubleVar(value=self._orig_angle)
+        self.scale = ttk.Scale(row, from_=0.0, to=360.0, variable=self.slider_var, length=270, command=self._on_slider)
+        self.scale.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+
+        self.entry_var = tk.StringVar(value=f"{self._orig_angle:g}")
+        self.entry = ttk.Entry(row, textvariable=self.entry_var, width=8, font=("Consolas", 11))
+        self.entry.pack(side=tk.LEFT)
+        ttk.Label(row, text="°").pack(side=tk.LEFT, padx=(2, 0))
+
+        self.entry.bind("<Return>", self._on_entry_commit)
+        self.entry.bind("<FocusOut>", self._on_entry_commit)
+        self.entry.bind("<KeyRelease>", self._on_entry_live)
+
+        self.err_var = tk.StringVar()
+        ttk.Label(main, textvariable=self.err_var, foreground="#DC2626").pack(anchor="w", pady=(0, 8))
+
+        btns = ttk.Frame(main)
+        btns.pack(fill=tk.X)
+        ttk.Button(btns, text="Cancel", command=self._on_cancel).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Set As", command=self._on_set_as).pack(side=tk.RIGHT)
+
+        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+        center_window_on_parent(self, app.root, 440, 185)
+        self.entry.focus_set()
+
+    def _on_slider(self, val):
+        if self._syncing:
+            return
+        self._syncing = True
+        ang = round(float(val), 1)
+        self.entry_var.set(f"{ang:g}")
+        self.err_var.set("")
+        self._syncing = False
+        self.app.preview_view_angle(ang)
+
+    def _parse_entry(self):
+        raw = self.entry_var.get().strip()
+        if not raw:
+            return None
+        val = float(raw)
+        if not (0.0 <= val <= 360.0):
+            raise ValueError("Angle must be between 0 and 360.")
+        return val
+
+    def _on_entry_live(self, _e=None):
+        if self._syncing:
+            return
+        try:
+            val = self._parse_entry()
+            if val is None:
+                return
+            self._syncing = True
+            self.slider_var.set(val)
+            self.err_var.set("")
+            self._syncing = False
+            self.app.preview_view_angle(val)
+        except ValueError:
+            pass
+
+    def _on_entry_commit(self, _e=None):
+        try:
+            val = self._parse_entry()
+            if val is None:
+                return
+            self._syncing = True
+            self.slider_var.set(val)
+            self.entry_var.set(f"{val:g}")
+            self.err_var.set("")
+            self._syncing = False
+            self.app.preview_view_angle(val)
+        except ValueError:
+            self.err_var.set("Enter a number between 0 and 360.")
+
+    def _on_set_as(self):
+        try:
+            val = self._parse_entry()
+            if val is None:
+                raise ValueError("Empty")
+        except ValueError:
+            self.err_var.set("Please enter a valid number from 0 to 360.")
+            self.entry.focus_set()
+            return
+        self.app.set_view_angle(val, save=True)
+        self.destroy()
+
+    def _on_cancel(self):
+        self.app.preview_view_angle(self._orig_angle)
+        self.destroy()
+
+
+# ==============================================================================
+# Simplified Preferences Window (Files + Locked 7-16pt Text Size + Motion)
 # ==============================================================================
 
 class PreferencesDialog(tk.Toplevel):
@@ -866,24 +988,42 @@ class PreferencesDialog(tk.Toplevel):
         self.file_note_var = tk.StringVar(value=f"Active file: {app.get_library_filepath()}")
         ttk.Label(files_box, textvariable=self.file_note_var, wraplength=540).pack(anchor="w", pady=(8, 0))
 
-        motion_box = ttk.LabelFrame(main, text="Animation & Mouse", padding=10)
-        motion_box.pack(fill=tk.X, pady=(0, 10))
+        ui_box = ttk.LabelFrame(main, text="Text Size, Animation & Mouse", padding=10)
+        ui_box.pack(fill=tk.X, pady=(0, 10))
 
-        r_anim = ttk.Frame(motion_box)
-        r_anim.pack(fill=tk.X, pady=3)
+        r_txt = ttk.Frame(ui_box)
+        r_txt.pack(fill=tk.X, pady=4)
+        ttk.Label(r_txt, text="Text Size (7–16pt):").pack(side=tk.LEFT)
+        cur_sz = int(app.settings.get("text_size", 11))
+        self.text_size_var = tk.DoubleVar(value=cur_sz)
+        self.text_size_lbl_var = tk.StringVar(value=f"{cur_sz}pt")
+        ttk.Scale(
+            r_txt, from_=7, to=16, variable=self.text_size_var, length=190,
+            command=self._on_text_size_slide,
+        ).pack(side=tk.LEFT, padx=8)
+        ttk.Label(r_txt, textvariable=self.text_size_lbl_var, width=5, font=("Consolas", 10, "bold")).pack(side=tk.LEFT)
+
+        r_anim = ttk.Frame(ui_box)
+        r_anim.pack(fill=tk.X, pady=4)
         ttk.Label(r_anim, text="Move Animation Mode:").pack(side=tk.LEFT)
         self.anim_mode_var = tk.StringVar(value=app.settings.get("anim_mode", "smooth"))
         for val, lbl in [("smooth", "Smooth (60 FPS)"), ("balanced", "Balanced (30 FPS)"), ("instant", "Instant Snap")]:
             ttk.Radiobutton(r_anim, text=lbl, variable=self.anim_mode_var, value=val, command=self._save_motion).pack(side=tk.LEFT, padx=8)
 
-        r_sens = ttk.Frame(motion_box)
+        r_sens = ttk.Frame(ui_box)
         r_sens.pack(fill=tk.X, pady=4)
-        ttk.Label(r_sens, text="Continuous Drag Sensitivity:").pack(side=tk.LEFT)
+        ttk.Label(r_sens, text="Mouse Drag Sensitivity:").pack(side=tk.LEFT)
         self.sens_var = tk.DoubleVar(value=app.settings.get("mouse_sens", 1.0))
         ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_motion()).pack(side=tk.LEFT, padx=8)
 
         ttk.Button(main, text="Close", command=self.destroy).pack(anchor="e")
-        center_window_on_parent(self, app.root, 600, 440)
+        center_window_on_parent(self, app.root, 620, 470)
+
+    def _on_text_size_slide(self, val):
+        sz = max(7, min(16, int(round(float(val)))))
+        self.text_size_lbl_var.set(f"{sz}pt")
+        if int(self.app.settings.get("text_size", 11)) != sz:
+            self.app.set_text_size(sz)
 
     def _choose_alg_dir(self):
         d = filedialog.askdirectory(initialdir=self.dir_var.get(), title="Select Saved Algorithms Folder", parent=self)
@@ -991,7 +1131,7 @@ class AboutDialog(tk.Toplevel):
         ttk.Label(
             box,
             text=APP_NAME,
-            font=("Segoe UI", 12, "bold"),
+            font=("Segoe UI", 11, "bold"),
             wraplength=460,
             justify=tk.CENTER,
         ).pack(pady=(0, 4))
@@ -999,7 +1139,7 @@ class AboutDialog(tk.Toplevel):
         ttk.Label(
             box,
             text=f"Version {APP_VERSION}",
-            font=("Segoe UI", 11, "bold"),
+            font=("Segoe UI", 10, "bold"),
             foreground=theme_dict["accent"],
         ).pack(pady=(0, 10))
 
@@ -1036,22 +1176,21 @@ class AboutDialog(tk.Toplevel):
 
 
 HELP_CONTROLS = """
-ISOMETRIC MOUSE ROTATION (One Axis at a Time)
-Each left-click drag locks onto a single axis (X, Y, or Z):
+ISOMETRIC MOUSE ROTATION (1-Axis Lock + Snap on Release)
+Each left-click drag locks onto a single axis (X, Y, or Z), turns continuously while held, and smoothly finishes to the nearest 90° face when released:
 • Drag Left / Right across the cube -> Rotates around Y-axis (horizontal spin).
 • Drag Up / Down on the LEFT half -> Rotates around X-axis (tilt forward / back).
 • Drag Up / Down on the RIGHT half -> Rotates around Z-axis (clockwise / counter-clockwise roll).
 
-Switch between both rotation modes in View -> Mouse Rotation:
-• Isometric Continuous (1-Axis Lock): Smooth continuous rotation along the locked axis.
-• Isometric 90° Snap-Turns: Each drag turns the cube cleanly by 90° so it always rests in the exact 3/4 isometric pose.
+CUBE VIEW ANGLE (View -> Cube View Angle)
+• Choose True Isometric (35.26°), Steep Isometric (45° — Default), High Isometric (60°), Top-Down Flat (90°), or Custom Angle... (0°–360° slider + entry box).
 
 UPPER-RIGHT REFERENCE MINI-CUBE
-• Shows the active Puzzle grid and selected Reference FRONT / TOP faces in a static 3/4 isometric pose.
-• Updates only when Puzzle, Reference Front, or Reference Top changes.
+• Shows the active Puzzle grid and selected 2. Reference FRONT / TOP faces in a static view.
+• Updates only when Puzzle, 2. Reference Front/Top, or Cube View Angle changes.
 
 WORKSPACE & KEYBOARD SHORTCUTS
-• View -> Text Size adjusts UI and Algorithm fonts in 2pt steps around the 12pt Default (8pt to 16pt).
+• File -> Preferences -> Text Size (7–16pt) adjusts UI and Algorithm fonts live (11pt default).
 • View -> Controls on Left Side moves the control panel to the left side of the window.
 • Appearance menu switches between 10 built-in Light and Dark preset themes.
 • Space: Play Forward / Pause (when not typing or focused on a button).
@@ -1074,7 +1213,7 @@ HELP_NOTATION = """
 HELP_OUTPUTS = """
 REFERENCE ORIENTATION & ALGORITHM OUTPUTS
 • Default Starting Orientation: Green in Front (F), White on Top (U).
-• Changing Front or Top in section 2. vs Start automatically rotates the main cube and updates the upper-right Reference mini-cube.
+• Changing Front or Top in section 2. Reference updates the upper-right REF mini-cube, rotates the main cube, and updates 3. vs Start & 4. Algorithms & Outputs.
 • Output transformations:
   1. Re-oriented (Selected F/T): Exact same physical turns from your chosen Front & Top.
   2. Swapped L/R (Selected F/T): Mirrors Left and Right sides in your chosen view.
@@ -1084,10 +1223,9 @@ REFERENCE ORIENTATION & ALGORITHM OUTPUTS
 
 LIBRARY & PLAYBACK FILES
 • Built-in Basics, OLL (with 2-Look OLL listed first), and PLL (5 sets) are locked references. Click 'Save Copy to Custom' to save variations.
-• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), and animation mode.
+• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), text size (7–16pt), and animation mode.
 • File -> Load Playback File supports simple JSON/TXT/CSV/MD move files and csTimer JSON exports.
 """
-
 # ==============================================================================
 # Main Application Class
 # ==============================================================================
@@ -1108,10 +1246,6 @@ OUTPUT_META = [
     ("rev_order",  "Reverse Order (→ U' R' U R):"),
     ("undo",       "True Undo / Inverse (→ U R U' R'):"),
 ]
-
-ISO_BASE_MAT = mat_mul(rot_x(math.asin(math.tan(math.radians(30)))), rot_y(math.radians(-45)))
-ISO_FRONT_DIR = mat_vec(ISO_BASE_MAT, (0.0, 0.0, 1.0))
-ISO_TOP_DIR = mat_vec(ISO_BASE_MAT, (0.0, 1.0, 0.0))
 
 
 class RubiksCubeApp:
@@ -1137,8 +1271,12 @@ class RubiksCubeApp:
         self.show_letters_var = tk.BooleanVar(value=True)
 
         self.controls_on_left_var = tk.BooleanVar(value=self.settings.get("controls_on_left", False))
-        self.text_size_var = tk.IntVar(value=self.settings.get("text_size_step", 0))
-        self.rotation_mode_var = tk.StringVar(value=self.settings.get("rotation_mode", "snap90"))
+
+        self.view_angle_deg = float(self.settings.get("view_angle_deg", 45.0))
+        self.view_angle_choice_var = tk.StringVar(value=self._angle_choice_tag(self.view_angle_deg))
+        self.iso_base_mat = build_iso_base_matrix(self.view_angle_deg)
+        self.iso_front_dir = mat_vec(self.iso_base_mat, (0.0, 0.0, 1.0))
+        self.iso_top_dir = mat_vec(self.iso_base_mat, (0.0, 1.0, 0.0))
 
         self.light_scheme_menu_var = tk.StringVar(value=self.settings["light_scheme"])
         self.dark_scheme_menu_var = tk.StringVar(value=self.settings["dark_scheme"])
@@ -1181,7 +1319,7 @@ class RubiksCubeApp:
         self.anim_after_id = None
 
         self.cube_orient_mat = self._flat_matrix_for("F", "U")
-        self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+        self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
         self.cube_anim_state = None
         self.cube_anim_after_id = None
 
@@ -1189,10 +1327,10 @@ class RubiksCubeApp:
         self.last_mouse = (0, 0)
         self.drag_axis = None
         self.drag_side = "left"
-        self.snap_triggered = False
+        self.drag_angle = 0.0
 
         self._mini_ref_key = None
-        self._mini_ref_faces = []
+        self._mini_ref_faces = ([], [])
 
         self.output_frames = {}
         self.output_headers = {}
@@ -1230,8 +1368,8 @@ class RubiksCubeApp:
             "alg_format": "json",
             "puzzle": "3x3x3",
             "controls_on_left": False,
-            "text_size_step": 0,
-            "rotation_mode": "snap90",
+            "text_size": 11,
+            "view_angle_deg": 45.0,
             "anim_mode": "smooth",
             "mouse_sens": 1.0,
             "active_mode": "dark",
@@ -1252,9 +1390,11 @@ class RubiksCubeApp:
                             d[k].update(loaded[k])
                         else:
                             d[k] = loaded[k]
-                d["text_size_step"] = max(-2, min(2, int(d.get("text_size_step", 0))))
-                if d.get("rotation_mode") not in ("snap90", "continuous"):
-                    d["rotation_mode"] = "snap90"
+                if "text_size" not in loaded and "text_size_step" in loaded:
+                    d["text_size"] = 11 + int(loaded["text_size_step"]) * 2
+                d["text_size"] = max(7, min(16, int(d.get("text_size", 11))))
+                ang = float(d.get("view_angle_deg", 45.0))
+                d["view_angle_deg"] = ang if 0.0 <= ang <= 360.0 else 45.0
             except Exception:
                 pass
         return d
@@ -1262,8 +1402,7 @@ class RubiksCubeApp:
     def save_settings(self):
         self.settings["puzzle"] = self.puzzle_var.get()
         self.settings["controls_on_left"] = self.controls_on_left_var.get()
-        self.settings["text_size_step"] = max(-2, min(2, int(self.text_size_var.get())))
-        self.settings["rotation_mode"] = self.rotation_mode_var.get()
+        self.settings["text_size"] = max(7, min(16, int(self.settings.get("text_size", 11))))
         self.settings["output_visible"] = {k: var.get() for k, var in self.output_visible_vars.items()}
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
@@ -1381,7 +1520,7 @@ class RubiksCubeApp:
         except Exception as exc:
             messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{exc}")
 
-    # --- Preset Themes & Dramatic Text Size (Default 12pt ± 2pt steps) ---
+    # --- Preset Themes & Locked 7-16pt Text Size ---
     def all_scheme_names(self):
         return list(BUILTIN_SCHEMES.keys())
 
@@ -1410,13 +1549,12 @@ class RubiksCubeApp:
         self.save_settings()
         self.apply_active_theme()
 
-    def _on_text_size_changed(self):
-        self.settings["text_size_step"] = max(-2, min(2, int(self.text_size_var.get())))
+    def set_text_size(self, sz):
+        self.settings["text_size"] = max(7, min(16, int(sz)))
         self._apply_text_fonts(save=True)
 
     def _apply_text_fonts(self, save=True):
-        step = max(-2, min(2, int(self.settings.get("text_size_step", 0))))
-        base_sz = 12 + step * 2  # 8, 10, 12, 14, 16
+        base_sz = max(7, min(16, int(self.settings.get("text_size", 11))))
 
         ui_fnt = ("Segoe UI", base_sz)
         ui_hdr_fnt = ("Segoe UI", base_sz, "bold")
@@ -1444,7 +1582,7 @@ class RubiksCubeApp:
             self.name_entry.configure(font=ui_fnt)
 
         if hasattr(self, "side_panel_outer"):
-            w = max(310, min(500, 380 + step * 44))
+            w = max(300, min(520, 360 + (base_sz - 11) * 22))
             self.side_panel_outer.configure(width=w)
 
         if save:
@@ -1580,34 +1718,28 @@ class RubiksCubeApp:
         outputs_sub.add_command(label="Show All Outputs", command=self._show_all_outputs)
         view_menu.add_cascade(label="Show Outputs", menu=outputs_sub)
 
-        rot_sub = tk.Menu(view_menu, tearoff=0)
-        rot_sub.add_radiobutton(
-            label="Isometric 90° Snap-Turns (1-Axis Lock)",
-            variable=self.rotation_mode_var, value="snap90",
-            command=self._on_rotation_mode_changed,
+        angle_sub = tk.Menu(view_menu, tearoff=0)
+        for deg, lbl in CUBE_VIEW_PRESETS:
+            angle_sub.add_radiobutton(
+                label=lbl,
+                variable=self.view_angle_choice_var,
+                value=f"{deg:.2f}",
+                command=lambda d=deg: self.set_view_angle(d, save=True),
+            )
+        angle_sub.add_separator()
+        angle_sub.add_radiobutton(
+            label="Custom Angle...",
+            variable=self.view_angle_choice_var,
+            value="custom",
+            command=self._open_custom_angle_dialog,
         )
-        rot_sub.add_radiobutton(
-            label="Isometric Continuous (1-Axis Lock)",
-            variable=self.rotation_mode_var, value="continuous",
-            command=self._on_rotation_mode_changed,
-        )
-        view_menu.add_cascade(label="Mouse Rotation", menu=rot_sub)
+        view_menu.add_cascade(label="Cube View Angle", menu=angle_sub)
 
         view_menu.add_checkbutton(
             label="Controls on Left Side",
             variable=self.controls_on_left_var,
             command=self._apply_workspace_side,
         )
-
-        size_sub = tk.Menu(view_menu, tearoff=0)
-        for step_val, step_lbl in TEXT_SIZE_STEPS:
-            size_sub.add_radiobutton(
-                label=step_lbl,
-                variable=self.text_size_var,
-                value=step_val,
-                command=self._on_text_size_changed,
-            )
-        view_menu.add_cascade(label="Text Size", menu=size_sub)
 
         view_menu.add_separator()
         view_menu.add_command(label="Reset View", command=self._reset_view_only)
@@ -1692,7 +1824,7 @@ class RubiksCubeApp:
 
         ttk.Label(
             self.viewport_pane,
-            text="Mouse (1 axis at a time): Left/Right = Y-axis Spin  |  Left-Half Up/Down = X-axis Tilt  |  Right-Half Up/Down = Z-axis Roll",
+            text="Mouse (1 axis, snaps to nearest face on release): Left/Right = Y Spin  |  Left-Half Up/Down = X Tilt  |  Right-Half Up/Down = Z Roll",
             font=("TkDefaultFont", 9),
         ).pack(anchor="w", pady=(4, 5))
 
@@ -1750,7 +1882,7 @@ class RubiksCubeApp:
         self.themed_labels.append(l_spl)
 
         # CONTROLS / ALGORITHMS SIDE PANE
-        self.side_panel_outer = ttk.Frame(self.main_container, width=380)
+        self.side_panel_outer = ttk.Frame(self.main_container, width=360)
         self.side_panel_outer.pack_propagate(False)
 
         self.right_canvas = tk.Canvas(self.side_panel_outer, highlightthickness=0, bd=0)
@@ -1787,48 +1919,53 @@ class RubiksCubeApp:
         ttk.Checkbutton(chk_row, text="FRONT / TOP Labels", variable=self.show_labels_var, command=self._schedule_render).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Checkbutton(chk_row, text="Center Letters", variable=self.show_letters_var, command=self._schedule_render).pack(side=tk.LEFT)
 
-        # 2. vs Start (Front & Top first, Current View Facing + Set Selected from View last)
-        rel_box = ttk.LabelFrame(right, text="2. vs Start (F=Green, U=White)", padding=6)
-        rel_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
+        # 2. Reference (Front & Top dropdowns -> orientates mini-cube & main cube)
+        ref_box = ttk.LabelFrame(right, text="2. Reference", padding=6)
+        ref_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
 
         face_choices = [f"{k} — {FACE_DEFS[k]['name']}" for k in FACE_ORDER]
-        l_f = ttk.Label(rel_box, text="Front:")
+        l_f = ttk.Label(ref_box, text="Front:")
         l_f.grid(row=0, column=0, sticky="w")
         self.themed_labels.append(l_f)
-        self.front_combo = ttk.Combobox(rel_box, values=face_choices, state="readonly", width=18)
+        self.front_combo = ttk.Combobox(ref_box, values=face_choices, state="readonly", width=18)
         self.front_combo.current(0)
         self.front_combo.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self.front_combo.bind("<<ComboboxSelected>>", self._on_front_selected)
 
-        l_t = ttk.Label(rel_box, text="Top:")
+        l_t = ttk.Label(ref_box, text="Top:")
         l_t.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.themed_labels.append(l_t)
-        self.top_combo = ttk.Combobox(rel_box, state="readonly", width=18)
+        self.top_combo = ttk.Combobox(ref_box, state="readonly", width=18)
         self.top_combo.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
         self.top_combo.bind("<<ComboboxSelected>>", self._on_top_selected)
+        ref_box.columnconfigure(1, weight=1)
+
+        # 3. vs Start (Rotation, Mapping, Current View Facing + Set Selected from View)
+        rel_box = ttk.LabelFrame(right, text="3. vs Start (F=Green, U=White)", padding=6)
+        rel_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
 
         lr1 = ttk.Label(rel_box, text="Rotation:")
-        lr1.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        lr1.grid(row=0, column=0, sticky="w")
         lr2 = ttk.Label(rel_box, textvariable=self.rot_seq_var)
-        lr2.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
+        lr2.grid(row=0, column=1, sticky="w", padx=(6, 0))
         lr3 = ttk.Label(rel_box, text="Mapping:")
-        lr3.grid(row=3, column=0, sticky="w", pady=(3, 0))
-        lr4 = ttk.Label(rel_box, textvariable=self.face_map_var, wraplength=260)
-        lr4.grid(row=3, column=1, sticky="w", padx=(6, 0), pady=(3, 0))
+        lr3.grid(row=1, column=0, sticky="w", pady=(3, 0))
+        lr4 = ttk.Label(rel_box, textvariable=self.face_map_var, wraplength=250)
+        lr4.grid(row=1, column=1, sticky="w", padx=(6, 0), pady=(3, 0))
 
         l_cvf = ttk.Label(rel_box, text="Current View:")
-        l_cvf.grid(row=4, column=0, sticky="w", pady=(6, 0))
-        l_vfv = ttk.Label(rel_box, textvariable=self.view_facing_var, wraplength=260)
-        l_vfv.grid(row=4, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
+        l_cvf.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        l_vfv = ttk.Label(rel_box, textvariable=self.view_facing_var, wraplength=250)
+        l_vfv.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
         self.themed_labels.extend([lr1, lr2, lr3, lr4, l_cvf, l_vfv])
 
         ttk.Button(rel_box, text="Set Selected from View", command=self._set_selected_from_view).grid(
-            row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0),
+            row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0),
         )
         rel_box.columnconfigure(1, weight=1)
 
-        # 3. Algorithm Library & Outputs
-        self.alg_box = ttk.LabelFrame(right, text="3. Algorithms & Outputs", padding=6)
+        # 4. Algorithm Library & Outputs
+        self.alg_box = ttk.LabelFrame(right, text="4. Algorithms & Outputs", padding=6)
         self.alg_box.pack(fill=tk.BOTH, expand=True, padx=(0, 3))
 
         self.alg_menubtn = ttk.Menubutton(self.alg_box, textvariable=self.alg_menu_btn_var)
@@ -1866,8 +2003,8 @@ class RubiksCubeApp:
         self.alg_text_widget.bind("<<Modified>>", self._on_alg_widget_modified)
         self.alg_name_var.trace_add("write", lambda *_: self._check_dirty_state())
 
-        self.status_lbl = ttk.Label(self.alg_box, textvariable=self.save_status_var, wraplength=320)
-        self.warn_lbl = ttk.Label(self.alg_box, textvariable=self.parse_warn_var, foreground="#DC2626", wraplength=320)
+        self.status_lbl = ttk.Label(self.alg_box, textvariable=self.save_status_var, wraplength=310)
+        self.warn_lbl = ttk.Label(self.alg_box, textvariable=self.parse_warn_var, foreground="#DC2626", wraplength=310)
         self.themed_labels.append(self.status_lbl)
 
         self.outputs_container = ttk.Frame(self.alg_box)
@@ -2229,6 +2366,11 @@ class RubiksCubeApp:
     def _open_preferences(self):
         PreferencesDialog(self.root, self)
 
+    def _open_custom_angle_dialog(self):
+        dlg = CustomAngleDialog(self.root, self)
+        self.wait_window(dlg)
+        self.view_angle_choice_var.set(self._angle_choice_tag(float(self.settings.get("view_angle_deg", 45.0))))
+
     def _import_algs_dialog(self):
         path = filedialog.askopenfilename(
             title="Import Algorithms",
@@ -2394,8 +2536,31 @@ class RubiksCubeApp:
         self._update_outputs()
 
     # --------------------------------------------------------------------------
-    # Orientation, Isometric View & Outputs
+    # Cube View Angle, Orientation & Outputs
     # --------------------------------------------------------------------------
+
+    def _angle_choice_tag(self, deg):
+        for p_deg, _ in CUBE_VIEW_PRESETS:
+            if abs(deg - p_deg) < 0.05:
+                return f"{p_deg:.2f}"
+        return "custom"
+
+    def preview_view_angle(self, deg):
+        self.view_angle_deg = float(deg)
+        self.iso_base_mat = build_iso_base_matrix(self.view_angle_deg)
+        self.iso_front_dir = mat_vec(self.iso_base_mat, (0.0, 0.0, 1.0))
+        self.iso_top_dir = mat_vec(self.iso_base_mat, (0.0, 1.0, 0.0))
+        self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
+        self._mini_ref_key = None
+        self._render_cubes()
+
+    def set_view_angle(self, deg, save=True):
+        deg = round(float(deg), 2)
+        self.settings["view_angle_deg"] = deg
+        self.view_angle_choice_var.set(self._angle_choice_tag(deg))
+        self.preview_view_angle(deg)
+        if save:
+            self.save_settings()
 
     def _flat_matrix_for(self, front_face, top_face):
         v_F = FACE_DEFS[front_face]["normal"]
@@ -2437,31 +2602,22 @@ class RubiksCubeApp:
     def _snap_iso_to_selected(self):
         self._cancel_cube_snap_anim()
         self.cube_orient_mat = self._flat_matrix_for(self.front_var.get(), self.top_var.get())
-        self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+        self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
         self._render_cubes()
 
     def _reset_view_only(self):
         self._snap_iso_to_selected()
 
-    def _on_rotation_mode_changed(self):
-        self.save_settings()
-        if self.rotation_mode_var.get() == "snap90":
-            self._cancel_cube_snap_anim()
-            vf, vt = self._detect_view_faces()
-            self.cube_orient_mat = self._flat_matrix_for(vf, vt)
-            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
-            self._render_cubes()
-
     def _detect_view_faces(self):
         best_front = max(
             FACE_ORDER,
-            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), ISO_FRONT_DIR),
+            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), self.iso_front_dir),
         )
         v_F = FACE_DEFS[best_front]["normal"]
         ortho = [f for f in FACE_ORDER if vec_dot(FACE_DEFS[f]["normal"], v_F) == 0]
         best_top = max(
             ortho,
-            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), ISO_TOP_DIR),
+            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), self.iso_top_dir),
         )
         return best_front, best_top
 
@@ -2699,20 +2855,17 @@ class RubiksCubeApp:
         self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # Single-Axis Isometric Mouse Rotation (90° Snap & Continuous Modes)
+    # Continuous 1-Axis Isometric Mouse Drag + Smooth Snap-on-Release
     # --------------------------------------------------------------------------
 
     def _on_left_press(self, event):
+        self._cancel_cube_snap_anim()
         self.drag_start = (event.x, event.y)
         self.last_mouse = (event.x, event.y)
         self.drag_axis = None
-        self.snap_triggered = False
+        self.drag_angle = 0.0
         w = max(1, event.widget.winfo_width())
         self.drag_side = "left" if event.x < (w / 2.0) else "right"
-
-    def _on_mouse_release(self, _event):
-        self.drag_axis = None
-        self.snap_triggered = False
 
     def _on_mouse_drag(self, event):
         tot_dx = event.x - self.drag_start[0]
@@ -2726,20 +2879,6 @@ class RubiksCubeApp:
             else:
                 self.drag_axis = "X" if self.drag_side == "left" else "Z"
             self.last_mouse = (event.x, event.y)
-
-        if self.rotation_mode_var.get() == "snap90":
-            if self.snap_triggered or self.cube_anim_state is not None:
-                return
-            thresh = 24
-            if self.drag_axis == "Y" and abs(tot_dx) >= thresh:
-                self.snap_triggered = True
-                self._start_90_snap("Y", math.pi / 2.0 if tot_dx > 0 else -math.pi / 2.0)
-            elif self.drag_axis == "X" and abs(tot_dy) >= thresh:
-                self.snap_triggered = True
-                self._start_90_snap("X", math.pi / 2.0 if tot_dy > 0 else -math.pi / 2.0)
-            elif self.drag_axis == "Z" and abs(tot_dy) >= thresh:
-                self.snap_triggered = True
-                self._start_90_snap("Z", -math.pi / 2.0 if tot_dy > 0 else math.pi / 2.0)
             return
 
         dx = event.x - self.last_mouse[0]
@@ -2748,12 +2887,27 @@ class RubiksCubeApp:
         sens = 0.0085 * self.settings.get("mouse_sens", 1.0)
 
         if self.drag_axis == "Y":
-            self.rot_matrix = orthonormalize_matrix(mat_mul(rot_y(dx * sens), self.rot_matrix))
+            self.drag_angle += dx * sens
         elif self.drag_axis == "X":
-            self.rot_matrix = orthonormalize_matrix(mat_mul(rot_x(dy * sens), self.rot_matrix))
+            self.drag_angle += dy * sens
         elif self.drag_axis == "Z":
-            self.rot_matrix = orthonormalize_matrix(mat_mul(rot_z(-dy * sens), self.rot_matrix))
+            self.drag_angle += -dy * sens
+
+        rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[self.drag_axis]
+        self.rot_matrix = orthonormalize_matrix(
+            mat_mul(self.iso_base_mat, mat_mul(rot_fn(self.drag_angle), self.cube_orient_mat))
+        )
         self._render_cubes()
+
+    def _on_mouse_release(self, _event):
+        if self.drag_axis is None:
+            return
+        axis = self.drag_axis
+        cur_angle = self.drag_angle
+        self.drag_axis = None
+        self.drag_angle = 0.0
+        target_angle = round(cur_angle / (math.pi / 2.0)) * (math.pi / 2.0)
+        self._start_snap_release_anim(axis, cur_angle, target_angle)
 
     def _cancel_cube_snap_anim(self):
         if self.cube_anim_after_id is not None:
@@ -2764,45 +2918,47 @@ class RubiksCubeApp:
             self.cube_anim_state = None
             rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[st["axis"]]
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
-            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+            self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
 
-    def _start_90_snap(self, axis_key, target_angle):
+    def _start_snap_release_anim(self, axis_key, start_angle, target_angle):
         anim_mode = self.settings.get("anim_mode", "smooth")
         rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[axis_key]
-        if anim_mode == "instant":
+        if anim_mode == "instant" or abs(target_angle - start_angle) < 1e-4:
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(target_angle), self.cube_orient_mat))
-            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+            self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
             self._render_cubes()
             return
 
         self.cube_anim_state = {
             "axis": axis_key,
+            "start_angle": start_angle,
             "target": target_angle,
             "start_mat": [list(r) for r in self.cube_orient_mat],
             "start_time": time.perf_counter(),
-            "duration": 0.18,
+            "duration": 0.14,
             "tick_ms": 16 if anim_mode == "smooth" else 33,
         }
-        self._tick_90_snap()
+        self._tick_snap_release()
 
-    def _tick_90_snap(self):
+    def _tick_snap_release(self):
         if self.cube_anim_state is None:
             return
         st = self.cube_anim_state
         elapsed = time.perf_counter() - st["start_time"]
         t = min(1.0, elapsed / st["duration"])
         eased = t * t * (3.0 - 2.0 * t)
+        ang = st["start_angle"] + (st["target"] - st["start_angle"]) * eased
         rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[st["axis"]]
-        self.rot_matrix = mat_mul(ISO_BASE_MAT, mat_mul(rot_fn(st["target"] * eased), st["start_mat"]))
+        self.rot_matrix = orthonormalize_matrix(mat_mul(self.iso_base_mat, mat_mul(rot_fn(ang), st["start_mat"])))
         self._render_cubes()
 
         if t < 1.0:
-            self.cube_anim_after_id = self.root.after(st["tick_ms"], self._tick_90_snap)
+            self.cube_anim_after_id = self.root.after(st["tick_ms"], self._tick_snap_release)
         else:
             self.cube_anim_after_id = None
             self.cube_anim_state = None
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
-            self.rot_matrix = mat_mul(ISO_BASE_MAT, self.cube_orient_mat)
+            self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
             self._render_cubes()
 
     # --------------------------------------------------------------------------
@@ -2874,30 +3030,41 @@ class RubiksCubeApp:
         n = self.nxn_cube.n
         front = self.front_var.get()
         top = self.top_var.get()
-        key = (n, front, top)
+        ang_key = round(self.view_angle_deg, 2)
+        key = (n, front, top, ang_key)
         if key == self._mini_ref_key:
             return
 
         self._mini_ref_key = key
-        ref_mat = mat_mul(ISO_BASE_MAT, self._flat_matrix_for(front, top))
-        axes = orientation_basis(front, top)
-        right_face = next(f for f in FACE_ORDER if FACE_DEFS[f]["normal"] == axes["R"])
+        ref_mat = mat_mul(self.iso_base_mat, self._flat_matrix_for(front, top))
 
-        face_specs = [
-            (front, "F"),
-            (top,   "T"),
-            (right_face, None),
-        ]
+        visible_faces = []
+        for fkey in FACE_ORDER:
+            norm = FACE_DEFS[fkey]["normal"]
+            n_cam = mat_vec(ref_mat, norm)
+            if n_cam[2] > 1e-4:
+                badge = "F" if fkey == front else ("T" if fkey == top else None)
+                visible_faces.append((n_cam[2], fkey, norm, n_cam, badge))
+        visible_faces.sort(key=lambda item: item[0])
 
         unit = 2.0 / n
+        back_quads = []
         polys = []
-        for fkey, badge in face_specs:
-            norm = FACE_DEFS[fkey]["normal"]
+
+        for _, fkey, norm, n_cam, badge in visible_faces:
             u_vec, v_vec = CUBIE_BASIS[norm]
-            n_cam = mat_vec(ref_mat, norm)
             u_cam = mat_vec(ref_mat, u_vec)
             v_cam = mat_vec(ref_mat, v_vec)
             col_hex = FACE_DEFS[fkey]["color"]
+
+            quad = [
+                (
+                    n_cam[0] + u_cam[0] * su + v_cam[0] * sv,
+                    n_cam[1] + u_cam[1] * su + v_cam[1] * sv,
+                )
+                for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            ]
+            back_quads.append(quad)
 
             for row in range(n):
                 for col in range(n):
@@ -2918,26 +3085,8 @@ class RubiksCubeApp:
                     ]
                     polys.append((col_hex, pts3))
 
-            center_tag = (n_cam[0] * 1.02, n_cam[1] * 1.02) if badge else None
-            if badge:
-                polys.append(("__BADGE__", badge, center_tag))
-
-        # Backplate faces for clean dark cube plastic look
-        back_quads = []
-        for fkey, _ in face_specs:
-            norm = FACE_DEFS[fkey]["normal"]
-            u_vec, v_vec = CUBIE_BASIS[norm]
-            n_cam = mat_vec(ref_mat, norm)
-            u_cam = mat_vec(ref_mat, u_vec)
-            v_cam = mat_vec(ref_mat, v_vec)
-            quad = [
-                (
-                    n_cam[0] + u_cam[0] * su + v_cam[0] * sv,
-                    n_cam[1] + u_cam[1] * su + v_cam[1] * sv,
-                )
-                for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
-            ]
-            back_quads.append(quad)
+            if badge and n_cam[2] > 0.16:
+                polys.append(("__BADGE__", badge, (n_cam[0] * 1.02, n_cam[1] * 1.02)))
 
         self._mini_ref_faces = (back_quads, polys)
 
