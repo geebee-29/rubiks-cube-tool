@@ -17,12 +17,18 @@ from tkinter import filedialog, messagebox, ttk
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "6.1"
+APP_VERSION = "6.2"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
 
 PUZZLES = ["2x2x2", "3x3x3", "4x4x4", "5x5x5", "6x6x6", "7x7x7"]
+
+DEFAULT_VIEW_ELEV = 20.0
+DEFAULT_VIEW_YAW = -30.0
+DEFAULT_PROJECTION = "iso"
+DEFAULT_REF_SPLIT = 25
+DEFAULT_ZOOM_PCT = 0
 
 FACE_DEFS = {
     "U": {"label": "White",  "name": "White (U)",  "color": "#F5F5F5", "normal": (0, 1, 0),  "u": (1, 0, 0),  "v": (0, 0, -1)},
@@ -55,14 +61,6 @@ MOVE_AXIS_ORIG = {
 NXN_MOVE_PAT = r"(?:[2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(?:2'?|['’])?"
 NXN_MOVE_REGEX = re.compile(r"([2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(2'?|['’])?")
 NXN_TOKEN_GROUP_REGEX = re.compile(rf"(?:{NXN_MOVE_PAT})+")
-
-TRUE_ISO_DEG = round(math.degrees(math.asin(math.tan(math.radians(30)))), 2)
-CUBE_VIEW_PRESETS = [
-    (TRUE_ISO_DEG, f"True Isometric ({TRUE_ISO_DEG:.2f}°)"),
-    (45.0,         "Steep Isometric (45° — Default)"),
-    (60.0,         "High Isometric (60°)"),
-    (90.0,         "Top-Down Flat (90°)"),
-]
 
 BUILTIN_SCHEMES = {
     "Classic Light": {
@@ -356,6 +354,9 @@ def mat_mul(A, B):
         for i in range(3)
     ]
 
+def mat_transpose(M):
+    return [[M[j][i] for j in range(3)] for i in range(3)]
+
 def mat_vec(M, v):
     return (
         M[0][0] * v[0] + M[0][1] * v[1] + M[0][2] * v[2],
@@ -386,8 +387,8 @@ def rot_z(rad):
     c, s = math.cos(rad), math.sin(rad)
     return [[c, -s, 0], [s, c, 0], [0, 0, 1]]
 
-def build_iso_base_matrix(elev_deg):
-    return mat_mul(rot_x(math.radians(elev_deg)), rot_y(math.radians(-45.0)))
+def build_view_base_matrix(elev_deg, yaw_deg):
+    return mat_mul(rot_x(math.radians(elev_deg)), rot_y(math.radians(yaw_deg)))
 
 def rotate_axis_angle(v, axis, angle_rad):
     c = math.cos(angle_rad)
@@ -418,6 +419,12 @@ def orientation_basis(front_face, top_face):
         "U": v_U, "D": vec_scale(v_U, -1),
         "F": v_F, "B": vec_scale(v_F, -1),
     }
+
+def flat_matrix_for(front_face, top_face):
+    v_F = FACE_DEFS[front_face]["normal"]
+    v_U = FACE_DEFS[top_face]["normal"]
+    v_R = vec_cross(v_U, v_F)
+    return [list(v_R), list(v_U), list(v_F)]
 
 def set_windows_titlebar_dark(window, is_dark):
     if sys.platform != "win32":
@@ -473,6 +480,16 @@ def build_orientation_table():
     return table
 
 ORIENTATION_TABLE = build_orientation_table()
+
+
+def relative_orientation_seq(orig_front, orig_top, trans_front, trans_top):
+    r_orig = flat_matrix_for(orig_front, orig_top)
+    r_trans = flat_matrix_for(trans_front, trans_top)
+    m_rel = mat_mul(r_trans, mat_transpose(r_orig))
+    norm_to_face = {FACE_DEFS[f]["normal"]: f for f in FACE_ORDER}
+    rel_f = norm_to_face[tuple(int(round(v)) for v in m_rel[2])]
+    rel_t = norm_to_face[tuple(int(round(v)) for v in m_rel[1])]
+    return ORIENTATION_TABLE[(rel_f, rel_t)]
 
 
 def split_move_prefix(base):
@@ -536,15 +553,27 @@ def invert_modifier(mod):
     return "2"
 
 
-def reorient_tokens(tokens, front_face, top_face):
-    new_basis = orientation_basis(front_face, top_face)
-    vec_to_face = {vec: face for face, vec in new_basis.items()}
+MOVE_SLOT_BASE = {
+    "R": "R", "r": "R", "Rw": "R", "x": "R",
+    "L": "L", "l": "L", "Lw": "L", "M": "L",
+    "U": "U", "u": "U", "Uw": "U", "y": "U",
+    "D": "D", "d": "D", "Dw": "D", "E": "D",
+    "F": "F", "f": "F", "Fw": "F", "S": "F", "z": "F",
+    "B": "B", "b": "B", "Bw": "B",
+}
+
+
+def reorient_tokens_between(tokens, orig_front, orig_top, trans_front, trans_top):
+    orig_basis = orientation_basis(orig_front, orig_top)
+    trans_basis = orientation_basis(trans_front, trans_top)
+    vec_to_trans_face = {vec: face for face, vec in trans_basis.items()}
 
     out = []
     for base, mod in tokens:
         prefix, core = split_move_prefix(base)
-        axis_orig = MOVE_AXIS_ORIG[core]
-        new_face = vec_to_face[axis_orig]
+        orig_slot = MOVE_SLOT_BASE[core]
+        axis_3d = orig_basis[orig_slot]
+        new_face = vec_to_trans_face[axis_3d]
 
         if core in ("R", "L", "U", "D", "F", "B"):
             out.append((f"{prefix}{new_face}", mod))
@@ -831,126 +860,239 @@ class CsTimerSolveDialog(tk.Toplevel):
 
 
 # ==============================================================================
-# Custom Cube View Angle Popup (0-360° Slider + Editable Entry + Set As / Cancel)
+# Combined Cube View Dialog (Projection, Vertical/Horizontal Angles, Split & Zoom)
 # ==============================================================================
 
-class CustomAngleDialog(tk.Toplevel):
+class CubeViewDialog(tk.Toplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
-        self.title("Custom Cube View Angle (0° – 360°)")
+        self.title("Cube View")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
         self.app = app
         self.configure(bg=app.get_active_scheme()["bg"])
 
-        self._orig_angle = float(app.settings.get("view_angle_deg", 45.0))
+        self._orig = {
+            "projection": app.settings.get("projection", DEFAULT_PROJECTION),
+            "view_angle_deg": float(app.settings.get("view_angle_deg", DEFAULT_VIEW_ELEV)),
+            "view_yaw_deg": float(app.settings.get("view_yaw_deg", DEFAULT_VIEW_YAW)),
+            "ref_split_pct": int(app.settings.get("ref_split_pct", DEFAULT_REF_SPLIT)),
+            "zoom_pct": int(app.settings.get("zoom_pct", DEFAULT_ZOOM_PCT)),
+        }
         self._syncing = False
 
         main = ttk.Frame(self, padding=14)
         main.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(
-            main,
-            text="Choose any cube elevation angle from 0° to 360° (live preview on the cube):",
-            wraplength=400,
-        ).pack(anchor="w", pady=(0, 10))
+        # Projection Mode
+        proj_box = ttk.LabelFrame(main, text="Projection", padding=10)
+        proj_box.pack(fill=tk.X, pady=(0, 10))
+        self.proj_var = tk.StringVar(value=self._orig["projection"])
+        ttk.Radiobutton(proj_box, text="Isometric View", variable=self.proj_var, value="iso", command=self._push_preview).pack(side=tk.LEFT, padx=(0, 20))
+        ttk.Radiobutton(proj_box, text="True Perspective", variable=self.proj_var, value="persp", command=self._push_preview).pack(side=tk.LEFT)
 
-        row = ttk.Frame(main)
-        row.pack(fill=tk.X, pady=(0, 8))
+        # Viewing Angles
+        ang_box = ttk.LabelFrame(main, text="Viewing Angles (Live Preview)", padding=10)
+        ang_box.pack(fill=tk.X, pady=(0, 10))
 
-        self.slider_var = tk.DoubleVar(value=self._orig_angle)
-        self.scale = ttk.Scale(row, from_=0.0, to=360.0, variable=self.slider_var, length=270, command=self._on_slider)
-        self.scale.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+        # Vertical Angle (0 - 360)
+        ttk.Label(ang_box, text="Vertical Angle (0° – 360°):").grid(row=0, column=0, sticky="w", pady=4)
+        self.elev_slider_var = tk.DoubleVar(value=self._orig["view_angle_deg"])
+        ttk.Scale(
+            ang_box, from_=0.0, to=360.0, variable=self.elev_slider_var, length=240,
+            command=lambda v: self._on_angle_slide("elev", v),
+        ).grid(row=0, column=1, padx=8, pady=4, sticky="ew")
+        self.elev_entry_var = tk.StringVar(value=f"{self._orig['view_angle_deg']:g}")
+        elev_ent = ttk.Entry(ang_box, textvariable=self.elev_entry_var, width=8, font=("Consolas", 10))
+        elev_ent.grid(row=0, column=2, pady=4)
+        ttk.Label(ang_box, text="°").grid(row=0, column=3, padx=(2, 0), pady=4)
+        elev_ent.bind("<KeyRelease>", lambda _e: self._on_angle_key("elev"))
+        elev_ent.bind("<Return>", lambda _e: self._on_angle_commit("elev"))
+        elev_ent.bind("<FocusOut>", lambda _e: self._on_angle_commit("elev"))
 
-        self.entry_var = tk.StringVar(value=f"{self._orig_angle:g}")
-        self.entry = ttk.Entry(row, textvariable=self.entry_var, width=8, font=("Consolas", 11))
-        self.entry.pack(side=tk.LEFT)
-        ttk.Label(row, text="°").pack(side=tk.LEFT, padx=(2, 0))
+        # Horizontal Angle (-180 to +180)
+        ttk.Label(ang_box, text="Horizontal Angle (-180° – +180°):").grid(row=1, column=0, sticky="w", pady=4)
+        self.yaw_slider_var = tk.DoubleVar(value=self._orig["view_yaw_deg"])
+        ttk.Scale(
+            ang_box, from_=-180.0, to=180.0, variable=self.yaw_slider_var, length=240,
+            command=lambda v: self._on_angle_slide("yaw", v),
+        ).grid(row=1, column=1, padx=8, pady=4, sticky="ew")
+        self.yaw_entry_var = tk.StringVar(value=f"{self._orig['view_yaw_deg']:g}")
+        yaw_ent = ttk.Entry(ang_box, textvariable=self.yaw_entry_var, width=8, font=("Consolas", 10))
+        yaw_ent.grid(row=1, column=2, pady=4)
+        ttk.Label(ang_box, text="°").grid(row=1, column=3, padx=(2, 0), pady=4)
+        yaw_ent.bind("<KeyRelease>", lambda _e: self._on_angle_key("yaw"))
+        yaw_ent.bind("<Return>", lambda _e: self._on_angle_commit("yaw"))
+        yaw_ent.bind("<FocusOut>", lambda _e: self._on_angle_commit("yaw"))
+        ang_box.columnconfigure(1, weight=1)
 
-        self.entry.bind("<Return>", self._on_entry_commit)
-        self.entry.bind("<FocusOut>", self._on_entry_commit)
-        self.entry.bind("<KeyRelease>", self._on_entry_live)
+        # Reference Split & Zoom
+        vp_box = ttk.LabelFrame(main, text="Reference / Main Split & Zoom", padding=10)
+        vp_box.pack(fill=tk.X, pady=(0, 8))
+
+        ttk.Label(vp_box, text="Reference / Main Split:").grid(row=0, column=0, sticky="w", pady=4)
+        self.split_var = tk.DoubleVar(value=self._orig["ref_split_pct"])
+        self.split_lbl_var = tk.StringVar()
+        ttk.Scale(
+            vp_box, from_=0, to=100, variable=self.split_var, length=240,
+            command=self._on_split_slide,
+        ).grid(row=0, column=1, padx=8, pady=4, sticky="ew")
+        ttk.Label(vp_box, textvariable=self.split_lbl_var, width=18, font=("Consolas", 10)).grid(row=0, column=2, sticky="e", pady=4)
+
+        ttk.Label(vp_box, text="Cube Zoom (-25% to +25%):").grid(row=1, column=0, sticky="w", pady=4)
+        self.zoom_var = tk.DoubleVar(value=self._orig["zoom_pct"])
+        self.zoom_lbl_var = tk.StringVar()
+        ttk.Scale(
+            vp_box, from_=-25, to=25, variable=self.zoom_var, length=240,
+            command=self._on_zoom_slide,
+        ).grid(row=1, column=1, padx=8, pady=4, sticky="ew")
+        ttk.Label(vp_box, textvariable=self.zoom_lbl_var, width=18, font=("Consolas", 10)).grid(row=1, column=2, sticky="e", pady=4)
+        vp_box.columnconfigure(1, weight=1)
 
         self.err_var = tk.StringVar()
-        ttk.Label(main, textvariable=self.err_var, foreground="#DC2626").pack(anchor="w", pady=(0, 8))
+        ttk.Label(main, textvariable=self.err_var, foreground="#DC2626").pack(anchor="w", pady=(0, 6))
 
         btns = ttk.Frame(main)
         btns.pack(fill=tk.X)
+        ttk.Button(btns, text="Set to Default", command=self._on_default).pack(side=tk.LEFT)
         ttk.Button(btns, text="Cancel", command=self._on_cancel).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(btns, text="Set As", command=self._on_set_as).pack(side=tk.RIGHT)
 
+        self._refresh_split_zoom_labels()
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        center_window_on_parent(self, app.root, 440, 185)
-        self.entry.focus_set()
+        center_window_on_parent(self, app.root, 600, 385)
 
-    def _on_slider(self, val):
+    def _refresh_split_zoom_labels(self):
+        pct = int(round(self.split_var.get()))
+        self.split_lbl_var.set(f"Ref {pct}% | Main {100 - pct}%")
+        z = int(round(self.zoom_var.get()))
+        self.zoom_lbl_var.set(f"{z:+d}%")
+
+    def _on_angle_slide(self, which, val):
         if self._syncing:
             return
         self._syncing = True
         ang = round(float(val), 1)
-        self.entry_var.set(f"{ang:g}")
+        if which == "elev":
+            self.elev_entry_var.set(f"{ang:g}")
+        else:
+            self.yaw_entry_var.set(f"{ang:g}")
         self.err_var.set("")
         self._syncing = False
-        self.app.preview_view_angle(ang)
+        self._push_preview()
 
-    def _parse_entry(self):
-        raw = self.entry_var.get().strip()
-        if not raw:
+    def _parse_field(self, which):
+        if which == "elev":
+            raw = self.elev_entry_var.get().strip()
+            if not raw:
+                return None
+            val = float(raw)
+            if not (0.0 <= val <= 360.0):
+                raise ValueError("Vertical angle must be between 0° and 360°.")
+            return val
+        raw = self.yaw_entry_var.get().strip()
+        if not raw or raw in ("-", "+"):
             return None
         val = float(raw)
-        if not (0.0 <= val <= 360.0):
-            raise ValueError("Angle must be between 0 and 360.")
+        if not (-180.0 <= val <= 180.0):
+            raise ValueError("Horizontal angle must be between -180° and +180°.")
         return val
 
-    def _on_entry_live(self, _e=None):
+    def _on_angle_key(self, which):
         if self._syncing:
             return
         try:
-            val = self._parse_entry()
+            val = self._parse_field(which)
             if val is None:
                 return
             self._syncing = True
-            self.slider_var.set(val)
+            if which == "elev":
+                self.elev_slider_var.set(val)
+            else:
+                self.yaw_slider_var.set(val)
             self.err_var.set("")
             self._syncing = False
-            self.app.preview_view_angle(val)
+            self._push_preview()
         except ValueError:
             pass
 
-    def _on_entry_commit(self, _e=None):
+    def _on_angle_commit(self, which):
         try:
-            val = self._parse_entry()
+            val = self._parse_field(which)
             if val is None:
                 return
             self._syncing = True
-            self.slider_var.set(val)
-            self.entry_var.set(f"{val:g}")
+            if which == "elev":
+                self.elev_slider_var.set(val)
+                self.elev_entry_var.set(f"{val:g}")
+            else:
+                self.yaw_slider_var.set(val)
+                self.yaw_entry_var.set(f"{val:g}")
             self.err_var.set("")
             self._syncing = False
-            self.app.preview_view_angle(val)
-        except ValueError:
-            self.err_var.set("Enter a number between 0 and 360.")
+            self._push_preview()
+        except ValueError as exc:
+            self.err_var.set(str(exc))
+
+    def _on_split_slide(self, _val):
+        self._refresh_split_zoom_labels()
+        self._push_preview()
+
+    def _on_zoom_slide(self, _val):
+        self._refresh_split_zoom_labels()
+        self._push_preview()
+
+    def _push_preview(self):
+        self.app.preview_cube_view(
+            projection=self.proj_var.get(),
+            elev_deg=round(float(self.elev_slider_var.get()), 2),
+            yaw_deg=round(float(self.yaw_slider_var.get()), 2),
+            ref_split_pct=int(round(self.split_var.get())),
+            zoom_pct=int(round(self.zoom_var.get())),
+        )
+
+    def _on_default(self):
+        self._syncing = True
+        self.proj_var.set(DEFAULT_PROJECTION)
+        self.elev_slider_var.set(DEFAULT_VIEW_ELEV)
+        self.elev_entry_var.set(f"{DEFAULT_VIEW_ELEV:g}")
+        self.yaw_slider_var.set(DEFAULT_VIEW_YAW)
+        self.yaw_entry_var.set(f"{DEFAULT_VIEW_YAW:g}")
+        self.split_var.set(DEFAULT_REF_SPLIT)
+        self.zoom_var.set(DEFAULT_ZOOM_PCT)
+        self.err_var.set("")
+        self._syncing = False
+        self._refresh_split_zoom_labels()
+        self._push_preview()
 
     def _on_set_as(self):
         try:
-            val = self._parse_entry()
-            if val is None:
-                raise ValueError("Empty")
-        except ValueError:
-            self.err_var.set("Please enter a valid number from 0 to 360.")
-            self.entry.focus_set()
+            elev = self._parse_field("elev")
+            yaw = self._parse_field("yaw")
+            if elev is None or yaw is None:
+                raise ValueError("Please enter valid numbers for both angles.")
+        except ValueError as exc:
+            self.err_var.set(str(exc))
             return
-        self.app.set_view_angle(val, save=True)
+
+        self.app.apply_cube_view(
+            projection=self.proj_var.get(),
+            elev_deg=round(elev, 2),
+            yaw_deg=round(yaw, 2),
+            ref_split_pct=int(round(self.split_var.get())),
+            zoom_pct=int(round(self.zoom_var.get())),
+            save=True,
+        )
         self.destroy()
 
     def _on_cancel(self):
-        self.app.preview_view_angle(self._orig_angle)
+        self.app.preview_cube_view(**self._orig)
         self.destroy()
 
 
 # ==============================================================================
-# Simplified Preferences Window (Files + Locked 7-16pt Text Size + Motion)
+# Simplified Preferences Window (Files + Animation & Mouse Sensitivity)
 # ==============================================================================
 
 class PreferencesDialog(tk.Toplevel):
@@ -988,42 +1130,24 @@ class PreferencesDialog(tk.Toplevel):
         self.file_note_var = tk.StringVar(value=f"Active file: {app.get_library_filepath()}")
         ttk.Label(files_box, textvariable=self.file_note_var, wraplength=540).pack(anchor="w", pady=(8, 0))
 
-        ui_box = ttk.LabelFrame(main, text="Text Size, Animation & Mouse", padding=10)
-        ui_box.pack(fill=tk.X, pady=(0, 10))
+        motion_box = ttk.LabelFrame(main, text="Animation & Mouse", padding=10)
+        motion_box.pack(fill=tk.X, pady=(0, 10))
 
-        r_txt = ttk.Frame(ui_box)
-        r_txt.pack(fill=tk.X, pady=4)
-        ttk.Label(r_txt, text="Text Size (7–16pt):").pack(side=tk.LEFT)
-        cur_sz = int(app.settings.get("text_size", 11))
-        self.text_size_var = tk.DoubleVar(value=cur_sz)
-        self.text_size_lbl_var = tk.StringVar(value=f"{cur_sz}pt")
-        ttk.Scale(
-            r_txt, from_=7, to=16, variable=self.text_size_var, length=190,
-            command=self._on_text_size_slide,
-        ).pack(side=tk.LEFT, padx=8)
-        ttk.Label(r_txt, textvariable=self.text_size_lbl_var, width=5, font=("Consolas", 10, "bold")).pack(side=tk.LEFT)
-
-        r_anim = ttk.Frame(ui_box)
+        r_anim = ttk.Frame(motion_box)
         r_anim.pack(fill=tk.X, pady=4)
         ttk.Label(r_anim, text="Move Animation Mode:").pack(side=tk.LEFT)
         self.anim_mode_var = tk.StringVar(value=app.settings.get("anim_mode", "smooth"))
         for val, lbl in [("smooth", "Smooth (60 FPS)"), ("balanced", "Balanced (30 FPS)"), ("instant", "Instant Snap")]:
             ttk.Radiobutton(r_anim, text=lbl, variable=self.anim_mode_var, value=val, command=self._save_motion).pack(side=tk.LEFT, padx=8)
 
-        r_sens = ttk.Frame(ui_box)
+        r_sens = ttk.Frame(motion_box)
         r_sens.pack(fill=tk.X, pady=4)
         ttk.Label(r_sens, text="Mouse Drag Sensitivity:").pack(side=tk.LEFT)
         self.sens_var = tk.DoubleVar(value=app.settings.get("mouse_sens", 1.0))
         ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_motion()).pack(side=tk.LEFT, padx=8)
 
         ttk.Button(main, text="Close", command=self.destroy).pack(anchor="e")
-        center_window_on_parent(self, app.root, 620, 470)
-
-    def _on_text_size_slide(self, val):
-        sz = max(7, min(16, int(round(float(val)))))
-        self.text_size_lbl_var.set(f"{sz}pt")
-        if int(self.app.settings.get("text_size", 11)) != sz:
-            self.app.set_text_size(sz)
+        center_window_on_parent(self, app.root, 600, 425)
 
     def _choose_alg_dir(self):
         d = filedialog.askdirectory(initialdir=self.dir_var.get(), title="Select Saved Algorithms Folder", parent=self)
@@ -1094,14 +1218,14 @@ class HelpDialog(tk.Toplevel):
         nb.pack(fill=tk.BOTH, expand=True)
 
         tabs = [
-            ("Controls & Shortcuts", HELP_CONTROLS),
+            ("Controls & Cube View", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
-            ("Outputs, Library & csTimer", HELP_OUTPUTS),
+            ("Translation, Library & csTimer", HELP_OUTPUTS),
         ]
         for title, body in tabs:
             fr = ttk.Frame(nb, padding=8)
             nb.add(fr, text=title)
-            txt = tk.Text(fr, wrap=tk.WORD, font=("Segoe UI", 11), relief=tk.FLAT, padx=8, pady=6)
+            txt = tk.Text(fr, wrap=tk.WORD, font=("Segoe UI", 10), relief=tk.FLAT, padx=8, pady=6)
             if sc:
                 txt.configure(bg=sc["input_bg"], fg=sc["input_fg"])
             sb = ttk.Scrollbar(fr, orient=tk.VERTICAL, command=txt.yview)
@@ -1176,23 +1300,19 @@ class AboutDialog(tk.Toplevel):
 
 
 HELP_CONTROLS = """
-ISOMETRIC MOUSE ROTATION (1-Axis Lock + Snap on Release)
-Each left-click drag locks onto a single axis (X, Y, or Z), turns continuously while held, and smoothly finishes to the nearest 90° face when released:
+MAIN CUBE MOUSE ROTATION (1-Axis Lock + Snap on Release)
+Each left-click drag on the Main Cube locks onto a single axis (X, Y, or Z), turns continuously while held, and smoothly finishes to the nearest 90° face when released:
 • Drag Left / Right across the cube -> Rotates around Y-axis (horizontal spin).
 • Drag Up / Down on the LEFT half -> Rotates around X-axis (tilt forward / back).
 • Drag Up / Down on the RIGHT half -> Rotates around Z-axis (clockwise / counter-clockwise roll).
 
-CUBE VIEW ANGLE (View -> Cube View Angle)
-• Choose True Isometric (35.26°), Steep Isometric (45° — Default), High Isometric (60°), Top-Down Flat (90°), or Custom Angle... (0°–360° slider + entry box).
+VIEW -> CUBE VIEW...
+• Projection: Switch between Isometric View and True Perspective.
+• Vertical Angle (0°–360°, default 20°) & Horizontal Angle (-180°–+180°, default -30°).
+• Reference / Main Split (0/100 to 100/0, default 25/75): Side-by-side split. At 50/50 both cubes are the exact same size; at 0/100 or 100/0 a single cube fills the viewport.
+• Cube Zoom (-25% to +25%): Fine-tune how large both cubes fill their areas.
 
-UPPER-RIGHT REFERENCE MINI-CUBE
-• Shows the active Puzzle grid and selected 2. Reference FRONT / TOP faces in a static view.
-• Updates only when Puzzle, 2. Reference Front/Top, or Cube View Angle changes.
-
-WORKSPACE & KEYBOARD SHORTCUTS
-• File -> Preferences -> Text Size (7–16pt) adjusts UI and Algorithm fonts live (11pt default).
-• View -> Controls on Left Side moves the control panel to the left side of the window.
-• Appearance menu switches between 10 built-in Light and Dark preset themes.
+KEYBOARD SHORTCUTS
 • Space: Play Forward / Pause (when not typing or focused on a button).
 • Left / Right Arrows: Step Backward / Forward one move (when not typing).
 • R: Reset cube back to Solved state (when not typing).
@@ -1211,19 +1331,19 @@ HELP_NOTATION = """
 """
 
 HELP_OUTPUTS = """
-REFERENCE ORIENTATION & ALGORITHM OUTPUTS
-• Default Starting Orientation: Green in Front (F), White on Top (U).
-• Changing Front or Top in section 2. Reference updates the upper-right REF mini-cube, rotates the main cube, and updates 3. vs Start & 4. Algorithms & Outputs.
-• Output transformations:
-  1. Re-oriented (Selected F/T): Exact same physical turns from your chosen Front & Top.
-  2. Swapped L/R (Selected F/T): Mirrors Left and Right sides in your chosen view.
-  3. Swapped L/R (Original): Mirrors Left and Right sides in the starting orientation.
+ORIGINAL POSITION vs TRANSLATED POSITION
+• Original Position (and the Reference Cube on the right) defines the starting orientation for your Original Algorithm. Changing it only updates the Reference Cube and recalculates translations—it does not rotate the Main Cube.
+• Rotating the Main Cube selects the Translated Position. Every time the Main Cube locks onto a face, Translated Position and Translated Algorithms automatically update.
+• Output transformations under Translated Algorithms:
+  1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's locked Front & Top.
+  2. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.
+  3. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.
   4. Reverse Order: Reverses move order without inverting turns.
   5. True Undo / Inverse: Reverses order AND inverts every turn.
 
 LIBRARY & PLAYBACK FILES
 • Built-in Basics, OLL (with 2-Look OLL listed first), and PLL (5 sets) are locked references. Click 'Save Copy to Custom' to save variations.
-• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), text size (7–16pt), and animation mode.
+• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), and animation mode.
 • File -> Load Playback File supports simple JSON/TXT/CSV/MD move files and csTimer JSON exports.
 """
 # ==============================================================================
@@ -1232,19 +1352,19 @@ LIBRARY & PLAYBACK FILES
 
 PLAY_SOURCES = [
     ("Original Algorithm", "orig"),
-    ("Re-oriented (Selected F/T)", "reoriented"),
-    ("Swapped L/R (Selected F/T)", "mirror_sel"),
-    ("Swapped L/R (Original)", "mirror_orig"),
+    ("Re-oriented (Translated Position)", "reoriented"),
+    ("Swapped L/R (Translated Position)", "mirror_sel"),
+    ("Swapped L/R (Original Position)", "mirror_orig"),
     ("Reverse Order", "rev_order"),
     ("True Undo / Inverse", "undo"),
 ]
 
 OUTPUT_META = [
-    ("reoriented", "Re-oriented (Selected F/T):"),
-    ("mirror_sel", "Swapped L/R (Selected F/T):"),
-    ("mirror_orig", "Swapped L/R (Original):"),
-    ("rev_order",  "Reverse Order (→ U' R' U R):"),
-    ("undo",       "True Undo / Inverse (→ U R U' R'):"),
+    ("reoriented",  "Re-oriented (Translated Position):"),
+    ("mirror_sel",  "Swapped L/R (Translated Position):"),
+    ("mirror_orig", "Swapped L/R (Original Position):"),
+    ("rev_order",   "Reverse Order (→ U' R' U R):"),
+    ("undo",        "True Undo / Inverse (→ U R U' R'):"),
 ]
 
 
@@ -1265,18 +1385,22 @@ class RubiksCubeApp:
         self._updating_alg_widget = False
 
         self.puzzle_var = tk.StringVar(value=self.settings.get("puzzle", "3x3x3"))
-        self.front_var = tk.StringVar(value="F")
-        self.top_var = tk.StringVar(value="U")
+        self.orig_front_var = tk.StringVar(value="F")
+        self.orig_top_var = tk.StringVar(value="U")
         self.show_labels_var = tk.BooleanVar(value=True)
         self.show_letters_var = tk.BooleanVar(value=True)
 
         self.controls_on_left_var = tk.BooleanVar(value=self.settings.get("controls_on_left", False))
 
-        self.view_angle_deg = float(self.settings.get("view_angle_deg", 45.0))
-        self.view_angle_choice_var = tk.StringVar(value=self._angle_choice_tag(self.view_angle_deg))
-        self.iso_base_mat = build_iso_base_matrix(self.view_angle_deg)
-        self.iso_front_dir = mat_vec(self.iso_base_mat, (0.0, 0.0, 1.0))
-        self.iso_top_dir = mat_vec(self.iso_base_mat, (0.0, 1.0, 0.0))
+        self.projection = self.settings.get("projection", DEFAULT_PROJECTION)
+        self.view_elev_deg = float(self.settings.get("view_angle_deg", DEFAULT_VIEW_ELEV))
+        self.view_yaw_deg = float(self.settings.get("view_yaw_deg", DEFAULT_VIEW_YAW))
+        self.ref_split_pct = int(self.settings.get("ref_split_pct", DEFAULT_REF_SPLIT))
+        self.zoom_pct = int(self.settings.get("zoom_pct", DEFAULT_ZOOM_PCT))
+
+        self.view_base_mat = build_view_base_matrix(self.view_elev_deg, self.view_yaw_deg)
+        self.view_front_dir = mat_vec(self.view_base_mat, (0.0, 0.0, 1.0))
+        self.view_top_dir = mat_vec(self.view_base_mat, (0.0, 1.0, 0.0))
 
         self.light_scheme_menu_var = tk.StringVar(value=self.settings["light_scheme"])
         self.dark_scheme_menu_var = tk.StringVar(value=self.settings["dark_scheme"])
@@ -1303,6 +1427,7 @@ class RubiksCubeApp:
             p_str = "3x3x3"
             self.puzzle_var.set(p_str)
         self.nxn_cube = NxNCubeState(int(p_str[0]))
+        self.ref_cube = NxNCubeState(int(p_str[0]))
 
         self.play_source_var = tk.StringVar(value=PLAY_SOURCES[0][0])
         self.speed_var = tk.DoubleVar(value=1.0)
@@ -1318,8 +1443,8 @@ class RubiksCubeApp:
         self.anim_state = None
         self.anim_after_id = None
 
-        self.cube_orient_mat = self._flat_matrix_for("F", "U")
-        self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
+        self.cube_orient_mat = flat_matrix_for("F", "U")
+        self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
         self.cube_anim_state = None
         self.cube_anim_after_id = None
 
@@ -1328,9 +1453,6 @@ class RubiksCubeApp:
         self.drag_axis = None
         self.drag_side = "left"
         self.drag_angle = 0.0
-
-        self._mini_ref_key = None
-        self._mini_ref_faces = ([], [])
 
         self.output_frames = {}
         self.output_headers = {}
@@ -1351,12 +1473,13 @@ class RubiksCubeApp:
         self._bind_shortcuts()
 
         self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
-        self._update_top_options()
+        self._update_orig_top_options()
+        self._layout_viewports()
         self._update_outputs()
-        self._apply_text_fonts(save=False)
+        self._apply_fixed_fonts()
         self.apply_active_theme()
 
-        self.root.after(45, self._render_cubes)
+        self.root.after(45, lambda: (self._layout_viewports(), self._render_cubes()))
 
     # --------------------------------------------------------------------------
     # Settings, Preset Themes & Persistence
@@ -1368,8 +1491,11 @@ class RubiksCubeApp:
             "alg_format": "json",
             "puzzle": "3x3x3",
             "controls_on_left": False,
-            "text_size": 11,
-            "view_angle_deg": 45.0,
+            "projection": DEFAULT_PROJECTION,
+            "view_angle_deg": DEFAULT_VIEW_ELEV,
+            "view_yaw_deg": DEFAULT_VIEW_YAW,
+            "ref_split_pct": DEFAULT_REF_SPLIT,
+            "zoom_pct": DEFAULT_ZOOM_PCT,
             "anim_mode": "smooth",
             "mouse_sens": 1.0,
             "active_mode": "dark",
@@ -1390,11 +1516,14 @@ class RubiksCubeApp:
                             d[k].update(loaded[k])
                         else:
                             d[k] = loaded[k]
-                if "text_size" not in loaded and "text_size_step" in loaded:
-                    d["text_size"] = 11 + int(loaded["text_size_step"]) * 2
-                d["text_size"] = max(7, min(16, int(d.get("text_size", 11))))
-                ang = float(d.get("view_angle_deg", 45.0))
-                d["view_angle_deg"] = ang if 0.0 <= ang <= 360.0 else 45.0
+                if d.get("projection") not in ("iso", "persp"):
+                    d["projection"] = DEFAULT_PROJECTION
+                elev = float(d.get("view_angle_deg", DEFAULT_VIEW_ELEV))
+                d["view_angle_deg"] = elev if 0.0 <= elev <= 360.0 else DEFAULT_VIEW_ELEV
+                yaw = float(d.get("view_yaw_deg", DEFAULT_VIEW_YAW))
+                d["view_yaw_deg"] = yaw if -180.0 <= yaw <= 180.0 else DEFAULT_VIEW_YAW
+                d["ref_split_pct"] = max(0, min(100, int(d.get("ref_split_pct", DEFAULT_REF_SPLIT))))
+                d["zoom_pct"] = max(-25, min(25, int(d.get("zoom_pct", DEFAULT_ZOOM_PCT))))
             except Exception:
                 pass
         return d
@@ -1402,7 +1531,6 @@ class RubiksCubeApp:
     def save_settings(self):
         self.settings["puzzle"] = self.puzzle_var.get()
         self.settings["controls_on_left"] = self.controls_on_left_var.get()
-        self.settings["text_size"] = max(7, min(16, int(self.settings.get("text_size", 11))))
         self.settings["output_visible"] = {k: var.get() for k, var in self.output_visible_vars.items()}
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
@@ -1520,7 +1648,7 @@ class RubiksCubeApp:
         except Exception as exc:
             messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{exc}")
 
-    # --- Preset Themes & Locked 7-16pt Text Size ---
+    # --- Preset Themes & Fixed 10pt Fonts ---
     def all_scheme_names(self):
         return list(BUILTIN_SCHEMES.keys())
 
@@ -1549,18 +1677,12 @@ class RubiksCubeApp:
         self.save_settings()
         self.apply_active_theme()
 
-    def set_text_size(self, sz):
-        self.settings["text_size"] = max(7, min(16, int(sz)))
-        self._apply_text_fonts(save=True)
-
-    def _apply_text_fonts(self, save=True):
-        base_sz = max(7, min(16, int(self.settings.get("text_size", 11))))
-
-        ui_fnt = ("Segoe UI", base_sz)
-        ui_hdr_fnt = ("Segoe UI", base_sz, "bold")
-        ui_sm_bold = ("Segoe UI", max(7, base_sz - 1), "bold")
-        mono_fnt = ("Consolas", base_sz)
-        mono_lg_fnt = ("Consolas", base_sz + 1, "bold")
+    def _apply_fixed_fonts(self):
+        ui_fnt = ("Segoe UI", 10)
+        ui_hdr_fnt = ("Segoe UI", 10, "bold")
+        ui_sm_bold = ("Segoe UI", 9, "bold")
+        mono_fnt = ("Consolas", 10)
+        mono_lg_fnt = ("Consolas", 11, "bold")
 
         self.style.configure(".", font=ui_fnt)
         self.style.configure("TLabel", font=ui_fnt)
@@ -1578,15 +1700,10 @@ class RubiksCubeApp:
             tw.configure(font=mono_fnt)
         for hdr_lbl in self.output_headers.values():
             hdr_lbl.configure(font=ui_sm_bold)
+        if hasattr(self, "trans_algs_heading"):
+            self.trans_algs_heading.configure(font=ui_hdr_fnt)
         if hasattr(self, "name_entry"):
             self.name_entry.configure(font=ui_fnt)
-
-        if hasattr(self, "side_panel_outer"):
-            w = max(300, min(520, 360 + (base_sz - 11) * 22))
-            self.side_panel_outer.configure(width=w)
-
-        if save:
-            self.save_settings()
 
     def apply_active_theme(self):
         self.apply_scheme_dict(self.get_active_scheme())
@@ -1636,7 +1753,9 @@ class RubiksCubeApp:
 
         if hasattr(self, "viewport_frame"):
             self.viewport_frame.configure(bg=border)
+            self.divider_line.configure(bg=border)
             self.main_canvas.configure(bg=panel if not is_dark else "#151722")
+            self.ref_canvas.configure(bg=bg if not is_dark else "#10121B")
         if hasattr(self, "right_canvas"):
             self.right_canvas.configure(bg=bg)
 
@@ -1663,6 +1782,8 @@ class RubiksCubeApp:
         if hasattr(self, "themed_labels"):
             for lbl in self.themed_labels:
                 lbl.configure(background=panel, foreground=fg)
+        if hasattr(self, "trans_algs_heading"):
+            self.trans_algs_heading.configure(background=panel, foreground=accent)
         if hasattr(self, "themed_panel_frames"):
             for fr in self.themed_panel_frames:
                 fr.configure(style="TPanel.TFrame")
@@ -1670,7 +1791,7 @@ class RubiksCubeApp:
             for hdr_lbl in self.output_headers.values():
                 hdr_lbl.configure(background=panel, foreground=fg)
 
-        self._apply_text_fonts(save=False)
+        self._apply_fixed_fonts()
         if hasattr(self, "main_canvas"):
             self._schedule_render()
 
@@ -1718,31 +1839,14 @@ class RubiksCubeApp:
         outputs_sub.add_command(label="Show All Outputs", command=self._show_all_outputs)
         view_menu.add_cascade(label="Show Outputs", menu=outputs_sub)
 
-        angle_sub = tk.Menu(view_menu, tearoff=0)
-        for deg, lbl in CUBE_VIEW_PRESETS:
-            angle_sub.add_radiobutton(
-                label=lbl,
-                variable=self.view_angle_choice_var,
-                value=f"{deg:.2f}",
-                command=lambda d=deg: self.set_view_angle(d, save=True),
-            )
-        angle_sub.add_separator()
-        angle_sub.add_radiobutton(
-            label="Custom Angle...",
-            variable=self.view_angle_choice_var,
-            value="custom",
-            command=self._open_custom_angle_dialog,
-        )
-        view_menu.add_cascade(label="Cube View Angle", menu=angle_sub)
-
+        view_menu.add_command(label="Cube View...", command=self._open_cube_view_dialog)
         view_menu.add_checkbutton(
             label="Controls on Left Side",
             variable=self.controls_on_left_var,
             command=self._apply_workspace_side,
         )
-
         view_menu.add_separator()
-        view_menu.add_command(label="Reset View", command=self._reset_view_only)
+        view_menu.add_command(label="Reset View (Match Original Position)", command=self._reset_view_only)
         view_menu.add_separator()
         view_menu.add_checkbutton(label="FRONT / TOP Labels", variable=self.show_labels_var, command=self._schedule_render)
         view_menu.add_checkbutton(label="Center Letters", variable=self.show_letters_var, command=self._schedule_render)
@@ -1751,9 +1855,8 @@ class RubiksCubeApp:
 
         # ORIENTATION
         orient_menu = tk.Menu(menubar, tearoff=0)
-        orient_menu.add_command(label="Default (Green Front / White Top)", command=lambda: self._set_front_top("F", "U"))
-        orient_menu.add_command(label="CFOP Last Layer (Green Front / Yellow Top)", command=lambda: self._set_front_top("F", "D"))
-        orient_menu.add_command(label="Set Selected from View", command=self._set_selected_from_view)
+        orient_menu.add_command(label="Main Cube: Green Front / White Top", command=lambda: self._snap_main_cube_to("F", "U"))
+        orient_menu.add_command(label="Main Cube: Green Front / Yellow Top", command=lambda: self._snap_main_cube_to("F", "D"))
         orient_menu.add_separator()
         orient_menu.add_command(label="Auto-Format Alg into 4-Move Lines", command=self._auto_format_4_moves)
         menubar.add_cascade(label="Orientation", menu=orient_menu)
@@ -1772,9 +1875,9 @@ class RubiksCubeApp:
 
         # HELP
         help_menu = tk.Menu(menubar, tearoff=0)
-        help_menu.add_command(label="Controls & Shortcuts", command=lambda: HelpDialog(self.root, 0, self))
+        help_menu.add_command(label="Controls & Cube View", command=lambda: HelpDialog(self.root, 0, self))
         help_menu.add_command(label="Move Notation (2x2–7x7)", command=lambda: HelpDialog(self.root, 1, self))
-        help_menu.add_command(label="Outputs, Library & csTimer", command=lambda: HelpDialog(self.root, 2, self))
+        help_menu.add_command(label="Translation, Library & csTimer", command=lambda: HelpDialog(self.root, 2, self))
         help_menu.add_separator()
         help_menu.add_command(label="About...", command=lambda: AboutDialog(self.root, self.get_active_scheme()))
         menubar.add_cascade(label="Help", menu=help_menu)
@@ -1814,17 +1917,22 @@ class RubiksCubeApp:
 
         self.viewport_frame = tk.Frame(self.viewport_pane, bd=1, relief=tk.SOLID)
         self.viewport_frame.pack(fill=tk.BOTH, expand=True)
+        self.viewport_frame.bind("<Configure>", lambda _e: (self._layout_viewports(), self._schedule_render()))
 
         self.main_canvas = tk.Canvas(self.viewport_frame, highlightthickness=0)
-        self.main_canvas.pack(fill=tk.BOTH, expand=True)
+        self.divider_line = tk.Frame(self.viewport_frame, width=2)
+        self.ref_canvas = tk.Canvas(self.viewport_frame, highlightthickness=0)
+
         self.main_canvas.bind("<Configure>", lambda _e: self._schedule_render())
+        self.ref_canvas.bind("<Configure>", lambda _e: self._schedule_render())
+
         self.main_canvas.bind("<ButtonPress-1>", self._on_left_press)
         self.main_canvas.bind("<B1-Motion>", self._on_mouse_drag)
         self.main_canvas.bind("<ButtonRelease-1>", self._on_mouse_release)
 
         ttk.Label(
             self.viewport_pane,
-            text="Mouse (1 axis, snaps to nearest face on release): Left/Right = Y Spin  |  Left-Half Up/Down = X Tilt  |  Right-Half Up/Down = Z Roll",
+            text="Main Cube (1 axis, snaps to nearest face on release): Left/Right = Y Spin  |  Left-Half Up/Down = X Tilt  |  Right-Half Up/Down = Z Roll",
             font=("TkDefaultFont", 9),
         ).pack(anchor="w", pady=(4, 5))
 
@@ -1841,7 +1949,7 @@ class RubiksCubeApp:
 
         self.play_source_combo = ttk.Combobox(
             src_row, textvariable=self.play_source_var,
-            values=[lbl for lbl, _ in PLAY_SOURCES], state="readonly", width=25,
+            values=[lbl for lbl, _ in PLAY_SOURCES], state="readonly", width=28,
         )
         self.play_source_combo.pack(side=tk.LEFT, padx=(6, 6))
         self.play_source_combo.bind("<<ComboboxSelected>>", self._on_play_source_changed)
@@ -1854,7 +1962,7 @@ class RubiksCubeApp:
         self.themed_labels.append(l_st)
 
         self.token_text = tk.Text(
-            self.play_box, height=2, wrap=tk.WORD, font=("Consolas", 12, "bold"),
+            self.play_box, height=2, wrap=tk.WORD, font=("Consolas", 11, "bold"),
             relief=tk.SOLID, bd=1, padx=6, pady=4, cursor="arrow",
         )
         self.token_text.pack(fill=tk.X, pady=(0, 6))
@@ -1898,8 +2006,8 @@ class RubiksCubeApp:
         self.right_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         right_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # 1. Puzzle
-        puz_box = ttk.LabelFrame(right, text="1. Puzzle", padding=6)
+        # Puzzle
+        puz_box = ttk.LabelFrame(right, text="Puzzle", padding=6)
         puz_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
 
         puz_row = ttk.Frame(puz_box)
@@ -1919,53 +2027,49 @@ class RubiksCubeApp:
         ttk.Checkbutton(chk_row, text="FRONT / TOP Labels", variable=self.show_labels_var, command=self._schedule_render).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Checkbutton(chk_row, text="Center Letters", variable=self.show_letters_var, command=self._schedule_render).pack(side=tk.LEFT)
 
-        # 2. Reference (Front & Top dropdowns -> orientates mini-cube & main cube)
-        ref_box = ttk.LabelFrame(right, text="2. Reference", padding=6)
-        ref_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
+        # Original Position (Only affects Reference Cube + translation calculations)
+        orig_box = ttk.LabelFrame(right, text="Original Position", padding=6)
+        orig_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
 
         face_choices = [f"{k} — {FACE_DEFS[k]['name']}" for k in FACE_ORDER]
-        l_f = ttk.Label(ref_box, text="Front:")
+        l_f = ttk.Label(orig_box, text="Front:")
         l_f.grid(row=0, column=0, sticky="w")
         self.themed_labels.append(l_f)
-        self.front_combo = ttk.Combobox(ref_box, values=face_choices, state="readonly", width=18)
-        self.front_combo.current(0)
-        self.front_combo.grid(row=0, column=1, sticky="ew", padx=(6, 0))
-        self.front_combo.bind("<<ComboboxSelected>>", self._on_front_selected)
+        self.orig_front_combo = ttk.Combobox(orig_box, values=face_choices, state="readonly", width=18)
+        self.orig_front_combo.current(0)
+        self.orig_front_combo.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.orig_front_combo.bind("<<ComboboxSelected>>", self._on_orig_front_selected)
 
-        l_t = ttk.Label(ref_box, text="Top:")
+        l_t = ttk.Label(orig_box, text="Top:")
         l_t.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.themed_labels.append(l_t)
-        self.top_combo = ttk.Combobox(ref_box, state="readonly", width=18)
-        self.top_combo.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
-        self.top_combo.bind("<<ComboboxSelected>>", self._on_top_selected)
-        ref_box.columnconfigure(1, weight=1)
+        self.orig_top_combo = ttk.Combobox(orig_box, state="readonly", width=18)
+        self.orig_top_combo.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(4, 0))
+        self.orig_top_combo.bind("<<ComboboxSelected>>", self._on_orig_top_selected)
+        orig_box.columnconfigure(1, weight=1)
 
-        # 3. vs Start (Rotation, Mapping, Current View Facing + Set Selected from View)
-        rel_box = ttk.LabelFrame(right, text="3. vs Start (F=Green, U=White)", padding=6)
-        rel_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
+        # Translated Position (Driven by Main Cube face lock)
+        trans_box = ttk.LabelFrame(right, text="Translated Position", padding=6)
+        trans_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
 
-        lr1 = ttk.Label(rel_box, text="Rotation:")
+        lr1 = ttk.Label(trans_box, text="Rotation:")
         lr1.grid(row=0, column=0, sticky="w")
-        lr2 = ttk.Label(rel_box, textvariable=self.rot_seq_var)
+        lr2 = ttk.Label(trans_box, textvariable=self.rot_seq_var)
         lr2.grid(row=0, column=1, sticky="w", padx=(6, 0))
-        lr3 = ttk.Label(rel_box, text="Mapping:")
+        lr3 = ttk.Label(trans_box, text="Mapping:")
         lr3.grid(row=1, column=0, sticky="w", pady=(3, 0))
-        lr4 = ttk.Label(rel_box, textvariable=self.face_map_var, wraplength=250)
+        lr4 = ttk.Label(trans_box, textvariable=self.face_map_var, wraplength=240)
         lr4.grid(row=1, column=1, sticky="w", padx=(6, 0), pady=(3, 0))
 
-        l_cvf = ttk.Label(rel_box, text="Current View:")
+        l_cvf = ttk.Label(trans_box, text="Current View:")
         l_cvf.grid(row=2, column=0, sticky="w", pady=(6, 0))
-        l_vfv = ttk.Label(rel_box, textvariable=self.view_facing_var, wraplength=250)
+        l_vfv = ttk.Label(trans_box, textvariable=self.view_facing_var, wraplength=240)
         l_vfv.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
         self.themed_labels.extend([lr1, lr2, lr3, lr4, l_cvf, l_vfv])
+        trans_box.columnconfigure(1, weight=1)
 
-        ttk.Button(rel_box, text="Set Selected from View", command=self._set_selected_from_view).grid(
-            row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0),
-        )
-        rel_box.columnconfigure(1, weight=1)
-
-        # 4. Algorithm Library & Outputs
-        self.alg_box = ttk.LabelFrame(right, text="4. Algorithms & Outputs", padding=6)
+        # Original Algorithm + Translated Algorithms
+        self.alg_box = ttk.LabelFrame(right, text="Original Algorithm", padding=6)
         self.alg_box.pack(fill=tk.BOTH, expand=True, padx=(0, 3))
 
         self.alg_menubtn = ttk.Menubutton(self.alg_box, textvariable=self.alg_menu_btn_var)
@@ -2007,8 +2111,11 @@ class RubiksCubeApp:
         self.warn_lbl = ttk.Label(self.alg_box, textvariable=self.parse_warn_var, foreground="#DC2626", wraplength=310)
         self.themed_labels.append(self.status_lbl)
 
+        self.trans_algs_heading = ttk.Label(self.alg_box, text="Translated Algorithms")
+        self.trans_algs_heading.pack(anchor="w", pady=(8, 2))
+
         self.outputs_container = ttk.Frame(self.alg_box)
-        self.outputs_container.pack(fill=tk.X, pady=(2, 0))
+        self.outputs_container.pack(fill=tk.X)
         self.themed_panel_frames.append(self.outputs_container)
 
         for key, label in OUTPUT_META:
@@ -2044,7 +2151,24 @@ class RubiksCubeApp:
             self.viewport_pane.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
             self.side_panel_outer.pack(side=tk.RIGHT, fill=tk.Y)
         self.save_settings()
-        self.root.after(20, self._schedule_render)
+        self.root.after(20, lambda: (self._layout_viewports(), self._schedule_render()))
+
+    def _layout_viewports(self):
+        pct = max(0, min(100, int(self.ref_split_pct)))
+        if pct <= 0:
+            self.ref_canvas.place_forget()
+            self.divider_line.place_forget()
+            self.main_canvas.place(relx=0.0, rely=0.0, relwidth=1.0, relheight=1.0)
+        elif pct >= 100:
+            self.main_canvas.place_forget()
+            self.divider_line.place_forget()
+            self.ref_canvas.place(relx=0.0, rely=0.0, relwidth=1.0, relheight=1.0)
+        else:
+            main_r = (100 - pct) / 100.0
+            ref_r = pct / 100.0
+            self.main_canvas.place(relx=0.0, rely=0.0, relwidth=main_r, relheight=1.0)
+            self.divider_line.place(relx=main_r, rely=0.0, width=2, relheight=1.0)
+            self.ref_canvas.place(relx=main_r, rely=0.0, relwidth=ref_r, relheight=1.0)
 
     def _build_collapsible_output(self, parent, key, label):
         fr = ttk.Frame(parent)
@@ -2105,7 +2229,7 @@ class RubiksCubeApp:
         want_status = bool(self.save_status_var.get().strip())
         if want_status != self._status_packed:
             if want_status:
-                self.status_lbl.pack(anchor="w", before=self.outputs_container, pady=(2, 0))
+                self.status_lbl.pack(anchor="w", before=self.trans_algs_heading, pady=(2, 0))
             else:
                 self.status_lbl.pack_forget()
             self._status_packed = want_status
@@ -2113,7 +2237,7 @@ class RubiksCubeApp:
         want_warn = bool(self.parse_warn_var.get().strip())
         if want_warn != self._warn_packed:
             if want_warn:
-                self.warn_lbl.pack(anchor="w", before=self.outputs_container, pady=(1, 0))
+                self.warn_lbl.pack(anchor="w", before=self.trans_algs_heading, pady=(1, 0))
             else:
                 self.warn_lbl.pack_forget()
             self._warn_packed = want_warn
@@ -2366,10 +2490,8 @@ class RubiksCubeApp:
     def _open_preferences(self):
         PreferencesDialog(self.root, self)
 
-    def _open_custom_angle_dialog(self):
-        dlg = CustomAngleDialog(self.root, self)
-        self.wait_window(dlg)
-        self.view_angle_choice_var.set(self._angle_choice_tag(float(self.settings.get("view_angle_deg", 45.0))))
+    def _open_cube_view_dialog(self):
+        CubeViewDialog(self.root, self)
 
     def _import_algs_dialog(self):
         path = filedialog.askopenfilename(
@@ -2493,6 +2615,7 @@ class RubiksCubeApp:
         self._pause_playback(snap_anim=True)
         n = int(self.puzzle_var.get()[0])
         self.nxn_cube.set_size(n)
+        self.ref_cube.set_size(n)
         self._update_outputs(reset_cube=True)
         self._render_cubes()
         self.save_settings()
@@ -2536,118 +2659,114 @@ class RubiksCubeApp:
         self._update_outputs()
 
     # --------------------------------------------------------------------------
-    # Cube View Angle, Orientation & Outputs
+    # Cube View Settings, Original Position & Translated Position
     # --------------------------------------------------------------------------
 
-    def _angle_choice_tag(self, deg):
-        for p_deg, _ in CUBE_VIEW_PRESETS:
-            if abs(deg - p_deg) < 0.05:
-                return f"{p_deg:.2f}"
-        return "custom"
+    def preview_cube_view(self, projection=DEFAULT_PROJECTION, elev_deg=None, yaw_deg=None,
+                          view_angle_deg=None, view_yaw_deg=None,
+                          ref_split_pct=DEFAULT_REF_SPLIT, zoom_pct=DEFAULT_ZOOM_PCT):
+        elev = float(elev_deg if elev_deg is not None else (view_angle_deg if view_angle_deg is not None else DEFAULT_VIEW_ELEV))
+        yaw = float(yaw_deg if yaw_deg is not None else (view_yaw_deg if view_yaw_deg is not None else DEFAULT_VIEW_YAW))
+        self.projection = projection if projection in ("iso", "persp") else DEFAULT_PROJECTION
+        self.view_elev_deg = elev
+        self.view_yaw_deg = yaw
+        self.ref_split_pct = max(0, min(100, int(ref_split_pct)))
+        self.zoom_pct = max(-25, min(25, int(zoom_pct)))
 
-    def preview_view_angle(self, deg):
-        self.view_angle_deg = float(deg)
-        self.iso_base_mat = build_iso_base_matrix(self.view_angle_deg)
-        self.iso_front_dir = mat_vec(self.iso_base_mat, (0.0, 0.0, 1.0))
-        self.iso_top_dir = mat_vec(self.iso_base_mat, (0.0, 1.0, 0.0))
-        self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
-        self._mini_ref_key = None
+        self.view_base_mat = build_view_base_matrix(self.view_elev_deg, self.view_yaw_deg)
+        self.view_front_dir = mat_vec(self.view_base_mat, (0.0, 0.0, 1.0))
+        self.view_top_dir = mat_vec(self.view_base_mat, (0.0, 1.0, 0.0))
+        self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
+        self._layout_viewports()
         self._render_cubes()
 
-    def set_view_angle(self, deg, save=True):
-        deg = round(float(deg), 2)
-        self.settings["view_angle_deg"] = deg
-        self.view_angle_choice_var.set(self._angle_choice_tag(deg))
-        self.preview_view_angle(deg)
+    def apply_cube_view(self, projection, elev_deg, yaw_deg, ref_split_pct, zoom_pct, save=True):
+        self.settings["projection"] = projection
+        self.settings["view_angle_deg"] = round(float(elev_deg), 2)
+        self.settings["view_yaw_deg"] = round(float(yaw_deg), 2)
+        self.settings["ref_split_pct"] = max(0, min(100, int(ref_split_pct)))
+        self.settings["zoom_pct"] = max(-25, min(25, int(zoom_pct)))
+        self.preview_cube_view(
+            projection=projection,
+            elev_deg=elev_deg,
+            yaw_deg=yaw_deg,
+            ref_split_pct=ref_split_pct,
+            zoom_pct=zoom_pct,
+        )
         if save:
             self.save_settings()
 
-    def _flat_matrix_for(self, front_face, top_face):
-        v_F = FACE_DEFS[front_face]["normal"]
-        v_U = FACE_DEFS[top_face]["normal"]
-        v_R = vec_cross(v_U, v_F)
-        return [list(v_R), list(v_U), list(v_F)]
-
-    def _update_top_options(self):
-        front = self.front_var.get()
+    def _update_orig_top_options(self):
+        front = self.orig_front_var.get()
         v_F = FACE_DEFS[front]["normal"]
         valid_tops = [f for f in FACE_ORDER if vec_dot(FACE_DEFS[f]["normal"], v_F) == 0]
         choices = [f"{f} — {FACE_DEFS[f]['name']}" for f in valid_tops]
-        self.top_combo["values"] = choices
-        cur = self.top_var.get()
+        self.orig_top_combo["values"] = choices
+        cur = self.orig_top_var.get()
         if cur not in valid_tops:
             cur = valid_tops[0]
-            self.top_var.set(cur)
-        self.top_combo.current(valid_tops.index(cur))
+            self.orig_top_var.set(cur)
+        self.orig_top_combo.current(valid_tops.index(cur))
 
-    def _on_front_selected(self, _e=None):
-        self.front_var.set(self.front_combo.get()[0])
-        self._update_top_options()
-        self._update_outputs()
-        self._snap_iso_to_selected()
+    def _on_orig_front_selected(self, _e=None):
+        self.orig_front_var.set(self.orig_front_combo.get()[0])
+        self._update_orig_top_options()
+        self._update_outputs(reset_cube=False)
+        self._render_cubes()
 
-    def _on_top_selected(self, _e=None):
-        self.top_var.set(self.top_combo.get()[0])
-        self._update_outputs()
-        self._snap_iso_to_selected()
+    def _on_orig_top_selected(self, _e=None):
+        self.orig_top_var.set(self.orig_top_combo.get()[0])
+        self._update_outputs(reset_cube=False)
+        self._render_cubes()
 
-    def _set_front_top(self, f, t):
-        self.front_var.set(f)
-        self.front_combo.current(FACE_ORDER.index(f))
-        self.top_var.set(t)
-        self._update_top_options()
-        self._update_outputs()
-        self._snap_iso_to_selected()
-
-    def _snap_iso_to_selected(self):
+    def _snap_main_cube_to(self, f, t):
         self._cancel_cube_snap_anim()
-        self.cube_orient_mat = self._flat_matrix_for(self.front_var.get(), self.top_var.get())
-        self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
+        self.cube_orient_mat = flat_matrix_for(f, t)
+        self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
+        self._update_outputs(reset_cube=False)
         self._render_cubes()
 
     def _reset_view_only(self):
-        self._snap_iso_to_selected()
+        self._snap_main_cube_to(self.orig_front_var.get(), self.orig_top_var.get())
 
     def _detect_view_faces(self):
         best_front = max(
             FACE_ORDER,
-            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), self.iso_front_dir),
+            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), self.view_front_dir),
         )
         v_F = FACE_DEFS[best_front]["normal"]
         ortho = [f for f in FACE_ORDER if vec_dot(FACE_DEFS[f]["normal"], v_F) == 0]
         best_top = max(
             ortho,
-            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), self.iso_top_dir),
+            key=lambda f: vec_dot(mat_vec(self.rot_matrix, FACE_DEFS[f]["normal"]), self.view_top_dir),
         )
         return best_front, best_top
 
-    def _set_selected_from_view(self):
-        vf, vt = self._detect_view_faces()
-        self.front_var.set(vf)
-        self.front_combo.current(FACE_ORDER.index(vf))
-        self.top_var.set(vt)
-        self._update_top_options()
-        self._update_outputs()
+    def _on_main_cube_face_locked(self):
+        self._update_outputs(reset_cube=False)
         self._render_cubes()
 
     def _update_outputs(self, reset_cube=True):
-        front = self.front_var.get()
-        top = self.top_var.get()
+        orig_f = self.orig_front_var.get()
+        orig_t = self.orig_top_var.get()
+        trans_f, trans_t = self._detect_view_faces()
         puzzle = self.puzzle_var.get()
 
-        rot_seq = ORIENTATION_TABLE[(front, top)]
+        rot_seq = relative_orientation_seq(orig_f, orig_t, trans_f, trans_t)
         self.rot_seq_var.set(" ".join(rot_seq) if rot_seq else "Start (0°)")
 
-        new_slots = orientation_basis(front, top)
-        vec_to_new = {nv: nf for nf, nv in new_slots.items()}
-        mappings = [f"{orig_f}→{vec_to_new[FACE_DEFS[orig_f]['normal']]}" for orig_f in FACE_ORDER]
+        orig_slots = orientation_basis(orig_f, orig_t)
+        trans_slots = orientation_basis(trans_f, trans_t)
+        vec_to_trans = {nv: nf for nf, nv in trans_slots.items()}
+        mappings = [f"{of}→{vec_to_trans[orig_slots[of]]}" for of in FACE_ORDER]
         self.face_map_var.set("  ".join(mappings))
+        self.view_facing_var.set(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
 
         lines_tokens, invalid = parse_algorithm_multiline(self._get_alg_input_text(), puzzle=puzzle)
         self.parse_warn_var.set(f"Ignored ({puzzle}): {' '.join(invalid)}" if invalid else "")
         self._update_dynamic_status_labels()
 
-        reoriented_lines = [reorient_tokens(toks, front, top) for toks in lines_tokens]
+        reoriented_lines = [reorient_tokens_between(toks, orig_f, orig_t, trans_f, trans_t) for toks in lines_tokens]
         mirror_sel_lines = [mirror_left_right_tokens(toks) for toks in reoriented_lines]
         mirror_orig_lines = [mirror_left_right_tokens(toks) for toks in lines_tokens]
         rev_order_lines = reverse_order_lines(lines_tokens)
@@ -2656,20 +2775,20 @@ class RubiksCubeApp:
         flatten = lambda lns: [tok for toks in lns for tok in toks]
 
         self._computed_tokens = {
-            "orig": (flatten(lines_tokens), ("F", "U")),
-            "reoriented": (flatten(reoriented_lines), (front, top)),
-            "mirror_sel": (flatten(mirror_sel_lines), (front, top)),
-            "mirror_orig": (flatten(mirror_orig_lines), ("F", "U")),
-            "rev_order": (flatten(rev_order_lines), ("F", "U")),
-            "undo": (flatten(undo_lines), ("F", "U")),
+            "orig":        (flatten(lines_tokens),      (orig_f, orig_t)),
+            "reoriented":  (flatten(reoriented_lines),  (trans_f, trans_t)),
+            "mirror_sel":  (flatten(mirror_sel_lines),  (trans_f, trans_t)),
+            "mirror_orig": (flatten(mirror_orig_lines), (orig_f, orig_t)),
+            "rev_order":   (flatten(rev_order_lines),   (orig_f, orig_t)),
+            "undo":        (flatten(undo_lines),        (orig_f, orig_t)),
         }
 
         outputs_text = {
-            "reoriented": format_multiline(reoriented_lines),
-            "mirror_sel": format_multiline(mirror_sel_lines),
+            "reoriented":  format_multiline(reoriented_lines),
+            "mirror_sel":  format_multiline(mirror_sel_lines),
             "mirror_orig": format_multiline(mirror_orig_lines),
-            "rev_order": format_multiline(rev_order_lines),
-            "undo": format_multiline(undo_lines),
+            "rev_order":   format_multiline(rev_order_lines),
+            "undo":        format_multiline(undo_lines),
         }
         for k, val in outputs_text.items():
             w = self.output_widgets[k]
@@ -2855,7 +2974,7 @@ class RubiksCubeApp:
         self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # Continuous 1-Axis Isometric Mouse Drag + Smooth Snap-on-Release
+    # Continuous 1-Axis Mouse Drag + Smooth Snap-on-Release (Auto-Translates)
     # --------------------------------------------------------------------------
 
     def _on_left_press(self, event):
@@ -2895,7 +3014,7 @@ class RubiksCubeApp:
 
         rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[self.drag_axis]
         self.rot_matrix = orthonormalize_matrix(
-            mat_mul(self.iso_base_mat, mat_mul(rot_fn(self.drag_angle), self.cube_orient_mat))
+            mat_mul(self.view_base_mat, mat_mul(rot_fn(self.drag_angle), self.cube_orient_mat))
         )
         self._render_cubes()
 
@@ -2918,15 +3037,16 @@ class RubiksCubeApp:
             self.cube_anim_state = None
             rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[st["axis"]]
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
-            self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
+            self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
+            self._on_main_cube_face_locked()
 
     def _start_snap_release_anim(self, axis_key, start_angle, target_angle):
         anim_mode = self.settings.get("anim_mode", "smooth")
         rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[axis_key]
         if anim_mode == "instant" or abs(target_angle - start_angle) < 1e-4:
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(target_angle), self.cube_orient_mat))
-            self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
-            self._render_cubes()
+            self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
+            self._on_main_cube_face_locked()
             return
 
         self.cube_anim_state = {
@@ -2949,7 +3069,7 @@ class RubiksCubeApp:
         eased = t * t * (3.0 - 2.0 * t)
         ang = st["start_angle"] + (st["target"] - st["start_angle"]) * eased
         rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[st["axis"]]
-        self.rot_matrix = orthonormalize_matrix(mat_mul(self.iso_base_mat, mat_mul(rot_fn(ang), st["start_mat"])))
+        self.rot_matrix = orthonormalize_matrix(mat_mul(self.view_base_mat, mat_mul(rot_fn(ang), st["start_mat"])))
         self._render_cubes()
 
         if t < 1.0:
@@ -2958,11 +3078,11 @@ class RubiksCubeApp:
             self.cube_anim_after_id = None
             self.cube_anim_state = None
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
-            self.rot_matrix = mat_mul(self.iso_base_mat, self.cube_orient_mat)
-            self._render_cubes()
+            self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
+            self._on_main_cube_face_locked()
 
     # --------------------------------------------------------------------------
-    # Isometric Orthographic Rendering & Static Upper-Right Mini-Cube
+    # Isometric & True Perspective Rendering (Main Cube + Reference Cube)
     # --------------------------------------------------------------------------
 
     def _schedule_render(self):
@@ -2974,28 +3094,52 @@ class RubiksCubeApp:
         self._render_pending = False
         self._render_cubes()
 
-    def _project_iso(self, pt3, cx, cy, scale):
+    def _project_pt(self, pt3, cx, cy, scale):
+        if self.projection == "persp":
+            cam_dist = 8.5
+            persp = cam_dist / (cam_dist - pt3[2])
+            return cx + pt3[0] * scale * persp, cy - pt3[1] * scale * persp
         return cx + pt3[0] * scale, cy - pt3[1] * scale
 
     def _render_cubes(self):
         self._render_pending = False
-        vf, vt = self._detect_view_faces()
-        self.view_facing_var.set(f"Front: {FACE_DEFS[vf]['name']}  |  Top: {FACE_DEFS[vt]['name']}")
+        trans_f, trans_t = self._detect_view_faces()
+        self.view_facing_var.set(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
 
-        canvas = self.main_canvas
+        pct = self.ref_split_pct
+        if pct < 100:
+            title = "Main Cube" if pct > 0 else None
+            self._render_viewport(
+                self.main_canvas, self.nxn_cube, self.rot_matrix,
+                trans_f, trans_t, animate_moves=True, title=title,
+            )
+        if pct > 0:
+            orig_f = self.orig_front_var.get()
+            orig_t = self.orig_top_var.get()
+            ref_mat = mat_mul(self.view_base_mat, flat_matrix_for(orig_f, orig_t))
+            self._render_viewport(
+                self.ref_canvas, self.ref_cube, ref_mat,
+                orig_f, orig_t, animate_moves=False, title="Reference Cube",
+            )
+
+    def _render_viewport(self, canvas, cube_state, rot_mat, front_face, top_face, animate_moves=True, title=None):
         w = canvas.winfo_width()
         h = canvas.winfo_height()
         if w < 24 or h < 24:
             return
 
         cx, cy = w / 2.0, h / 2.0
-        scale = min(w, h) * 0.26
+        zoom_mult = 1.0 + self.zoom_pct / 100.0
+        base_factor = 0.28 if self.projection == "iso" else 0.25
+        scale = min(w, h) * base_factor * zoom_mult
 
-        draw_items = self._collect_nxn_faces(self.rot_matrix, cx, cy, scale)
+        draw_items = self._collect_nxn_faces(
+            cube_state, rot_mat, cx, cy, scale, front_face, top_face, animate_moves=animate_moves,
+        )
         draw_items.sort(key=lambda it: it[0])
 
         canvas.delete("all")
-        letter_size = max(8, int(scale * 0.088))
+        letter_size = max(7, int(scale * 0.088))
         letters_to_draw = []
         show_letters = self.show_letters_var.get()
 
@@ -3012,133 +3156,33 @@ class RubiksCubeApp:
             self._draw_shadow_text(canvas, lx, ly, letter, font=("Segoe UI", letter_size, "bold"))
 
         if self.show_labels_var.get():
-            sel_front = self.front_var.get()
-            sel_top = self.top_var.get()
-            v_F = FACE_DEFS[sel_front]["normal"]
-            v_U = FACE_DEFS[sel_top]["normal"]
-            badge_sz = max(10, min(18, int(scale * 0.105)))
+            v_F = FACE_DEFS[front_face]["normal"]
+            v_U = FACE_DEFS[top_face]["normal"]
+            badge_sz = max(8, min(18, int(scale * 0.105)))
+            cam_pos = (0.0, 0.0, 8.5)
 
             for f_norm, text_lbl, accent in ((v_F, "FRONT", "#FFFFFF"), (v_U, "TOP", "#00F5D4")):
-                fn_cam = mat_vec(self.rot_matrix, f_norm)
-                if fn_cam[2] > 0.16:
-                    bx, by = self._project_iso(mat_vec(self.rot_matrix, vec_scale(f_norm, 1.04)), cx, cy, scale)
+                fn_cam = mat_vec(rot_mat, f_norm)
+                if self.projection == "persp":
+                    to_cam = (cam_pos[0] - fn_cam[0], cam_pos[1] - fn_cam[1], cam_pos[2] - fn_cam[2])
+                    visible = vec_dot(fn_cam, to_cam) > 0.18
+                else:
+                    visible = fn_cam[2] > 0.16
+                if visible:
+                    bx, by = self._project_pt(mat_vec(rot_mat, vec_scale(f_norm, 1.04)), cx, cy, scale)
                     self._draw_face_badge(canvas, bx, by, text_lbl, ("Segoe UI", badge_sz, "bold"), fg=accent, border=accent)
 
-        self._draw_static_mini_reference_cube(canvas, w, h)
+        if title:
+            canvas.create_text(10, 8, text=title, anchor="nw", font=("Segoe UI", 9, "bold"), fill="#9399B2")
 
-    def _ensure_mini_ref_faces(self):
-        n = self.nxn_cube.n
-        front = self.front_var.get()
-        top = self.top_var.get()
-        ang_key = round(self.view_angle_deg, 2)
-        key = (n, front, top, ang_key)
-        if key == self._mini_ref_key:
-            return
-
-        self._mini_ref_key = key
-        ref_mat = mat_mul(self.iso_base_mat, self._flat_matrix_for(front, top))
-
-        visible_faces = []
-        for fkey in FACE_ORDER:
-            norm = FACE_DEFS[fkey]["normal"]
-            n_cam = mat_vec(ref_mat, norm)
-            if n_cam[2] > 1e-4:
-                badge = "F" if fkey == front else ("T" if fkey == top else None)
-                visible_faces.append((n_cam[2], fkey, norm, n_cam, badge))
-        visible_faces.sort(key=lambda item: item[0])
-
-        unit = 2.0 / n
-        back_quads = []
-        polys = []
-
-        for _, fkey, norm, n_cam, badge in visible_faces:
-            u_vec, v_vec = CUBIE_BASIS[norm]
-            u_cam = mat_vec(ref_mat, u_vec)
-            v_cam = mat_vec(ref_mat, v_vec)
-            col_hex = FACE_DEFS[fkey]["color"]
-
-            quad = [
-                (
-                    n_cam[0] + u_cam[0] * su + v_cam[0] * sv,
-                    n_cam[1] + u_cam[1] * su + v_cam[1] * sv,
-                )
-                for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
-            ]
-            back_quads.append(quad)
-
-            for row in range(n):
-                for col in range(n):
-                    uc = -1.0 + (col + 0.5) * unit
-                    vc = 1.0 - (row + 0.5) * unit
-                    sh = unit * 0.43
-                    center3 = (
-                        n_cam[0] + u_cam[0] * uc + v_cam[0] * vc,
-                        n_cam[1] + u_cam[1] * uc + v_cam[1] * vc,
-                        n_cam[2] + u_cam[2] * uc + v_cam[2] * vc,
-                    )
-                    pts3 = [
-                        (
-                            center3[0] + u_cam[0] * (su * sh) + v_cam[0] * (sv * sh),
-                            center3[1] + u_cam[1] * (su * sh) + v_cam[1] * (sv * sh),
-                        )
-                        for su, sv in ((-1, 1), (-1, -1), (1, -1), (1, 1))
-                    ]
-                    polys.append((col_hex, pts3))
-
-            if badge and n_cam[2] > 0.16:
-                polys.append(("__BADGE__", badge, (n_cam[0] * 1.02, n_cam[1] * 1.02)))
-
-        self._mini_ref_faces = (back_quads, polys)
-
-    def _draw_static_mini_reference_cube(self, canvas, w, h):
-        if w < 220 or h < 220:
-            return
-        self._ensure_mini_ref_faces()
-        back_quads, polys = self._mini_ref_faces
-
-        sc = self.get_active_scheme()
-        mx = w - 68
-        my = 72
-        m_scale = 30.0
-
-        canvas.create_rectangle(
-            mx - 54, my - 58, mx + 54, my + 58,
-            fill=sc["panel"], outline=sc["border"], width=1,
-        )
-        canvas.create_text(
-            mx, my - 48,
-            text=f"REF ({self.nxn_cube.n}x{self.nxn_cube.n})",
-            font=("Segoe UI", 8, "bold"),
-            fill=sc["accent"],
-        )
-
-        for quad in back_quads:
-            pts = [c for x, y in quad for c in (mx + x * m_scale, my - y * m_scale)]
-            canvas.create_polygon(pts, fill="#11111B", outline="#000000", width=1)
-
-        for item in polys:
-            if item[0] == "__BADGE__":
-                _, badge, (bx, by) = item
-                px, py = mx + bx * m_scale, my - by * m_scale
-                self._draw_shadow_text(canvas, px, py, badge, font=("Segoe UI", 9, "bold"), fill="#FFFFFF")
-            else:
-                col_hex, pts3 = item
-                pts = [c for x, y in pts3 for c in (mx + x * m_scale, my - y * m_scale)]
-                canvas.create_polygon(pts, fill=col_hex, outline="#181926", width=1)
-
-        canvas.create_text(
-            mx, my + 49,
-            text=f"F:{self.front_var.get()}  T:{self.top_var.get()}",
-            font=("Consolas", 8, "bold"),
-            fill=sc["fg"],
-        )
-
-    def _collect_nxn_faces(self, rot_mat, cx, cy, scale):
-        n = self.nxn_cube.n
+    def _collect_nxn_faces(self, cube_state, rot_mat, cx, cy, scale, front_face, top_face, animate_moves=True):
+        n = cube_state.n
         half_cubie = 1.0 / n
         unit_step = 1.0 / n
-        anim = self.anim_state
+        anim = self.anim_state if animate_moves else None
         stickers_only = anim is None
+        is_persp = self.projection == "persp"
+        cam_pos = (0.0, 0.0, 8.5)
 
         rot_basis = {
             norm: (
@@ -3149,12 +3193,12 @@ class RubiksCubeApp:
             for norm, (u_vec, v_vec) in CUBIE_BASIS.items()
         }
 
-        v_F = FACE_DEFS[self.front_var.get()]["normal"]
-        v_U = FACE_DEFS[self.top_var.get()]["normal"]
+        v_F = FACE_DEFS[front_face]["normal"]
+        v_U = FACE_DEFS[top_face]["normal"]
         labels_on = self.show_labels_var.get()
 
         draw_items = []
-        for cubie in self.nxn_cube.cubies:
+        for cubie in cube_state.cubies:
             ix, iy, iz = cubie["pos"]
             center = (ix * unit_step, iy * unit_step, iz * unit_step)
             is_moving = anim is not None and anim["pred"](cubie["pos"])
@@ -3181,20 +3225,28 @@ class RubiksCubeApp:
                 else:
                     fn_cam, fu_cam, fv_cam = rot_basis[norm]
 
-                if fn_cam[2] <= 0.0:
-                    continue
-
                 fc_cam = (
                     c_cam[0] + fn_cam[0] * half_cubie,
                     c_cam[1] + fn_cam[1] * half_cubie,
                     c_cam[2] + fn_cam[2] * half_cubie,
                 )
 
+                if is_persp:
+                    to_cam = (cam_pos[0] - fc_cam[0], cam_pos[1] - fc_cam[1], cam_pos[2] - fc_cam[2])
+                    if vec_dot(fn_cam, to_cam) <= 0:
+                        continue
+                    depth_key = -(to_cam[0] ** 2 + to_cam[1] ** 2 + to_cam[2] ** 2)
+                else:
+                    if fn_cam[2] <= 0.0:
+                        continue
+                    depth_key = fc_cam[2]
+
                 base_pts = [
-                    self._project_iso(
+                    self._project_pt(
                         (
                             fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
                             fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
+                            fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
                         ),
                         cx, cy, scale,
                     )
@@ -3210,10 +3262,11 @@ class RubiksCubeApp:
                         fc_cam[2] + fn_cam[2] * 0.002,
                     )
                     s_pts = [
-                        self._project_iso(
+                        self._project_pt(
                             (
                                 sc_cam[0] + fu_cam[0] * (su * s_half) + fv_cam[0] * (sv * s_half),
                                 sc_cam[1] + fu_cam[1] * (su * s_half) + fv_cam[1] * (sv * s_half),
+                                sc_cam[2] + fu_cam[2] * (su * s_half) + fv_cam[2] * (sv * s_half),
                             ),
                             cx, cy, scale,
                         )
@@ -3234,11 +3287,11 @@ class RubiksCubeApp:
                                     rot_mat,
                                     vec_add(vec_add(c_pos, vec_scale(norm, half_cubie + 0.002)), vec_scale(v_F, -0.58)),
                                 )
-                        lpos = self._project_iso(lpos_cam, cx, cy, scale)
+                        lpos = self._project_pt(lpos_cam, cx, cy, scale)
 
                     sticker = (s_pts, st["color"], st["letter"], lpos)
 
-                draw_items.append((fc_cam[2], base_pts, sticker))
+                draw_items.append((depth_key, base_pts, sticker))
         return draw_items
 
     def _draw_face_badge(self, canvas, x, y, text, font, fg="#FFFFFF", border="#FFFFFF"):
