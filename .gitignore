@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller build output (attach .exe files to GitHub Releases instead)
+build/
+dist/
+*.spec
+*.exe
+
+# Personal settings, logs and snapshots
+.rubiks_cube_tool_settings.json
+*.corrupt-*
+rubiks_cube_*_snapshot*.png
