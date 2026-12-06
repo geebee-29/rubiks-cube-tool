@@ -1,4 +1,4 @@
-# cube_data.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.1)
+# cube_data.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.2)
 # Section 1: Static Data, Constants, 15 UI Themes, 629+ Verified Algorithms, Help Text.
 # Pure Python — zero Qt imports.
 
@@ -11,7 +11,7 @@ import re
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "8.1"
+APP_VERSION = "8.2"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -787,22 +787,11 @@ Each left-click drag on the Main Cube locks onto a single axis (X, Y, or Z), tur
 • Drag Up / Down on the RIGHT half -> Rotates around Z-axis (clockwise / counter-clockwise roll).
 
 VIEW & WORKSPACE LAYOUT
-• Drag the vertical divider between the 3D Viewport and the side panels to resize your workspace.
+• Drag the vertical divider between the 3D Viewport and the side panels to resize your workspace (saved automatically between sessions).
 • View -> Show Original Position Cube toggles the corner picture-in-picture reference cube.
 • View -> Cube View... adjusts Projection (True Perspective / Isometric) and viewing angles.
-• Use A- / A+ in the Translated Algorithms header to resize algorithm text.
-
-KEYBOARD SHORTCUTS & PC PRODUCTIVITY
-• Ctrl+K: Open the searchable Popup Algorithm Browser (with ★ Favorites & cuber comparison).
-• Space: Play Forward / Pause (when not typing or focused on a button).
-• Left / Right Arrows: Step Backward / Forward one move (when not typing).
-• R: Reset cube back to Solved state (when not typing).
-• Ctrl+Z / Ctrl+Y: Undo / Redo manual cube turns, rotations, scrambles, and resets.
-• F11 (Esc to exit): Toggle borderless full screen (app opens maximized by default).
-• Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so Play visibly solves the case.
-• Loop Playback: Repeats playback automatically (re-applying Setup Case when active).
-• Drag-and-Drop: Drop .json/.txt/.csv/.md playback files onto the main window, or drop images/GIFs/videos/skin folders onto the window or Cube Skin dialog.
-• File -> Save Cube Snapshot (PNG)... exports a crisp screenshot of the current 3D cube view.
+• View -> Controls on Left Side flips the 3D Viewport and Side Panel layout.
+• Use A- / A+ in the Translated Algorithms header to resize algorithm text (15pt default, 9pt–21pt range).
 """
 
 HELP_NOTATION = """
@@ -817,10 +806,10 @@ HELP_NOTATION = """
 • Whole-Cube Rotations: x (follows R), y (follows U), z (follows F).
 """
 
-HELP_OUTPUTS = """
+HELP_TRANSLATION = """
 ORIGINAL POSITION vs TRANSLATED POSITION
 • Original Position (shown in the top-right corner inset cube) defines the starting orientation for your Original Algorithm. Changing it updates the inset cube and recalculates translations—it does not rotate the Main Cube.
-• Rotating the Main Cube selects the Translated Position. As Current View updates during rotation, Translated Position and Translated Algorithms update live.
+• Rotating the Main Cube selects the Translated Position (for example, turning the cube upside down or rotating to any of the 24 orientations). As Current View updates during rotation, Translated Position and Translated Algorithms update live.
 • Dedicated Translated Algorithms Column:
   - Translated Position (Current View):
     1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.
@@ -830,11 +819,23 @@ ORIGINAL POSITION vs TRANSLATED POSITION
     4. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.
     5. True Undo / Inverse (Original Position): Reverses order AND inverts every turn in Original Position.
 • Click the ▶ button next to any Translated Algorithm to switch Play Source and play it immediately.
+"""
 
+HELP_OUTPUTS = HELP_TRANSLATION  # Compatibility alias
+
+HELP_LIBRARY_PLAYBACK = """
 LIBRARY & PLAYBACK FILES
 • Built-in Basics, OLL (with 2-Look OLL listed first), PLL (5 sets), Roux (2-Look CMLL, LSE Essentials, and 5 Full CMLL sets), and ZZ (OCLL + EPLL, ZBLL Starter, and 5 Full COLL sets) are locked references. Click 'Save Copy to Custom' to save variations.
-• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), and animation/performance settings.
+• Click the Original Algorithm selector (or press Ctrl+K) to open the searchable Popup Algorithm Browser with 5 simultaneous filters (Case/Name, Category, Cuber Set, Moves, and Algorithm) plus ★ Favorites.
+• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), startup Welcome popup toggle, and animation/performance settings.
 • File -> Load Playback File supports simple JSON/TXT/CSV/MD move files and csTimer JSON exports.
+
+PLAYBACK, SCRAMBLES & SNAPSHOTS
+• Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so pressing Play visibly solves the case.
+• Loop Playback: Repeats playback automatically (re-applying Setup Case when active).
+• Scramble (Puzzle -> Generate Random Scramble): Generates a clean non-redundant scramble tailored to the active puzzle size (2x2x2–7x7x7).
+• Drag-and-Drop: Drop .json/.txt/.csv/.md playback files onto the main window to load them directly.
+• File -> Save Cube Snapshot (PNG)... exports a timestamped screenshot of the current 3D cube view.
 """
 
 HELP_SKINS = """
@@ -853,4 +854,14 @@ GPU RENDERING ACCELERATION (Preferences -> Animation & Performance)
 • Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7×7×7 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.
 """
 
-
+HELP_SHORTCUTS = """
+KEYBOARD SHORTCUTS
+• Ctrl+K: Open the searchable Popup Algorithm Browser (with 5 simultaneous filters & ★ Favorites).
+• Space: Play Forward / Pause (when not typing or focused on a button).
+• Left / Right Arrows: Step Backward / Forward one move (when not typing).
+• R: Reset cube back to Solved state (when not typing).
+• Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z): Undo / Redo manual cube rotations, steps, scrambles, and resets.
+• F11: Toggle borderless full screen (app launches maximized by default).
+• Esc: Exit borderless full screen back to maximized view.
+• Down Arrow / Enter (inside Algorithm Browser): Jump from any search filter into the results table, then press Enter to load the highlighted algorithm.
+"""

@@ -1,8 +1,8 @@
-# rubiks_cube_tool_v81.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v8.1 — Modular PySide6 + OpenGL)
+# rubiks_cube_tool_v82.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v8.2 — Modular PySide6 + OpenGL)
 #
 # Launch this file with all 7 sibling modules in the same directory:
-#   rubiks_cube_tool_v81.py  (this launcher)
+#   rubiks_cube_tool_v82.py  (this launcher)
 #   cube_data.py
 #   cube_engine.py
 #   cube_io.py
@@ -68,7 +68,7 @@ try:
     )
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 8.1.\n"
+        "PySide6 is required to run Version 8.2.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 

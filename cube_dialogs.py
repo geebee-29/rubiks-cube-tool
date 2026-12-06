@@ -1,10 +1,11 @@
-# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.1)
+# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.2)
 # Section 6: Secondary Dialogs (Algorithm Browser, Cube Skin, Preferences, Cube View, csTimer, Help, About)
 # and Platform Window Helpers.
 
 import ctypes
 import os
 import platform
+import re
 import sys
 
 import PySide6
@@ -55,9 +56,11 @@ from cube_data import (
     DEFAULT_VIEW_YAW,
     FACE_DEFS,
     HELP_CONTROLS,
+    HELP_LIBRARY_PLAYBACK,
     HELP_NOTATION,
-    HELP_OUTPUTS,
+    HELP_SHORTCUTS,
     HELP_SKINS,
+    HELP_TRANSLATION,
     OLL_GROUPS,
     PLL_SETS,
     ROUX_CMLL_SETS,
@@ -939,8 +942,38 @@ class PreferencesDialog(QDialog):
 
 
 
+def matches_move_filter(moves_count, query):
+    """Match an integer move count against exact values (14), comparisons (<=12, <12, >=10, >10), or ranges (10-14)."""
+    q = (query or "").strip()
+    if not q:
+        return True
+    # Range: e.g. 10-14 or 10..14
+    m_range = re.match(r"^(\d+)\s*(?:-|\.\.)\s*(\d+)$", q)
+    if m_range:
+        lo, hi = int(m_range.group(1)), int(m_range.group(2))
+        if lo > hi:
+            lo, hi = hi, lo
+        return lo <= moves_count <= hi
+    # Comparison: <=12, >=10, <12, >10, =14, ==14
+    m_cmp = re.match(r"^(<=|>=|==|<|>|=)\s*(\d+)$", q)
+    if m_cmp:
+        op, val = m_cmp.group(1), int(m_cmp.group(2))
+        if op == "<=": return moves_count <= val
+        if op == ">=": return moves_count >= val
+        if op == "<":  return moves_count < val
+        if op == ">":  return moves_count > val
+        return moves_count == val
+    # Exact integer: 14
+    if q.isdigit():
+        return moves_count == int(q)
+    # While user is mid-typing an operator like "<=" or "10-", don't empty results prematurely
+    if re.match(r"^(<=|>=|==|<|>|=|\d+\s*-|\d+\s*\.\.?)$", q):
+        return True
+    return str(moves_count).startswith(q)
+
+
 class AlgorithmBrowserDialog(QDialog):
-    """Searchable, tabbed Popup Algorithm Browser with ★ Favorites, Move Counts & Cuber Comparison."""
+    """Searchable, tabbed Popup Algorithm Browser with 5 simultaneous filters, ★ Favorites & Move Counts."""
 
     TABS = [
         ("favorites", "★ Favorites"),
@@ -962,29 +995,66 @@ class AlgorithmBrowserDialog(QDialog):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
-        # Top Search Row
-        search_row = QHBoxLayout()
-        search_row.setSpacing(6)
-        search_lbl = QLabel("Search:")
-        search_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        search_row.addWidget(search_lbl)
+        # 5-Field Simultaneous Search Panel
+        filter_box = QGroupBox("Search Filters (combine any fields simultaneously)")
+        fgrid = QGridLayout(filter_box)
+        fgrid.setContentsMargins(8, 8, 8, 8)
+        fgrid.setHorizontalSpacing(8)
+        fgrid.setVerticalSpacing(4)
 
-        self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText(
-            "Search 629+ algorithms by name, case (e.g. T-Perm, H1, Sune), cuber, or moves..."
-        )
-        self.search_edit.textChanged.connect(self._refresh_tree)
-        search_row.addWidget(self.search_edit, 1)
+        self.search_name = QLineEdit()
+        self.search_name.setPlaceholderText("e.g. T-Perm, H1, Sune")
+        self.search_cat = QLineEdit()
+        self.search_cat.setPlaceholderText("e.g. PLL, OLL, CMLL, LSE")
+        self.search_cuber = QLineEdit()
+        self.search_cuber.setPlaceholderText("e.g. J Perm, Kian, Tao Yu")
+        self.search_moves = QLineEdit()
+        self.search_moves.setPlaceholderText("14, <=12, 10-14")
+        self.search_moves.setFixedWidth(115)
+        self.search_alg = QLineEdit()
+        self.search_alg.setPlaceholderText("e.g. R U R', M2, Rw")
 
-        btn_clear_search = QPushButton("Clear")
-        btn_clear_search.setFixedWidth(64)
+        self._search_fields = [
+            self.search_name,
+            self.search_cat,
+            self.search_cuber,
+            self.search_moves,
+            self.search_alg,
+        ]
+        for fld in self._search_fields:
+            fld.textChanged.connect(self._refresh_tree)
+
+        lbl_headers = ["Case / Name:", "Category:", "Cuber Set:", "Moves:", "Algorithm:"]
+        for col_i, txt in enumerate(lbl_headers):
+            lbl = QLabel(txt)
+            lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            lbl.setObjectName("panelLabel")
+            fgrid.addWidget(lbl, 0, col_i)
+
+        fgrid.addWidget(self.search_name, 1, 0)
+        fgrid.addWidget(self.search_cat, 1, 1)
+        fgrid.addWidget(self.search_cuber, 1, 2)
+        fgrid.addWidget(self.search_moves, 1, 3)
+        fgrid.addWidget(self.search_alg, 1, 4)
+
+        btn_clear_search = QPushButton("Clear All")
+        btn_clear_search.setFixedWidth(78)
         btn_clear_search.clicked.connect(self._clear_search)
-        search_row.addWidget(btn_clear_search)
+        fgrid.addWidget(btn_clear_search, 1, 5)
 
         self.count_lbl = QLabel("")
         self.count_lbl.setFont(QFont("Consolas", 9))
-        search_row.addWidget(self.count_lbl)
-        layout.addLayout(search_row)
+        self.count_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.count_lbl.setObjectName("panelLabel")
+        fgrid.addWidget(self.count_lbl, 0, 5)
+
+        fgrid.setColumnStretch(0, 2)
+        fgrid.setColumnStretch(1, 2)
+        fgrid.setColumnStretch(2, 2)
+        fgrid.setColumnStretch(3, 0)
+        fgrid.setColumnStretch(4, 3)
+        fgrid.setColumnStretch(5, 0)
+        layout.addWidget(filter_box)
 
         # Category Tabs Row
         tab_row = QHBoxLayout()
@@ -1026,15 +1096,15 @@ class AlgorithmBrowserDialog(QDialog):
         sub_row.addWidget(self.btn_add_new)
 
         sub_row.addStretch()
-        self.search_hint_lbl = QLabel("Tip: Typing a case name compares all cuber sets side by side.")
+        self.search_hint_lbl = QLabel("Tip: Combine any of the 5 search fields above to narrow across all 629+ algorithms.")
         self.search_hint_lbl.setFont(QFont("Segoe UI", 9))
         sub_row.addWidget(self.search_hint_lbl)
         layout.addWidget(self.sub_row_widget)
 
-        # Results Tree
+        # 6-Column Results Tree (★, Case / Name, Category, Cuber Set, Moves, Algorithm)
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(5)
-        self.tree.setHeaderLabels(["★", "Case / Name", "Category / Cuber Set", "Moves", "Algorithm"])
+        self.tree.setColumnCount(6)
+        self.tree.setHeaderLabels(["★", "Case / Name", "Category", "Cuber Set", "Moves", "Algorithm"])
         self.tree.setAlternatingRowColors(True)
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -1043,12 +1113,14 @@ class AlgorithmBrowserDialog(QDialog):
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         hdr.resizeSection(0, 34)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        hdr.resizeSection(1, 210)
+        hdr.resizeSection(1, 195)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        hdr.resizeSection(2, 185)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        hdr.resizeSection(3, 62)
-        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        hdr.resizeSection(2, 175)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        hdr.resizeSection(3, 165)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        hdr.resizeSection(4, 60)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.tree.itemClicked.connect(self._on_item_clicked)
         self.tree.itemDoubleClicked.connect(self._on_item_double_clicked)
         layout.addWidget(self.tree, 1)
@@ -1076,11 +1148,14 @@ class AlgorithmBrowserDialog(QDialog):
         self._refresh_tree()
 
         is_dark = is_color_dark(app.get_active_scheme()["bg"])
-        center_window_on_parent(self, parent, 960, 640, is_dark)
-        self.search_edit.setFocus()
+        center_window_on_parent(self, parent, 1100, 660, is_dark)
+        self.search_name.setFocus()
+
+    def _has_active_search(self):
+        return any(fld.text().strip() for fld in self._search_fields)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Down and self.search_edit.hasFocus():
+        if event.key() == Qt.Key.Key_Down and any(fld.hasFocus() for fld in self._search_fields):
             if self.tree.topLevelItemCount() > 0:
                 self.tree.setFocus()
                 if self.tree.currentItem() is None:
@@ -1100,7 +1175,7 @@ class AlgorithmBrowserDialog(QDialog):
             fav_key = self.app.alg_favorite_key("custom", item["name"], item["alg"])
             entries.append({
                 "tab": "custom", "sub1": "Custom", "sub2": "Custom",
-                "name": item["name"], "category": "Custom",
+                "name": item["name"], "category": "Custom", "cuber": "User",
                 "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
                 "fav_key": fav_key, "kind": "custom", "args": (idx,),
             })
@@ -1109,7 +1184,7 @@ class AlgorithmBrowserDialog(QDialog):
             fav_key = self.app.alg_favorite_key("locked", "Basics", item["name"])
             entries.append({
                 "tab": "basics", "sub1": "Built-in Basics", "sub2": "Built-in Basics",
-                "name": item["name"], "category": "Basics [built-in]",
+                "name": item["name"], "category": "Basics", "cuber": "Standard",
                 "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
                 "fav_key": fav_key, "kind": "locked", "args": ("Basics", item["name"], item["alg"]),
             })
@@ -1117,7 +1192,7 @@ class AlgorithmBrowserDialog(QDialog):
             fav_key = self.app.alg_favorite_key("user_basic", item["name"], item["alg"])
             entries.append({
                 "tab": "basics", "sub1": "User Basics", "sub2": "User Basics",
-                "name": item["name"], "category": "Basics (User)",
+                "name": item["name"], "category": "Basics", "cuber": "User",
                 "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
                 "fav_key": fav_key, "kind": "user_basic", "args": (idx,),
             })
@@ -1126,7 +1201,7 @@ class AlgorithmBrowserDialog(QDialog):
             fav_key = self.app.alg_favorite_key("locked", "OLL", item["name"])
             entries.append({
                 "tab": "oll", "sub1": "2-Look OLL (First 10 Cases)", "sub2": "2-Look OLL",
-                "name": item["name"], "category": "OLL • 2-Look",
+                "name": item["name"], "category": "OLL • 2-Look", "cuber": "Standard",
                 "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
                 "fav_key": fav_key, "kind": "locked", "args": ("OLL", item["name"], item["alg"]),
                 "is_2look": True,
@@ -1137,27 +1212,27 @@ class AlgorithmBrowserDialog(QDialog):
                 fav_key = self.app.alg_favorite_key("locked", "OLL", cname)
                 entries.append({
                     "tab": "oll", "sub1": grp_name, "sub2": grp_name,
-                    "name": cname, "category": f"OLL • {grp_name}",
+                    "name": cname, "category": f"OLL • {grp_name}", "cuber": "Standard",
                     "alg": calg, "moves": count_alg_moves(calg, puz),
                     "fav_key": fav_key, "kind": "locked", "args": ("OLL", cname, calg),
                 })
 
         for set_name, alg_list in PLL_SETS.items():
-            cat = f"PLL ({set_name})"
+            cat_arg = f"PLL ({set_name})"
             for pname, palg in alg_list:
-                fav_key = self.app.alg_favorite_key("locked", cat, pname)
+                fav_key = self.app.alg_favorite_key("locked", cat_arg, pname)
                 entries.append({
                     "tab": "pll", "sub1": set_name, "sub2": set_name,
-                    "name": pname, "category": cat,
+                    "name": pname, "category": "PLL", "cuber": set_name,
                     "alg": palg, "moves": count_alg_moves(palg, puz),
-                    "fav_key": fav_key, "kind": "locked", "args": (cat, pname, palg),
+                    "fav_key": fav_key, "kind": "locked", "args": (cat_arg, pname, palg),
                 })
 
         for cname, calg in ROUX_TWOLOOK_CMLL:
             fav_key = self.app.alg_favorite_key("locked", "Roux 2-Look CMLL", cname)
             entries.append({
                 "tab": "roux", "sub1": "2-Look CMLL (9)", "sub2": "2-Look CMLL",
-                "name": cname, "category": "Roux • 2-Look CMLL",
+                "name": cname, "category": "Roux • 2-Look CMLL", "cuber": "Standard",
                 "alg": calg, "moves": count_alg_moves(calg, puz),
                 "fav_key": fav_key, "kind": "locked", "args": ("Roux 2-Look CMLL", cname, calg),
             })
@@ -1166,21 +1241,21 @@ class AlgorithmBrowserDialog(QDialog):
             fav_key = self.app.alg_favorite_key("locked", "Roux LSE", cname)
             entries.append({
                 "tab": "roux", "sub1": "LSE Essentials (10)", "sub2": "LSE Essentials",
-                "name": cname, "category": "Roux • LSE",
+                "name": cname, "category": "Roux • LSE", "cuber": "Standard",
                 "alg": calg, "moves": count_alg_moves(calg, puz),
                 "fav_key": fav_key, "kind": "locked", "args": ("Roux LSE", cname, calg),
             })
 
         for cuber_name, shape_groups in ROUX_CMLL_SETS.items():
-            cat = f"CMLL ({cuber_name})"
+            cat_arg = f"CMLL ({cuber_name})"
             for grp_name, cases in shape_groups:
                 for cname, calg in cases:
-                    fav_key = self.app.alg_favorite_key("locked", cat, cname)
+                    fav_key = self.app.alg_favorite_key("locked", cat_arg, cname)
                     entries.append({
                         "tab": "roux", "sub1": f"Full CMLL — {cuber_name}", "sub2": grp_name,
-                        "name": cname, "category": f"CMLL ({cuber_name}) • {grp_name}",
+                        "name": cname, "category": f"Roux CMLL • {grp_name}", "cuber": cuber_name,
                         "alg": calg, "moves": count_alg_moves(calg, puz),
-                        "fav_key": fav_key, "kind": "locked", "args": (cat, cname, calg),
+                        "fav_key": fav_key, "kind": "locked", "args": (cat_arg, cname, calg),
                         "is_full_cmll": True,
                     })
 
@@ -1188,7 +1263,7 @@ class AlgorithmBrowserDialog(QDialog):
             fav_key = self.app.alg_favorite_key("locked", "ZZ OCLL", cname)
             entries.append({
                 "tab": "zz", "sub1": "OCLL (7) + EPLL (4)", "sub2": "OCLL (7)",
-                "name": cname, "category": "ZZ • OCLL",
+                "name": cname, "category": "ZZ • OCLL", "cuber": "Standard",
                 "alg": calg, "moves": count_alg_moves(calg, puz),
                 "fav_key": fav_key, "kind": "locked", "args": ("ZZ OCLL", cname, calg),
             })
@@ -1197,7 +1272,7 @@ class AlgorithmBrowserDialog(QDialog):
             fav_key = self.app.alg_favorite_key("locked", "ZZ EPLL", cname)
             entries.append({
                 "tab": "zz", "sub1": "OCLL (7) + EPLL (4)", "sub2": "EPLL (4)",
-                "name": cname, "category": "ZZ • EPLL",
+                "name": cname, "category": "ZZ • EPLL", "cuber": "Standard",
                 "alg": calg, "moves": count_alg_moves(calg, puz),
                 "fav_key": fav_key, "kind": "locked", "args": ("ZZ EPLL", cname, calg),
             })
@@ -1207,21 +1282,21 @@ class AlgorithmBrowserDialog(QDialog):
                 fav_key = self.app.alg_favorite_key("locked", "ZZ ZBLL Starter", cname)
                 entries.append({
                     "tab": "zz", "sub1": "ZBLL Starter (20)", "sub2": grp_name,
-                    "name": cname, "category": f"ZZ ZBLL • {grp_name}",
+                    "name": cname, "category": f"ZZ ZBLL • {grp_name}", "cuber": "ZBLL Starter",
                     "alg": calg, "moves": count_alg_moves(calg, puz),
                     "fav_key": fav_key, "kind": "locked", "args": ("ZZ ZBLL Starter", cname, calg),
                 })
 
         for cuber_name, shape_groups in ZZ_COLL_SETS.items():
-            cat = f"COLL ({cuber_name})"
+            cat_arg = f"COLL ({cuber_name})"
             for grp_name, cases in shape_groups:
                 for cname, calg in cases:
-                    fav_key = self.app.alg_favorite_key("locked", cat, cname)
+                    fav_key = self.app.alg_favorite_key("locked", cat_arg, cname)
                     entries.append({
                         "tab": "zz", "sub1": f"Full COLL — {cuber_name}", "sub2": grp_name,
-                        "name": cname, "category": f"COLL ({cuber_name}) • {grp_name}",
+                        "name": cname, "category": f"ZZ COLL • {grp_name}", "cuber": cuber_name,
                         "alg": calg, "moves": count_alg_moves(calg, puz),
-                        "fav_key": fav_key, "kind": "locked", "args": (cat, cname, calg),
+                        "fav_key": fav_key, "kind": "locked", "args": (cat_arg, cname, calg),
                         "is_full_coll": True,
                     })
 
@@ -1237,17 +1312,22 @@ class AlgorithmBrowserDialog(QDialog):
         self.tab_buttons["basics"].setText(f"Basics ({len(BUILTIN_BASICS) + len(self.app.user_basics)})")
 
     def _clear_search(self):
-        self.search_edit.clear()
-        self.search_edit.setFocus()
+        for fld in self._search_fields:
+            fld.blockSignals(True)
+            fld.clear()
+            fld.blockSignals(False)
+        self._refresh_tree()
+        self.search_name.setFocus()
 
     def _switch_tab(self, key):
         self.active_tab = key
         for k, btn in self.tab_buttons.items():
             btn.setChecked(k == key)
-        if self.search_edit.text().strip():
-            self.search_edit.blockSignals(True)
-            self.search_edit.clear()
-            self.search_edit.blockSignals(False)
+        if self._has_active_search():
+            for fld in self._search_fields:
+                fld.blockSignals(True)
+                fld.clear()
+                fld.blockSignals(False)
         self._populate_subfilters()
         self._refresh_tree()
 
@@ -1349,22 +1429,49 @@ class AlgorithmBrowserDialog(QDialog):
         self.sub_combo2.blockSignals(False)
         self._refresh_tree()
 
+    @staticmethod
+    def _field_matches(text_val, query):
+        q = query.strip().lower()
+        if not q:
+            return True
+        low = text_val.lower()
+        return all(tok in low for tok in q.split())
+
     def _filtered_entries(self):
-        q = self.search_edit.text().strip().lower()
-        if q:
-            tokens = q.split()
+        q_name = self.search_name.text().strip()
+        q_cat = self.search_cat.text().strip()
+        q_cuber = self.search_cuber.text().strip()
+        q_moves = self.search_moves.text().strip()
+        q_alg = self.search_alg.text().strip()
+
+        if any((q_name, q_cat, q_cuber, q_moves, q_alg)):
             seen = set()
             results = []
             for e in self._all_entries:
                 if e.get("is_2look"):
                     continue
-                hay = f"{e['name']} {e['category']} {e['alg']}".lower()
-                if all(tok in hay for tok in tokens):
-                    sig = (e["kind"], e["args"])
-                    if sig not in seen:
-                        seen.add(sig)
-                        results.append(e)
-            results.sort(key=lambda e: (0 if e["fav_key"] in self.app.favorites else 1, e["name"].lower(), e["category"].lower()))
+                if q_name and not self._field_matches(e["name"], q_name):
+                    continue
+                if q_cat and not self._field_matches(e["category"], q_cat):
+                    continue
+                if q_cuber and not self._field_matches(e["cuber"], q_cuber):
+                    continue
+                if q_moves and not matches_move_filter(e["moves"], q_moves):
+                    continue
+                if q_alg and not self._field_matches(e["alg"], q_alg):
+                    continue
+                sig = (e["kind"], e["args"])
+                if sig not in seen:
+                    seen.add(sig)
+                    results.append(e)
+            results.sort(
+                key=lambda e: (
+                    0 if e["fav_key"] in self.app.favorites else 1,
+                    e["name"].lower(),
+                    e["category"].lower(),
+                    e["cuber"].lower(),
+                )
+            )
             return results
 
         tab = self.active_tab
@@ -1393,7 +1500,7 @@ class AlgorithmBrowserDialog(QDialog):
         if tab == "pll":
             if sub1 == "All 5 Sets (Compare)":
                 out = [e for e in self._all_entries if e["tab"] == "pll"]
-                out.sort(key=lambda e: (e["name"].lower(), e["sub1"].lower()))
+                out.sort(key=lambda e: (e["name"].lower(), e["cuber"].lower()))
                 return out
             return [e for e in self._all_entries if e["tab"] == "pll" and e["sub1"] == sub1]
 
@@ -1402,7 +1509,7 @@ class AlgorithmBrowserDialog(QDialog):
                 out = [e for e in self._all_entries if e.get("is_full_cmll")]
                 if sub2 and sub2 != "All Shapes":
                     out = [e for e in out if e["sub2"] == sub2]
-                out.sort(key=lambda e: (e["sub2"].lower(), e["name"].lower(), e["category"].lower()))
+                out.sort(key=lambda e: (e["sub2"].lower(), e["name"].lower(), e["cuber"].lower()))
                 return out
             out = [e for e in self._all_entries if e["tab"] == "roux" and e["sub1"] == sub1]
             if sub1.startswith("Full CMLL") and sub2 and sub2 != "All Shapes":
@@ -1414,7 +1521,7 @@ class AlgorithmBrowserDialog(QDialog):
                 out = [e for e in self._all_entries if e.get("is_full_coll")]
                 if sub2 and sub2 != "All Sets":
                     out = [e for e in out if e["sub2"] == sub2]
-                out.sort(key=lambda e: (e["sub2"].lower(), e["name"].lower(), e["category"].lower()))
+                out.sort(key=lambda e: (e["sub2"].lower(), e["name"].lower(), e["cuber"].lower()))
                 return out
             out = [e for e in self._all_entries if e["tab"] == "zz" and e["sub1"] == sub1]
             if (sub1.startswith("Full COLL") or sub1 == "ZBLL Starter (20)") and sub2 and sub2 != "All Sets":
@@ -1424,8 +1531,8 @@ class AlgorithmBrowserDialog(QDialog):
         return []
 
     def _refresh_tree(self):
-        q = self.search_edit.text().strip()
-        self.sub_row_widget.setVisible(not bool(q))
+        searching = self._has_active_search()
+        self.sub_row_widget.setVisible(not searching)
         rows = self._filtered_entries()
         self.tree.clear()
         mono_fnt = QFont("Consolas", 10)
@@ -1436,17 +1543,18 @@ class AlgorithmBrowserDialog(QDialog):
                 "★" if is_fav else "☆",
                 e["name"],
                 e["category"],
+                e["cuber"],
                 str(e["moves"]),
                 alg_preview,
             ])
             item.setTextAlignment(0, Qt.AlignmentFlag.AlignCenter)
-            item.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
-            item.setFont(4, mono_fnt)
+            item.setTextAlignment(4, Qt.AlignmentFlag.AlignCenter)
+            item.setFont(5, mono_fnt)
             item.setData(0, Qt.ItemDataRole.UserRole, e)
             self.tree.addTopLevelItem(item)
         if self.tree.topLevelItemCount() > 0:
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
-        scope = "search matches" if q else "algorithms"
+        scope = "matches" if searching else "algorithms"
         self.count_lbl.setText(f"{len(rows)} {scope}")
 
     def _on_item_clicked(self, item, col):
@@ -1456,7 +1564,7 @@ class AlgorithmBrowserDialog(QDialog):
                 now_fav = self.app.toggle_favorite_key(e["fav_key"])
                 item.setText(0, "★" if now_fav else "☆")
                 self._update_tab_counts()
-                if self.active_tab == "favorites" and not self.search_edit.text().strip() and not now_fav:
+                if self.active_tab == "favorites" and not self._has_active_search() and not now_fav:
                     self._refresh_tree()
 
     def _toggle_selected_favorite(self):
@@ -1581,11 +1689,14 @@ class HelpDialog(QDialog):
         layout.setSpacing(8)
 
         self.nb = QTabWidget()
+        self.nb.setUsesScrollButtons(False)
         tabs = [
-            ("Controls & Cube View", HELP_CONTROLS),
+            ("Cube Control and View", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
-            ("Translation, Library & csTimer", HELP_OUTPUTS),
+            ("Translation Explanation", HELP_TRANSLATION),
+            ("Custom Algorithms and Playback", HELP_LIBRARY_PLAYBACK),
             ("Cube Skin", HELP_SKINS),
+            ("Keyboard Shortcuts", HELP_SHORTCUTS),
         ]
         for title, body in tabs:
             txt = QTextEdit()
@@ -1608,8 +1719,14 @@ class HelpDialog(QDialog):
         foot.addStretch()
         layout.addLayout(foot)
 
+        # Size wide enough to fit all 6 tabs in one row with zero side scrolling
+        tab_bar_w = self.nb.tabBar().sizeHint().width() + 56
+        target_w = max(1080, tab_bar_w)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            target_w = min(target_w, max(960, screen.availableGeometry().width() - 60))
         is_dark = is_color_dark(app.get_active_scheme()["bg"]) if app else True
-        center_window_on_parent(self, parent, 720, 520, is_dark)
+        center_window_on_parent(self, parent, target_w, 560, is_dark)
 
     def _on_tab_changed(self, idx):
         self.last_tab_index = idx
