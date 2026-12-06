@@ -1,4 +1,4 @@
-# cube_data.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.0)
+# cube_data.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.1)
 # Section 1: Static Data, Constants, 15 UI Themes, 629+ Verified Algorithms, Help Text.
 # Pure Python — zero Qt imports.
 
@@ -11,7 +11,7 @@ import re
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "8.0"
+APP_VERSION = "8.1"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -838,10 +838,6 @@ LIBRARY & PLAYBACK FILES
 """
 
 HELP_SKINS = """
-UI THEMES MENU (15 Built-In Colour Themes)
-• Click UI Themes -> Reset to Default to return to the Classic Dark theme at any time.
-• Select any of the 15 built-in colour themes directly under the UI Themes menu (brightness-based contrast automatically adjusts text, borders, and accents).
-
 CUBE SKIN MENU (Static Images, Animated GIFs & Looping Videos)
 • Cube Skin -> Select Cube Skin... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.
 • Supported media types:

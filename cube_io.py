@@ -1,4 +1,4 @@
-# cube_io.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.0)
+# cube_io.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.1)
 # Section 3: Settings Persistence, Algorithm Libraries, csTimer Parser, Scrambles & Colour Helpers.
 # Pure Python — zero Qt imports.
 
@@ -143,6 +143,7 @@ def default_settings_dict():
         "orig_front": "F",
         "orig_top": "U",
         "loop_playback": False,
+        "show_welcome": True,
         "output_visible": {k: True for k, _ in OUTPUT_META},
         "skins": {
             "global_gaps": "gapped",
@@ -217,6 +218,7 @@ def load_settings_file(path=SETTINGS_FILE):
             if d.get("orig_top") not in valid_tops:
                 d["orig_top"] = valid_tops[0]
             d["loop_playback"] = bool(d.get("loop_playback", False))
+            d["show_welcome"] = bool(d.get("show_welcome", True))
             elev = float(d.get("view_angle_deg", DEFAULT_VIEW_ELEV))
             d["view_angle_deg"] = elev if 0.0 <= elev <= 360.0 else DEFAULT_VIEW_ELEV
             yaw = float(d.get("view_yaw_deg", DEFAULT_VIEW_YAW))

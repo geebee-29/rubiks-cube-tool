@@ -1,8 +1,8 @@
-# rubiks_cube_tool_v80.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v8.0 — Modular PySide6 + OpenGL)
+# rubiks_cube_tool_v81.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v8.1 — Modular PySide6 + OpenGL)
 #
 # Launch this file with all 7 sibling modules in the same directory:
-#   rubiks_cube_tool_v80.py  (this launcher)
+#   rubiks_cube_tool_v81.py  (this launcher)
 #   cube_data.py
 #   cube_engine.py
 #   cube_io.py
@@ -68,7 +68,7 @@ try:
     )
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 8.0.\n"
+        "PySide6 is required to run Version 8.1.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
@@ -135,6 +135,7 @@ from cube_dialogs import (
     HelpDialog,
     PreferencesDialog,
     SkinsDialog,
+    WelcomeDialog,
     set_windows_titlebar_dark,
 )
 
@@ -155,6 +156,7 @@ class RubiksCubeApp(QMainWindow):
         self._cube_undo_stack = []
         self._cube_redo_stack = []
         self._last_setup_was_inverse = False
+        self.last_help_tab = 0
         self._saved_splitter_sizes = list(self.settings.get("splitter_sizes", []))
 
         self.skins = SkinManager(self)
@@ -269,6 +271,8 @@ class RubiksCubeApp(QMainWindow):
 
         QTimer.singleShot(60, self._restore_or_default_splitter_sizes)
         QTimer.singleShot(100, self._render_cubes)
+        if self.settings.get("show_welcome", True):
+            QTimer.singleShot(220, self._show_welcome_popup)
 
     # --------------------------------------------------------------------------
     # Window Lifecycle Events
@@ -905,13 +909,9 @@ class RubiksCubeApp(QMainWindow):
         self.act_pause_skins = self.cube_skin_menu.addAction("Pause Animated Skins", self.toggle_skins_paused)
         self.cube_skin_menu.addAction("Clear All Skins", self.clear_all_skins)
 
-        # HELP
+        # HELP (All Help + About only)
         help_menu = mb.addMenu("Help")
-        help_menu.addAction("Controls && Cube View", lambda: HelpDialog(self, 0, self).exec())
-        help_menu.addAction("Move Notation (2x2–7x7)", lambda: HelpDialog(self, 1, self).exec())
-        help_menu.addAction("Translation, Library && csTimer", lambda: HelpDialog(self, 2, self).exec())
-        help_menu.addAction("UI Themes && Cube Skin", lambda: HelpDialog(self, 3, self).exec())
-        help_menu.addSeparator()
+        help_menu.addAction("All Help", self._open_all_help)
         help_menu.addAction("About...", lambda: AboutDialog(self, self.get_active_scheme()).exec())
 
     def _update_cube_skin_menu_state(self):
@@ -1769,6 +1769,14 @@ class RubiksCubeApp(QMainWindow):
     # --------------------------------------------------------------------------
     # Dialog Launchers, Media Skins & File Loaders
     # --------------------------------------------------------------------------
+
+    def _show_welcome_popup(self):
+        WelcomeDialog(self, self).exec()
+
+    def _open_all_help(self):
+        dlg = HelpDialog(self, self.last_help_tab, self)
+        dlg.exec()
+        self.last_help_tab = dlg.last_tab_index
 
     def _open_preferences(self):
         PreferencesDialog(self, self).exec()

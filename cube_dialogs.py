@@ -1,4 +1,4 @@
-# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.0)
+# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.1)
 # Section 6: Secondary Dialogs (Algorithm Browser, Cube Skin, Preferences, Cube View, csTimer, Help, About)
 # and Platform Window Helpers.
 
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -760,7 +761,20 @@ class PreferencesDialog(QDialog):
         self.file_note_lbl = QLabel(f"Active library path: {self.app.get_library_filepath()}")
         self.file_note_lbl.setWordWrap(True)
         lay.addWidget(self.file_note_lbl)
+
+        sep_w = QFrame()
+        sep_w.setFrameShape(QFrame.Shape.HLine)
+        lay.addWidget(sep_w)
+
+        self.chk_show_welcome = QCheckBox("Show Welcome overview popup on startup")
+        self.chk_show_welcome.setChecked(bool(self.app.settings.get("show_welcome", True)))
+        self.chk_show_welcome.toggled.connect(self._on_toggle_show_welcome)
+        lay.addWidget(self.chk_show_welcome)
         lay.addStretch()
+
+    def _on_toggle_show_welcome(self, checked):
+        self.app.settings["show_welcome"] = bool(checked)
+        self.app.save_settings()
 
     def _choose_alg_dir(self):
         d = QFileDialog.getExistingDirectory(self, "Select Saved Algorithms Folder", self.dir_edit.text())
@@ -1472,31 +1486,119 @@ class AlgorithmBrowserDialog(QDialog):
         self.accept()
 
 
+class WelcomeDialog(QDialog):
+    """Opening overview popup explaining algorithm translation and core features."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        sc = app.get_active_scheme()
+        self.setWindowTitle(f"Welcome — {APP_NAME} (v{APP_VERSION})")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+
+        hdr = QLabel(f"Welcome to {APP_NAME}")
+        hdr.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+        hdr.setWordWrap(True)
+        hdr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(hdr)
+
+        sub = QLabel(f"Version {APP_VERSION} — Modular PySide6 + OpenGL Desktop Edition")
+        sub.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub.setStyleSheet(f"color: {sc['accent']};")
+        layout.addWidget(sub)
+
+        sep1 = QFrame()
+        sep1.setFrameShape(QFrame.Shape.HLine)
+        layout.addWidget(sep1)
+
+        intro = QLabel(
+            "This program is designed to take any Rubik's Cube algorithm and translate it live "
+            "to any other viewed side—for example, turning the cube upside down or rotating it "
+            "to any of the 24 orientations—automatically generating Re-oriented, Swapped L/R, "
+            "and True Undo / Inverse moves as you rotate the 3D cube."
+        )
+        intro.setWordWrap(True)
+        intro.setFont(QFont("Segoe UI", 10))
+        layout.addWidget(intro)
+
+        feat_box = QGroupBox("Key Features at a Glance")
+        feat_lay = QVBoxLayout(feat_box)
+        feat_lay.setSpacing(6)
+        feats = [
+            "• 629+ Built-In Algorithms (Ctrl+K): Searchable Popup Browser covering Basics, "
+            "2-Look & 57 OLL, 5 PLL sets, Roux CMLL/LSE, ZZ COLL & ZBLL Starter, plus Custom algs and ★ Favorites.",
+            "• 2x2x2 to 7x7x7 3D Playback & File Import: Step, animate, loop, Setup Case (Apply Inverse), "
+            "generate random scrambles, and load solves or move files in csTimer JSON, TXT, CSV, and Markdown formats.",
+            "• 15 Built-In UI Themes: Switch colour schemes instantly from the UI Themes menu "
+            "(with automatic high-contrast text and Reset to Default -> Classic Dark).",
+            "• Custom Cube Skins & Snapshots: Apply static images, animated GIFs/WebPs, and looping muted "
+            "videos per face via the Cube Skin menu or drag-and-drop, and export timestamped PNG snapshots.",
+        ]
+        for line in feats:
+            lbl = QLabel(line)
+            lbl.setWordWrap(True)
+            lbl.setFont(QFont("Segoe UI", 9))
+            lbl.setObjectName("panelLabel")
+            feat_lay.addWidget(lbl)
+        layout.addWidget(feat_box)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(10)
+        self.chk_dont_show = QCheckBox("Don't show on startup")
+        self.chk_dont_show.setChecked(not bool(app.settings.get("show_welcome", True)))
+        foot.addWidget(self.chk_dont_show)
+        foot.addStretch()
+
+        btn_start = QPushButton("Get Started")
+        btn_start.setDefault(True)
+        btn_start.setMinimumWidth(116)
+        btn_start.clicked.connect(self.accept)
+        foot.addWidget(btn_start)
+        layout.addLayout(foot)
+
+        self.finished.connect(self._persist_choice)
+        center_window_on_parent(self, parent, 620, None, is_color_dark(sc["bg"]))
+
+    def _persist_choice(self, _res=0):
+        want_show = not self.chk_dont_show.isChecked()
+        if self.app.settings.get("show_welcome", True) != want_show:
+            self.app.settings["show_welcome"] = want_show
+            self.app.save_settings()
+
+
 class HelpDialog(QDialog):
     def __init__(self, parent, initial_tab=0, app=None):
         super().__init__(parent)
-        self.setWindowTitle("Documentation & Help")
+        self.setWindowTitle("All Help — Documentation")
+        self.app = app
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
 
-        nb = QTabWidget()
+        self.nb = QTabWidget()
         tabs = [
             ("Controls & Cube View", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
             ("Translation, Library & csTimer", HELP_OUTPUTS),
-            ("UI Themes & Cube Skin", HELP_SKINS),
+            ("Cube Skin", HELP_SKINS),
         ]
         for title, body in tabs:
             txt = QTextEdit()
             txt.setReadOnly(True)
             txt.setFont(QFont("Segoe UI", 10))
             txt.setPlainText(body.strip())
-            nb.addTab(txt, title)
+            self.nb.addTab(txt, title)
 
-        nb.setCurrentIndex(max(0, min(initial_tab, len(tabs) - 1)))
-        layout.addWidget(nb, 1)
+        start_idx = max(0, min(int(initial_tab), len(tabs) - 1))
+        self.nb.setCurrentIndex(start_idx)
+        self.last_tab_index = start_idx
+        self.nb.currentChanged.connect(self._on_tab_changed)
+        layout.addWidget(self.nb, 1)
 
         btn_close = QPushButton("Close")
         btn_close.clicked.connect(self.accept)
@@ -1508,6 +1610,11 @@ class HelpDialog(QDialog):
 
         is_dark = is_color_dark(app.get_active_scheme()["bg"]) if app else True
         center_window_on_parent(self, parent, 720, 520, is_dark)
+
+    def _on_tab_changed(self, idx):
+        self.last_tab_index = idx
+        if self.app is not None:
+            self.app.last_help_tab = idx
 
 
 class AboutDialog(QDialog):
