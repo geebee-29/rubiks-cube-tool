@@ -1,5 +1,5 @@
-# rubiks_cube_tool_v71_pyside6.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v7.1 — PySide6 + OpenGL)
+# rubiks_cube_tool_v72_pyside6.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v7.2 — PySide6 + OpenGL)
 #
 # Dependencies:
 #   Required:  pip install PySide6
@@ -12,6 +12,7 @@ import json
 import math
 import os
 import platform
+import random
 import re
 import shutil
 import sys
@@ -74,6 +75,7 @@ try:
         QGroupBox,
         QHBoxLayout,
         QHeaderView,
+        QInputDialog,
         QLabel,
         QLineEdit,
         QMainWindow,
@@ -96,7 +98,7 @@ try:
     PYSIDE6_VERSION = getattr(PySide6, "__version__", "Installed")
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 7.1.\n"
+        "PySide6 is required to run Version 7.2.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
@@ -131,7 +133,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "7.1"
+APP_VERSION = "7.2"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -144,9 +146,9 @@ DEFAULT_PROJECTION = "persp"
 DEFAULT_THEME = "Classic Dark"
 ZOOM_MULT = 1.20
 
-DEFAULT_ALG_FONT = 12
+DEFAULT_ALG_FONT = 15
 MIN_ALG_FONT = 9
-MAX_ALG_FONT = 18
+MAX_ALG_FONT = 21
 
 STATIC_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
 ANIM_IMAGE_EXTS = (".gif", ".webp")
@@ -912,10 +914,17 @@ VIEW & WORKSPACE LAYOUT
 • View -> Cube View... adjusts Projection (True Perspective / Isometric) and viewing angles.
 • Use A- / A+ in the Translated Algorithms header to resize algorithm text.
 
-KEYBOARD SHORTCUTS
+KEYBOARD SHORTCUTS & PC PRODUCTIVITY
+• Ctrl+K: Open the searchable Popup Algorithm Browser (with ★ Favorites & cuber comparison).
 • Space: Play Forward / Pause (when not typing or focused on a button).
 • Left / Right Arrows: Step Backward / Forward one move (when not typing).
 • R: Reset cube back to Solved state (when not typing).
+• Ctrl+Z / Ctrl+Y: Undo / Redo manual cube turns, rotations, scrambles, and resets.
+• F11 (Esc to exit): Toggle borderless full screen (app opens maximized by default).
+• Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so Play visibly solves the case.
+• Loop Playback: Repeats playback automatically (re-applying Setup Case when active).
+• Drag-and-Drop: Drop .json/.txt/.csv/.md playback files onto the main window, or drop images/GIFs/videos/skin folders onto the window or Cube Skin dialog.
+• File -> Save Cube Snapshot (PNG)... exports a crisp screenshot of the current 3D cube view.
 """
 
 HELP_NOTATION = """
@@ -951,17 +960,20 @@ LIBRARY & PLAYBACK FILES
 """
 
 HELP_SKINS = """
-APPEARANCE MENU (15 Themes + Static, Animated GIF & Video Skins)
-• Select any of the 15 built-in colour themes directly under the Appearance menu (brightness-based contrast automatically adjusts text and accents).
-• Appearance -> Cube Skins... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.
+UI THEMES MENU (15 Built-In Colour Themes)
+• Click UI Themes -> Reset to Default to return to the Classic Dark theme at any time.
+• Select any of the 15 built-in colour themes directly under the UI Themes menu (brightness-based contrast automatically adjusts text, borders, and accents).
+
+CUBE SKIN MENU (Static Images, Animated GIFs & Looping Videos)
+• Cube Skin -> Select Cube Skin... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.
 • Supported media types:
   - Static images: .jpg, .jpeg, .png, .bmp (1024×1024)
   - Animated images: .gif, .webp (full animation with true per-frame timing & disposal)
   - Videos (muted, looping): .mp4, .webm, .mov, .mkv, .avi, .m4v
-• Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png).
+• Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png), or drag-and-drop media files / skin folders directly onto the Skins dialog or Main Window.
 • Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.
 • Picture Cube spans one image/video across the NxN face; Repeat Sticker repeats it on every sticker.
-• Use Appearance -> Pause / Resume Animated Skins (or the Skins dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.
+• Use Cube Skin -> Pause / Resume Animated Skins (or the dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.
 
 GPU RENDERING ACCELERATION (Preferences -> Animation & Performance)
 • Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7×7×7 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.
@@ -1256,6 +1268,31 @@ class NxNCubeState:
         self.n = n
         self.reset()
 
+    def snapshot(self):
+        return {
+            "n": self.n,
+            "cubies": [
+                {
+                    "pos": c["pos"],
+                    "stickers": {norm: dict(st) for norm, st in c["stickers"].items()},
+                }
+                for c in self.cubies
+            ],
+        }
+
+    def restore_snapshot(self, snap):
+        if not snap:
+            return
+        self.n = int(snap["n"])
+        self.cubies = [
+            {
+                "pos": c["pos"],
+                "stickers": {norm: dict(st) for norm, st in c["stickers"].items()},
+            }
+            for c in snap["cubies"]
+        ]
+        self.version += 1
+
     def reset(self):
         self.cubies = []
         n = self.n
@@ -1415,6 +1452,74 @@ def is_color_dark(hex_col):
 def contrast_fg(bg_hex):
     return "#FFFFFF" if is_color_dark(bg_hex) else "#11111B"
 
+def count_alg_moves(alg_text, puzzle="3x3x3"):
+    lines_toks, _ = parse_algorithm_multiline(alg_text or "", puzzle=puzzle)
+    return sum(len(ln) for ln in lines_toks)
+
+
+def generate_random_scramble(puzzle="3x3x3"):
+    """Generate a clean WCA-style non-redundant scramble for 2x2x2 through 7x7x7."""
+    n = int(puzzle[0]) if puzzle and puzzle[0].isdigit() else 3
+    if n == 2:
+        length = 11
+        pool = [("R", "X"), ("U", "Y"), ("F", "Z")]
+    elif n == 3:
+        length = 20
+        pool = [("R", "X"), ("L", "X"), ("U", "Y"), ("D", "Y"), ("F", "Z"), ("B", "Z")]
+    elif n == 4:
+        length = 40
+        pool = [
+            ("R", "X"), ("L", "X"), ("Rw", "X"),
+            ("U", "Y"), ("D", "Y"), ("Uw", "Y"),
+            ("F", "Z"), ("B", "Z"), ("Fw", "Z"),
+        ]
+    elif n == 5:
+        length = 60
+        pool = [
+            ("R", "X"), ("L", "X"), ("Rw", "X"), ("Lw", "X"),
+            ("U", "Y"), ("D", "Y"), ("Uw", "Y"), ("Dw", "Y"),
+            ("F", "Z"), ("B", "Z"), ("Fw", "Z"), ("Bw", "Z"),
+        ]
+    elif n == 6:
+        length = 80
+        pool = [
+            ("R", "X"), ("L", "X"), ("Rw", "X"), ("Lw", "X"), ("3Rw", "X"),
+            ("U", "Y"), ("D", "Y"), ("Uw", "Y"), ("Dw", "Y"), ("3Uw", "Y"),
+            ("F", "Z"), ("B", "Z"), ("Fw", "Z"), ("Bw", "Z"), ("3Fw", "Z"),
+        ]
+    else:
+        length = 100
+        pool = [
+            ("R", "X"), ("L", "X"), ("Rw", "X"), ("Lw", "X"), ("3Rw", "X"), ("3Lw", "X"),
+            ("U", "Y"), ("D", "Y"), ("Uw", "Y"), ("Dw", "Y"), ("3Uw", "Y"), ("3Dw", "Y"),
+            ("F", "Z"), ("B", "Z"), ("Fw", "Z"), ("Bw", "Z"), ("3Fw", "Z"), ("3Bw", "Z"),
+        ]
+
+    mods = ["", "'", "2"]
+    moves = []
+    last_axis = None
+    used_on_axis = set()
+    for _ in range(length):
+        if last_axis is None:
+            candidates = pool
+        else:
+            candidates = [
+                (mv, ax) for mv, ax in pool
+                if ax != last_axis or (mv not in used_on_axis and n >= 3)
+            ]
+            if n == 2 or len(used_on_axis) >= 2:
+                candidates = [(mv, ax) for mv, ax in pool if ax != last_axis]
+        mv, ax = random.choice(candidates)
+        if ax != last_axis:
+            last_axis = ax
+            used_on_axis = {mv}
+        else:
+            used_on_axis.add(mv)
+        moves.append(mv + random.choice(mods))
+    lines = [" ".join(moves[i:i + 15]) for i in range(0, len(moves), 15)]
+    return "\n".join(lines)
+
+
 def default_settings_dict():
     return {
         "alg_dir": APP_DIR,
@@ -1432,7 +1537,14 @@ def default_settings_dict():
         "anim_skin_fps": 30,
         "skins_paused": False,
         "mouse_sens": 1.0,
+        "settings_version": APP_VERSION,
         "theme": DEFAULT_THEME,
+        "favorites": [],
+        "splitter_sizes": [],
+        "last_alg_ref": None,
+        "orig_front": "F",
+        "orig_top": "U",
+        "loop_playback": False,
         "output_visible": {k: True for k, _ in OUTPUT_META},
         "skins": {
             "global_gaps": "gapped",
@@ -1484,7 +1596,29 @@ def load_settings_file(path=SETTINGS_FILE):
                 fsize = int(d.get("alg_font_size", DEFAULT_ALG_FONT))
             except Exception:
                 fsize = DEFAULT_ALG_FONT
+            prev_ver = str(loaded.get("settings_version", ""))
+            if (not prev_ver or prev_ver < "7.2") and fsize == 12:
+                fsize = DEFAULT_ALG_FONT
+            d["settings_version"] = APP_VERSION
             d["alg_font_size"] = max(MIN_ALG_FONT, min(MAX_ALG_FONT, fsize))
+            if not isinstance(d.get("favorites"), list):
+                d["favorites"] = []
+            else:
+                d["favorites"] = [str(x) for x in d["favorites"] if isinstance(x, str)]
+            if not isinstance(d.get("splitter_sizes"), list) or len(d["splitter_sizes"]) != 2:
+                d["splitter_sizes"] = []
+            else:
+                try:
+                    d["splitter_sizes"] = [int(d["splitter_sizes"][0]), int(d["splitter_sizes"][1])]
+                except Exception:
+                    d["splitter_sizes"] = []
+            if d.get("orig_front") not in FACE_ORDER:
+                d["orig_front"] = "F"
+            v_f = FACE_DEFS[d["orig_front"]]["normal"]
+            valid_tops = [f for f in FACE_ORDER if vec_dot(FACE_DEFS[f]["normal"], v_f) == 0]
+            if d.get("orig_top") not in valid_tops:
+                d["orig_top"] = valid_tops[0]
+            d["loop_playback"] = bool(d.get("loop_playback", False))
             elev = float(d.get("view_angle_deg", DEFAULT_VIEW_ELEV))
             d["view_angle_deg"] = elev if 0.0 <= elev <= 360.0 else DEFAULT_VIEW_ELEV
             yaw = float(d.get("view_yaw_deg", DEFAULT_VIEW_YAW))
@@ -2686,6 +2820,17 @@ class CubeGLViewport(QOpenGLWidget):
                     pad_x=pad_x, pad_y=pad_y, border_w=1 if compact else 2,
                 )
 
+    def capture_snapshot_image(self):
+        """Capture the current 3D cube viewport (OpenGL GPU or QPainter CPU) as a QImage."""
+        if HAS_QT_OPENGL and isinstance(self, QOpenGLWidget) and hasattr(self, "grabFramebuffer"):
+            try:
+                img = self.grabFramebuffer()
+                if img is not None and not img.isNull():
+                    return img
+            except Exception:
+                pass
+        return self.grab().toImage()
+
     def paintGL(self):
         self._render_frame()
 
@@ -3185,7 +3330,8 @@ class CubeViewDialog(QDialog):
 class SkinsDialog(QDialog):
     def __init__(self, parent, app):
         super().__init__(parent)
-        self.setWindowTitle("Cube Skins (Static Images, Animated GIFs & Videos)")
+        self.setWindowTitle("Select Cube Skin (Static Images, Animated GIFs & Videos)")
+        self.setAcceptDrops(True)
         self.app = app
         sm = app.skins
 
@@ -3237,7 +3383,8 @@ class SkinsDialog(QDialog):
             "Supported media: Static images (.jpg, .png, .bmp), Animated (.gif, .webp), "
             "and Looping Videos (.mp4, .webm, .mov, .mkv, .avi, .m4v).\n"
             "Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png). "
-            "For Skin Folders, name files: White, Yellow, Green, Blue, Orange, Red."
+            "For Skin Folders, name files: White, Yellow, Green, Blue, Orange, Red.\n"
+            "Tip: Drag-and-drop a skin folder or image/GIF/video files straight onto this dialog."
         )
         info_lbl.setWordWrap(True)
         top_lay.addWidget(info_lbl)
@@ -3394,6 +3541,69 @@ class SkinsDialog(QDialog):
         for fkey in SKIN_FACE_ORDER:
             self.face_file_lbls[fkey].setText("(Solid Color)")
         self._refresh_btn_states()
+
+    def _refresh_all_rows(self):
+        sm = self.app.skins
+        (self.rb_seamless if sm.global_gaps == "seamless" else self.rb_gapped).setChecked(True)
+        (self.rb_stretch if sm.crop_mode == "stretch" else self.rb_crop).setChecked(True)
+        for fkey in SKIN_FACE_ORDER:
+            self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
+            self.face_mode_combos[fkey].setCurrentText(sm.faces[fkey]["mode"])
+            self.face_gap_combos[fkey].setCurrentText(sm.faces[fkey]["gaps"])
+        self._refresh_btn_states()
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    p = url.toLocalFile()
+                    if os.path.isdir(p) or os.path.splitext(p)[1].lower() in SKIN_MEDIA_EXTS:
+                        event.acceptProposedAction()
+                        return
+        event.ignore()
+
+    def dropEvent(self, event):
+        urls = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if not urls:
+            return
+        changed = False
+        for p in urls:
+            if os.path.isdir(p):
+                loaded, missing = self.app.skins.load_from_folder(p)
+                changed = True
+                msg = f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"
+                if missing:
+                    msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
+                QMessageBox.information(self, "Skin Folder Dropped", msg)
+            elif os.path.splitext(p)[1].lower() in SKIN_MEDIA_EXTS:
+                stem = os.path.splitext(os.path.basename(p))[0].strip().lower()
+                face_map = {
+                    "white": "U", "u": "U", "yellow": "D", "d": "D",
+                    "green": "F", "f": "F", "blue": "B", "b": "B",
+                    "orange": "L", "l": "L", "red": "R", "r": "R",
+                }
+                fkey = face_map.get(stem)
+                if not fkey:
+                    choices = [f"{k} — {FACE_DEFS[k]['label']}" for k in SKIN_FACE_ORDER]
+                    sel, ok = QInputDialog.getItem(
+                        self,
+                        "Choose Cube Face",
+                        f"Apply '{os.path.basename(p)}' to which face?",
+                        choices,
+                        0,
+                        False,
+                    )
+                    if not ok or not sel:
+                        continue
+                    fkey = sel[0]
+                ok, err = self.app.skins.load_face_file(fkey, p)
+                if ok:
+                    changed = True
+                else:
+                    QMessageBox.critical(self, "Skin Load Error", f"Could not load media:\n{err}")
+        if changed:
+            self.app.on_skins_updated()
+            self._refresh_all_rows()
 
 
 class PreferencesDialog(QDialog):
@@ -3631,6 +3841,554 @@ class PreferencesDialog(QDialog):
         self._refresh_backend_status()
 
 
+
+class AlgorithmBrowserDialog(QDialog):
+    """Searchable, tabbed Popup Algorithm Browser with ★ Favorites, Move Counts & Cuber Comparison."""
+
+    TABS = [
+        ("favorites", "★ Favorites"),
+        ("custom", "Custom"),
+        ("basics", "Basics"),
+        ("oll", "OLL (57)"),
+        ("pll", "PLL (21)"),
+        ("roux", "Roux"),
+        ("zz", "ZZ"),
+    ]
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self.selected_action = None  # ("select", kind, args_tuple) or ("add", target_cat)
+        self.setWindowTitle("Select Original Algorithm (Ctrl+K)")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        # Top Search Row
+        search_row = QHBoxLayout()
+        search_row.setSpacing(6)
+        search_lbl = QLabel("Search:")
+        search_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        search_row.addWidget(search_lbl)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(
+            "Search 629+ algorithms by name, case (e.g. T-Perm, H1, Sune), cuber, or moves..."
+        )
+        self.search_edit.textChanged.connect(self._refresh_tree)
+        search_row.addWidget(self.search_edit, 1)
+
+        btn_clear_search = QPushButton("Clear")
+        btn_clear_search.setFixedWidth(64)
+        btn_clear_search.clicked.connect(self._clear_search)
+        search_row.addWidget(btn_clear_search)
+
+        self.count_lbl = QLabel("")
+        self.count_lbl.setFont(QFont("Consolas", 9))
+        search_row.addWidget(self.count_lbl)
+        layout.addLayout(search_row)
+
+        # Category Tabs Row
+        tab_row = QHBoxLayout()
+        tab_row.setSpacing(4)
+        self.active_tab = "favorites" if app.favorites else "basics"
+        self.tab_buttons = {}
+        for key, label in self.TABS:
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.setChecked(key == self.active_tab)
+            btn.clicked.connect(lambda _chk=False, k=key: self._switch_tab(k))
+            self.tab_buttons[key] = btn
+            tab_row.addWidget(btn)
+        tab_row.addStretch()
+        layout.addLayout(tab_row)
+
+        # Contextual Sub-Filter & Quick-Add Row
+        self.sub_row_widget = QWidget()
+        sub_row = QHBoxLayout(self.sub_row_widget)
+        sub_row.setContentsMargins(0, 0, 0, 0)
+        sub_row.setSpacing(6)
+
+        self.sub_lbl1 = QLabel("Filter:")
+        sub_row.addWidget(self.sub_lbl1)
+        self.sub_combo1 = QComboBox()
+        self.sub_combo1.setMinimumWidth(250)
+        self.sub_combo1.currentTextChanged.connect(self._on_sub1_changed)
+        sub_row.addWidget(self.sub_combo1)
+
+        self.sub_lbl2 = QLabel("Group:")
+        sub_row.addWidget(self.sub_lbl2)
+        self.sub_combo2 = QComboBox()
+        self.sub_combo2.setMinimumWidth(190)
+        self.sub_combo2.currentTextChanged.connect(self._refresh_tree)
+        sub_row.addWidget(self.sub_combo2)
+
+        self.btn_add_new = QPushButton("+ Add Algorithm...")
+        self.btn_add_new.clicked.connect(self._on_add_new_clicked)
+        sub_row.addWidget(self.btn_add_new)
+
+        sub_row.addStretch()
+        self.search_hint_lbl = QLabel("Tip: Typing a case name compares all cuber sets side by side.")
+        self.search_hint_lbl.setFont(QFont("Segoe UI", 9))
+        sub_row.addWidget(self.search_hint_lbl)
+        layout.addWidget(self.sub_row_widget)
+
+        # Results Tree
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(5)
+        self.tree.setHeaderLabels(["★", "Case / Name", "Category / Cuber Set", "Moves", "Algorithm"])
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setRootIsDecorated(False)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tree.setUniformRowHeights(True)
+        hdr = self.tree.header()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        hdr.resizeSection(0, 34)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        hdr.resizeSection(1, 210)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hdr.resizeSection(2, 185)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        hdr.resizeSection(3, 62)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.tree.itemClicked.connect(self._on_item_clicked)
+        self.tree.itemDoubleClicked.connect(self._on_item_double_clicked)
+        layout.addWidget(self.tree, 1)
+
+        # Footer Buttons
+        foot = QHBoxLayout()
+        foot.setSpacing(6)
+        self.btn_star = QPushButton("★ Toggle Favorite")
+        self.btn_star.clicked.connect(self._toggle_selected_favorite)
+        foot.addWidget(self.btn_star)
+        foot.addStretch()
+
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_load = QPushButton("Load Algorithm")
+        btn_load.setDefault(True)
+        btn_load.clicked.connect(self._accept_selected)
+        foot.addWidget(btn_cancel)
+        foot.addWidget(btn_load)
+        layout.addLayout(foot)
+
+        self._all_entries = self._build_catalog()
+        self._update_tab_counts()
+        self._populate_subfilters()
+        self._refresh_tree()
+
+        is_dark = is_color_dark(app.get_active_scheme()["bg"])
+        center_window_on_parent(self, parent, 960, 640, is_dark)
+        self.search_edit.setFocus()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Down and self.search_edit.hasFocus():
+            if self.tree.topLevelItemCount() > 0:
+                self.tree.setFocus()
+                if self.tree.currentItem() is None:
+                    self.tree.setCurrentItem(self.tree.topLevelItem(0))
+                return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if self.tree.currentItem() is not None:
+                self._accept_selected()
+                return
+        super().keyPressEvent(event)
+
+    def _build_catalog(self):
+        entries = []
+        puz = self.app.puzzle
+
+        for idx, item in enumerate(self.app.custom_algs):
+            fav_key = self.app.alg_favorite_key("custom", item["name"], item["alg"])
+            entries.append({
+                "tab": "custom", "sub1": "Custom", "sub2": "Custom",
+                "name": item["name"], "category": "Custom",
+                "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
+                "fav_key": fav_key, "kind": "custom", "args": (idx,),
+            })
+
+        for item in BUILTIN_BASICS:
+            fav_key = self.app.alg_favorite_key("locked", "Basics", item["name"])
+            entries.append({
+                "tab": "basics", "sub1": "Built-in Basics", "sub2": "Built-in Basics",
+                "name": item["name"], "category": "Basics [built-in]",
+                "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
+                "fav_key": fav_key, "kind": "locked", "args": ("Basics", item["name"], item["alg"]),
+            })
+        for idx, item in enumerate(self.app.user_basics):
+            fav_key = self.app.alg_favorite_key("user_basic", item["name"], item["alg"])
+            entries.append({
+                "tab": "basics", "sub1": "User Basics", "sub2": "User Basics",
+                "name": item["name"], "category": "Basics (User)",
+                "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
+                "fav_key": fav_key, "kind": "user_basic", "args": (idx,),
+            })
+
+        for item in TWOLOOK_OLL:
+            fav_key = self.app.alg_favorite_key("locked", "OLL", item["name"])
+            entries.append({
+                "tab": "oll", "sub1": "2-Look OLL (First 10 Cases)", "sub2": "2-Look OLL",
+                "name": item["name"], "category": "OLL • 2-Look",
+                "alg": item["alg"], "moves": count_alg_moves(item["alg"], puz),
+                "fav_key": fav_key, "kind": "locked", "args": ("OLL", item["name"], item["alg"]),
+                "is_2look": True,
+            })
+
+        for grp_name, cases in OLL_GROUPS:
+            for cname, calg in cases:
+                fav_key = self.app.alg_favorite_key("locked", "OLL", cname)
+                entries.append({
+                    "tab": "oll", "sub1": grp_name, "sub2": grp_name,
+                    "name": cname, "category": f"OLL • {grp_name}",
+                    "alg": calg, "moves": count_alg_moves(calg, puz),
+                    "fav_key": fav_key, "kind": "locked", "args": ("OLL", cname, calg),
+                })
+
+        for set_name, alg_list in PLL_SETS.items():
+            cat = f"PLL ({set_name})"
+            for pname, palg in alg_list:
+                fav_key = self.app.alg_favorite_key("locked", cat, pname)
+                entries.append({
+                    "tab": "pll", "sub1": set_name, "sub2": set_name,
+                    "name": pname, "category": cat,
+                    "alg": palg, "moves": count_alg_moves(palg, puz),
+                    "fav_key": fav_key, "kind": "locked", "args": (cat, pname, palg),
+                })
+
+        for cname, calg in ROUX_TWOLOOK_CMLL:
+            fav_key = self.app.alg_favorite_key("locked", "Roux 2-Look CMLL", cname)
+            entries.append({
+                "tab": "roux", "sub1": "2-Look CMLL (9)", "sub2": "2-Look CMLL",
+                "name": cname, "category": "Roux • 2-Look CMLL",
+                "alg": calg, "moves": count_alg_moves(calg, puz),
+                "fav_key": fav_key, "kind": "locked", "args": ("Roux 2-Look CMLL", cname, calg),
+            })
+
+        for cname, calg in ROUX_LSE_ESSENTIALS:
+            fav_key = self.app.alg_favorite_key("locked", "Roux LSE", cname)
+            entries.append({
+                "tab": "roux", "sub1": "LSE Essentials (10)", "sub2": "LSE Essentials",
+                "name": cname, "category": "Roux • LSE",
+                "alg": calg, "moves": count_alg_moves(calg, puz),
+                "fav_key": fav_key, "kind": "locked", "args": ("Roux LSE", cname, calg),
+            })
+
+        for cuber_name, shape_groups in ROUX_CMLL_SETS.items():
+            cat = f"CMLL ({cuber_name})"
+            for grp_name, cases in shape_groups:
+                for cname, calg in cases:
+                    fav_key = self.app.alg_favorite_key("locked", cat, cname)
+                    entries.append({
+                        "tab": "roux", "sub1": f"Full CMLL — {cuber_name}", "sub2": grp_name,
+                        "name": cname, "category": f"CMLL ({cuber_name}) • {grp_name}",
+                        "alg": calg, "moves": count_alg_moves(calg, puz),
+                        "fav_key": fav_key, "kind": "locked", "args": (cat, cname, calg),
+                        "is_full_cmll": True,
+                    })
+
+        for cname, calg in ZZ_OCLL:
+            fav_key = self.app.alg_favorite_key("locked", "ZZ OCLL", cname)
+            entries.append({
+                "tab": "zz", "sub1": "OCLL (7) + EPLL (4)", "sub2": "OCLL (7)",
+                "name": cname, "category": "ZZ • OCLL",
+                "alg": calg, "moves": count_alg_moves(calg, puz),
+                "fav_key": fav_key, "kind": "locked", "args": ("ZZ OCLL", cname, calg),
+            })
+
+        for cname, calg in ZZ_EPLL:
+            fav_key = self.app.alg_favorite_key("locked", "ZZ EPLL", cname)
+            entries.append({
+                "tab": "zz", "sub1": "OCLL (7) + EPLL (4)", "sub2": "EPLL (4)",
+                "name": cname, "category": "ZZ • EPLL",
+                "alg": calg, "moves": count_alg_moves(calg, puz),
+                "fav_key": fav_key, "kind": "locked", "args": ("ZZ EPLL", cname, calg),
+            })
+
+        for grp_name, cases in ZZ_ZBLL_STARTER:
+            for cname, calg in cases:
+                fav_key = self.app.alg_favorite_key("locked", "ZZ ZBLL Starter", cname)
+                entries.append({
+                    "tab": "zz", "sub1": "ZBLL Starter (20)", "sub2": grp_name,
+                    "name": cname, "category": f"ZZ ZBLL • {grp_name}",
+                    "alg": calg, "moves": count_alg_moves(calg, puz),
+                    "fav_key": fav_key, "kind": "locked", "args": ("ZZ ZBLL Starter", cname, calg),
+                })
+
+        for cuber_name, shape_groups in ZZ_COLL_SETS.items():
+            cat = f"COLL ({cuber_name})"
+            for grp_name, cases in shape_groups:
+                for cname, calg in cases:
+                    fav_key = self.app.alg_favorite_key("locked", cat, cname)
+                    entries.append({
+                        "tab": "zz", "sub1": f"Full COLL — {cuber_name}", "sub2": grp_name,
+                        "name": cname, "category": f"COLL ({cuber_name}) • {grp_name}",
+                        "alg": calg, "moves": count_alg_moves(calg, puz),
+                        "fav_key": fav_key, "kind": "locked", "args": (cat, cname, calg),
+                        "is_full_coll": True,
+                    })
+
+        return entries
+
+    def _update_tab_counts(self):
+        fav_keys_seen = set()
+        for e in self._all_entries:
+            if e["fav_key"] in self.app.favorites:
+                fav_keys_seen.add(e["fav_key"])
+        self.tab_buttons["favorites"].setText(f"★ Favorites ({len(fav_keys_seen)})")
+        self.tab_buttons["custom"].setText(f"Custom ({len(self.app.custom_algs)})")
+        self.tab_buttons["basics"].setText(f"Basics ({len(BUILTIN_BASICS) + len(self.app.user_basics)})")
+
+    def _clear_search(self):
+        self.search_edit.clear()
+        self.search_edit.setFocus()
+
+    def _switch_tab(self, key):
+        self.active_tab = key
+        for k, btn in self.tab_buttons.items():
+            btn.setChecked(k == key)
+        if self.search_edit.text().strip():
+            self.search_edit.blockSignals(True)
+            self.search_edit.clear()
+            self.search_edit.blockSignals(False)
+        self._populate_subfilters()
+        self._refresh_tree()
+
+    def _populate_subfilters(self):
+        tab = self.active_tab
+        self.sub_combo1.blockSignals(True)
+        self.sub_combo2.blockSignals(True)
+        self.sub_combo1.clear()
+        self.sub_combo2.clear()
+
+        self.btn_add_new.setVisible(tab in ("custom", "basics"))
+        if tab == "custom":
+            self.btn_add_new.setText("+ Add Custom Algorithm...")
+        elif tab == "basics":
+            self.btn_add_new.setText("+ Add Basic Algorithm...")
+
+        if tab == "oll":
+            self.sub_lbl1.setText("OLL Group:")
+            self.sub_lbl1.setVisible(True)
+            self.sub_combo1.setVisible(True)
+            self.sub_combo1.addItem("All 57 OLL")
+            self.sub_combo1.addItem("2-Look OLL (First 10 Cases)")
+            for grp_name, _ in OLL_GROUPS:
+                self.sub_combo1.addItem(grp_name)
+            self.sub_lbl2.setVisible(False)
+            self.sub_combo2.setVisible(False)
+        elif tab == "pll":
+            self.sub_lbl1.setText("PLL Set:")
+            self.sub_lbl1.setVisible(True)
+            self.sub_combo1.setVisible(True)
+            self.sub_combo1.addItem("All 5 Sets (Compare)")
+            for sname in PLL_SETS.keys():
+                self.sub_combo1.addItem(sname)
+            self.sub_lbl2.setVisible(False)
+            self.sub_combo2.setVisible(False)
+        elif tab == "roux":
+            self.sub_lbl1.setText("Roux Subset:")
+            self.sub_lbl1.setVisible(True)
+            self.sub_combo1.setVisible(True)
+            self.sub_combo1.addItem("2-Look CMLL (9)")
+            self.sub_combo1.addItem("LSE Essentials (10)")
+            self.sub_combo1.addItem("Full CMLL — All 5 Cubers (Compare)")
+            for cname in ROUX_CMLL_SETS.keys():
+                self.sub_combo1.addItem(f"Full CMLL — {cname}")
+            self._populate_roux_groups()
+        elif tab == "zz":
+            self.sub_lbl1.setText("ZZ Subset:")
+            self.sub_lbl1.setVisible(True)
+            self.sub_combo1.setVisible(True)
+            self.sub_combo1.addItem("OCLL (7) + EPLL (4)")
+            self.sub_combo1.addItem("ZBLL Starter (20)")
+            self.sub_combo1.addItem("Full COLL — All 5 Cubers (Compare)")
+            for cname in ZZ_COLL_SETS.keys():
+                self.sub_combo1.addItem(f"Full COLL — {cname}")
+            self._populate_zz_groups()
+        else:
+            self.sub_lbl1.setVisible(False)
+            self.sub_combo1.setVisible(False)
+            self.sub_lbl2.setVisible(False)
+            self.sub_combo2.setVisible(False)
+
+        self.sub_combo1.blockSignals(False)
+        self.sub_combo2.blockSignals(False)
+
+    def _populate_roux_groups(self):
+        sel = self.sub_combo1.currentText()
+        show_grp = sel.startswith("Full CMLL")
+        self.sub_lbl2.setVisible(show_grp)
+        self.sub_combo2.setVisible(show_grp)
+        self.sub_combo2.clear()
+        if show_grp:
+            self.sub_combo2.addItem("All Shapes")
+            first_cuber = next(iter(ROUX_CMLL_SETS.values()))
+            for grp_name, _ in first_cuber:
+                self.sub_combo2.addItem(grp_name)
+
+    def _populate_zz_groups(self):
+        sel = self.sub_combo1.currentText()
+        show_grp = sel.startswith("Full COLL") or sel == "ZBLL Starter (20)"
+        self.sub_lbl2.setVisible(show_grp)
+        self.sub_combo2.setVisible(show_grp)
+        self.sub_combo2.clear()
+        if sel.startswith("Full COLL"):
+            self.sub_combo2.addItem("All Sets")
+            first_cuber = next(iter(ZZ_COLL_SETS.values()))
+            for grp_name, _ in first_cuber:
+                self.sub_combo2.addItem(grp_name)
+        elif sel == "ZBLL Starter (20)":
+            self.sub_combo2.addItem("All Sets")
+            for grp_name, _ in ZZ_ZBLL_STARTER:
+                self.sub_combo2.addItem(grp_name)
+
+    def _on_sub1_changed(self, _text):
+        self.sub_combo2.blockSignals(True)
+        if self.active_tab == "roux":
+            self._populate_roux_groups()
+        elif self.active_tab == "zz":
+            self._populate_zz_groups()
+        self.sub_combo2.blockSignals(False)
+        self._refresh_tree()
+
+    def _filtered_entries(self):
+        q = self.search_edit.text().strip().lower()
+        if q:
+            tokens = q.split()
+            seen = set()
+            results = []
+            for e in self._all_entries:
+                if e.get("is_2look"):
+                    continue
+                hay = f"{e['name']} {e['category']} {e['alg']}".lower()
+                if all(tok in hay for tok in tokens):
+                    sig = (e["kind"], e["args"])
+                    if sig not in seen:
+                        seen.add(sig)
+                        results.append(e)
+            results.sort(key=lambda e: (0 if e["fav_key"] in self.app.favorites else 1, e["name"].lower(), e["category"].lower()))
+            return results
+
+        tab = self.active_tab
+        if tab == "favorites":
+            seen = set()
+            out = []
+            for e in self._all_entries:
+                if e.get("is_2look"):
+                    continue
+                if e["fav_key"] in self.app.favorites and e["fav_key"] not in seen:
+                    seen.add(e["fav_key"])
+                    out.append(e)
+            return out
+
+        if tab in ("custom", "basics"):
+            return [e for e in self._all_entries if e["tab"] == tab]
+
+        sub1 = self.sub_combo1.currentText()
+        sub2 = self.sub_combo2.currentText()
+
+        if tab == "oll":
+            if sub1 == "All 57 OLL":
+                return [e for e in self._all_entries if e["tab"] == "oll" and not e.get("is_2look")]
+            return [e for e in self._all_entries if e["tab"] == "oll" and e["sub1"] == sub1]
+
+        if tab == "pll":
+            if sub1 == "All 5 Sets (Compare)":
+                out = [e for e in self._all_entries if e["tab"] == "pll"]
+                out.sort(key=lambda e: (e["name"].lower(), e["sub1"].lower()))
+                return out
+            return [e for e in self._all_entries if e["tab"] == "pll" and e["sub1"] == sub1]
+
+        if tab == "roux":
+            if sub1 == "Full CMLL — All 5 Cubers (Compare)":
+                out = [e for e in self._all_entries if e.get("is_full_cmll")]
+                if sub2 and sub2 != "All Shapes":
+                    out = [e for e in out if e["sub2"] == sub2]
+                out.sort(key=lambda e: (e["sub2"].lower(), e["name"].lower(), e["category"].lower()))
+                return out
+            out = [e for e in self._all_entries if e["tab"] == "roux" and e["sub1"] == sub1]
+            if sub1.startswith("Full CMLL") and sub2 and sub2 != "All Shapes":
+                out = [e for e in out if e["sub2"] == sub2]
+            return out
+
+        if tab == "zz":
+            if sub1 == "Full COLL — All 5 Cubers (Compare)":
+                out = [e for e in self._all_entries if e.get("is_full_coll")]
+                if sub2 and sub2 != "All Sets":
+                    out = [e for e in out if e["sub2"] == sub2]
+                out.sort(key=lambda e: (e["sub2"].lower(), e["name"].lower(), e["category"].lower()))
+                return out
+            out = [e for e in self._all_entries if e["tab"] == "zz" and e["sub1"] == sub1]
+            if (sub1.startswith("Full COLL") or sub1 == "ZBLL Starter (20)") and sub2 and sub2 != "All Sets":
+                out = [e for e in out if e["sub2"] == sub2]
+            return out
+
+        return []
+
+    def _refresh_tree(self):
+        q = self.search_edit.text().strip()
+        self.sub_row_widget.setVisible(not bool(q))
+        rows = self._filtered_entries()
+        self.tree.clear()
+        mono_fnt = QFont("Consolas", 10)
+        for e in rows:
+            is_fav = e["fav_key"] in self.app.favorites
+            alg_preview = "  /  ".join(ln.strip() for ln in e["alg"].splitlines() if ln.strip())
+            item = QTreeWidgetItem([
+                "★" if is_fav else "☆",
+                e["name"],
+                e["category"],
+                str(e["moves"]),
+                alg_preview,
+            ])
+            item.setTextAlignment(0, Qt.AlignmentFlag.AlignCenter)
+            item.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
+            item.setFont(4, mono_fnt)
+            item.setData(0, Qt.ItemDataRole.UserRole, e)
+            self.tree.addTopLevelItem(item)
+        if self.tree.topLevelItemCount() > 0:
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        scope = "search matches" if q else "algorithms"
+        self.count_lbl.setText(f"{len(rows)} {scope}")
+
+    def _on_item_clicked(self, item, col):
+        if col == 0 and item is not None:
+            e = item.data(0, Qt.ItemDataRole.UserRole)
+            if e:
+                now_fav = self.app.toggle_favorite_key(e["fav_key"])
+                item.setText(0, "★" if now_fav else "☆")
+                self._update_tab_counts()
+                if self.active_tab == "favorites" and not self.search_edit.text().strip() and not now_fav:
+                    self._refresh_tree()
+
+    def _toggle_selected_favorite(self):
+        item = self.tree.currentItem()
+        if item is None:
+            return
+        self._on_item_clicked(item, 0)
+
+    def _on_item_double_clicked(self, item, col):
+        if col == 0:
+            return
+        self._accept_selected()
+
+    def _on_add_new_clicked(self):
+        target = "Basics" if self.active_tab == "basics" else "Custom"
+        self.selected_action = ("add", target)
+        self.accept()
+
+    def _accept_selected(self):
+        item = self.tree.currentItem()
+        if item is None:
+            return
+        e = item.data(0, Qt.ItemDataRole.UserRole)
+        if not e:
+            return
+        self.selected_action = ("select", e["kind"], e["args"])
+        self.accept()
+
+
 class HelpDialog(QDialog):
     def __init__(self, parent, initial_tab=0, app=None):
         super().__init__(parent)
@@ -3645,7 +4403,7 @@ class HelpDialog(QDialog):
             ("Controls & Cube View", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
             ("Translation, Library & csTimer", HELP_OUTPUTS),
-            ("Appearance & Cube Skins", HELP_SKINS),
+            ("UI Themes & Cube Skin", HELP_SKINS),
         ]
         for title, body in tabs:
             txt = QTextEdit()
@@ -3752,8 +4510,14 @@ class RubiksCubeApp(QMainWindow):
         self.setWindowTitle(f"{APP_NAME} (v{APP_VERSION})")
         self.resize(1440, 880)
         self.setMinimumSize(1120, 700)
+        self.setAcceptDrops(True)
 
         self.settings = load_settings_file()
+        self.favorites = set(self.settings.get("favorites", []))
+        self._cube_undo_stack = []
+        self._cube_redo_stack = []
+        self._last_setup_was_inverse = False
+        self._saved_splitter_sizes = list(self.settings.get("splitter_sizes", []))
 
         self.skins = SkinManager(self)
         self.skins.set_anim_settings(
@@ -3775,8 +4539,8 @@ class RubiksCubeApp(QMainWindow):
         self.puzzle = self.settings.get("puzzle", "3x3x3")
         if self.puzzle not in PUZZLES:
             self.puzzle = "3x3x3"
-        self.orig_front = "F"
-        self.orig_top = "U"
+        self.orig_front = self.settings.get("orig_front", "F")
+        self.orig_top = self.settings.get("orig_top", "U")
         self.show_labels = True
         self.show_letters = True
         self.show_ref_cube = bool(self.settings.get("show_ref_cube", True))
@@ -3812,6 +4576,7 @@ class RubiksCubeApp(QMainWindow):
         self.play_step = 0
         self.play_timestamps = []
         self.real_pace = False
+        self.loop_playback = bool(self.settings.get("loop_playback", False))
         self.is_playing = False
         self.play_dir = 1
         self.anim_state = None
@@ -3851,17 +4616,21 @@ class RubiksCubeApp(QMainWindow):
         self.snap_timer.setSingleShot(True)
         self.snap_timer.timeout.connect(self._tick_snap_release)
 
+        self._loop_timer = QTimer(self)
+        self._loop_timer.setSingleShot(True)
+        self._loop_timer.timeout.connect(self._restart_loop_playback)
+
         self._build_menu_bar()
         self._build_ui()
         self._bind_shortcuts()
 
-        self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
-        self._update_orig_top_options()
+        self._restore_last_session_alg()
+        self._sync_orig_position_combos()
         self._update_outputs()
         self.apply_active_theme()
 
-        QTimer.singleShot(40, self._apply_default_splitter_sizes)
-        QTimer.singleShot(80, self._render_cubes)
+        QTimer.singleShot(60, self._restore_or_default_splitter_sizes)
+        QTimer.singleShot(100, self._render_cubes)
 
     # --------------------------------------------------------------------------
     # Window Lifecycle Events
@@ -3878,16 +4647,73 @@ class RubiksCubeApp(QMainWindow):
         self.anim_timer.stop()
         self.instant_autoplay_timer.stop()
         self.snap_timer.stop()
+        self._loop_timer.stop()
         self.save_settings()
         self.skins.shutdown()
         self.viewport.cleanup_gl()
         super().closeEvent(event)
+
+    # --- Drag-and-Drop Support (Playback Files & Skins) ---
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    p = url.toLocalFile()
+                    ext = os.path.splitext(p)[1].lower()
+                    if os.path.isdir(p) or ext in (".json", ".txt", ".csv", ".md") or ext in SKIN_MEDIA_EXTS:
+                        event.acceptProposedAction()
+                        return
+        event.ignore()
+
+    def dropEvent(self, event):
+        urls = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if not urls:
+            return
+        for p in urls:
+            ext = os.path.splitext(p)[1].lower()
+            if os.path.isdir(p):
+                loaded, missing = self.skins.load_from_folder(p)
+                self.on_skins_updated()
+                msg = f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"
+                if missing:
+                    msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
+                QMessageBox.information(self, "Skin Folder Dropped", msg)
+            elif ext in (".json", ".txt", ".csv", ".md"):
+                self._load_playback_file_from_path(p)
+            elif ext in SKIN_MEDIA_EXTS:
+                stem = os.path.splitext(os.path.basename(p))[0].strip().lower()
+                face_map = {
+                    "white": "U", "u": "U", "yellow": "D", "d": "D",
+                    "green": "F", "f": "F", "blue": "B", "b": "B",
+                    "orange": "L", "l": "L", "red": "R", "r": "R",
+                }
+                fkey = face_map.get(stem)
+                if not fkey:
+                    choices = [f"{k} — {FACE_DEFS[k]['label']}" for k in SKIN_FACE_ORDER]
+                    sel, ok = QInputDialog.getItem(
+                        self,
+                        "Choose Cube Face",
+                        f"Apply '{os.path.basename(p)}' to which face?",
+                        choices,
+                        0,
+                        False,
+                    )
+                    if not ok or not sel:
+                        continue
+                    fkey = sel[0]
+                ok, err = self.skins.load_face_file(fkey, p)
+                if ok:
+                    self.on_skins_updated()
+                    self._set_status_text(f"Applied '{os.path.basename(p)}' to {FACE_DEFS[fkey]['name']}.")
+                else:
+                    QMessageBox.critical(self, "Skin Load Error", f"Could not load media:\n{err}")
 
     # --------------------------------------------------------------------------
     # Settings, Themes & Persistence
     # --------------------------------------------------------------------------
 
     def save_settings(self):
+        self.settings["settings_version"] = APP_VERSION
         self.settings["puzzle"] = self.puzzle
         self.settings["controls_on_left"] = self.controls_on_left
         self.settings["show_ref_cube"] = self.show_ref_cube
@@ -3895,6 +4721,17 @@ class RubiksCubeApp(QMainWindow):
         self.settings["theme"] = self.theme_name
         self.settings["skins_paused"] = self.skins.user_paused
         self.settings["output_visible"] = dict(self.output_visible)
+        self.settings["favorites"] = sorted(self.favorites)
+        self.settings["orig_front"] = self.orig_front
+        self.settings["orig_top"] = self.orig_top
+        self.settings["loop_playback"] = self.loop_playback
+        if hasattr(self, "main_splitter"):
+            sz = self.main_splitter.sizes()
+            if len(sz) == 2 and sz[0] > 100 and sz[1] > 100:
+                self.settings["splitter_sizes"] = sz
+        ref = getattr(self, "active_alg_ref", None)
+        if ref and ref[0] in ("custom", "user_basic", "locked"):
+            self.settings["last_alg_ref"] = list(ref)
         save_settings_file(self.settings)
 
     def save_skin_settings(self):
@@ -4102,6 +4939,12 @@ class RubiksCubeApp(QMainWindow):
         QPushButton:pressed {{
             background-color: {accent};
             color: {accent_fg};
+        }}
+        QPushButton:checked {{
+            background-color: {accent};
+            color: {accent_fg};
+            border-color: {accent};
+            font-weight: bold;
         }}
         QPushButton:disabled {{
             color: {border};
@@ -4319,7 +5162,7 @@ class RubiksCubeApp(QMainWindow):
         self._schedule_render()
 
     # --------------------------------------------------------------------------
-    # Menu Bar (File, Puzzle, View, Appearance, Help)
+    # Menu Bar (File, Puzzle, View, UI Themes, Cube Skin, Help)
     # --------------------------------------------------------------------------
 
     def _build_menu_bar(self):
@@ -4330,6 +5173,7 @@ class RubiksCubeApp(QMainWindow):
         file_menu.addAction("Preferences...", self._open_preferences)
         file_menu.addSeparator()
         file_menu.addAction("Load Playback File (csTimer / Alg)...", self._load_playback_file)
+        file_menu.addAction("Save Cube Snapshot (PNG)...", self._save_cube_snapshot)
         file_menu.addSeparator()
         file_menu.addAction("Import Algorithms...", self._import_algs_dialog)
         file_menu.addAction("Export Algorithms...", self._export_algs_dialog)
@@ -4350,8 +5194,9 @@ class RubiksCubeApp(QMainWindow):
             puzzle_menu.addAction(act)
             self.puzzle_actions[p] = act
         puzzle_menu.addSeparator()
-        puzzle_menu.addAction("Reset Cube to Solved (R)", self._reset_cube_playback)
+        puzzle_menu.addAction("Generate Random Scramble", self._generate_random_scramble)
         puzzle_menu.addAction("Apply Inverse Setup (Play Solves Cube)", self._apply_inverse_setup)
+        puzzle_menu.addAction("Reset Cube to Solved (R)", self._reset_cube_playback)
 
         # VIEW
         view_menu = mb.addMenu("View")
@@ -4379,6 +5224,7 @@ class RubiksCubeApp(QMainWindow):
         view_menu.addAction(self.act_ctrl_left)
 
         view_menu.addSeparator()
+        view_menu.addAction("Toggle Full Screen (F11)", self._toggle_fullscreen)
         view_menu.addAction("Reset View (Match Original Position)", self._reset_view_only)
         view_menu.addSeparator()
 
@@ -4397,9 +5243,10 @@ class RubiksCubeApp(QMainWindow):
         self.act_show_playback.toggled.connect(self._on_toggle_playback_panel)
         view_menu.addAction(self.act_show_playback)
 
-        # APPEARANCE
-        self.appearance_menu = mb.addMenu("Appearance")
-        self.appearance_menu.aboutToShow.connect(self._update_appearance_menu_state)
+        # UI THEMES (Reset to Default first -> Classic Dark, then all 15 themes)
+        self.themes_menu = mb.addMenu("UI Themes")
+        self.themes_menu.addAction("Reset to Default", self.reset_default_theme)
+        self.themes_menu.addSeparator()
         self.theme_action_group = QActionGroup(self)
         self.theme_action_group.setExclusive(True)
         self.theme_actions = {}
@@ -4408,27 +5255,28 @@ class RubiksCubeApp(QMainWindow):
             act.setChecked(name == self.theme_name)
             act.triggered.connect(lambda _chk=False, n=name: self._set_theme(n))
             self.theme_action_group.addAction(act)
-            self.appearance_menu.addAction(act)
+            self.themes_menu.addAction(act)
             self.theme_actions[name] = act
-        self.appearance_menu.addSeparator()
-        self.appearance_menu.addAction("Cube Skins...", self._open_skins)
-        self.appearance_menu.addAction("Load Skin Folder...", lambda: self.load_skin_folder_prompt(self))
-        self.act_save_skin = self.appearance_menu.addAction("Save Custom Cube Skin...", lambda: self.save_custom_skin_prompt(self))
-        self.act_pause_skins = self.appearance_menu.addAction("Pause Animated Skins", self.toggle_skins_paused)
-        self.appearance_menu.addAction("Clear All Skins", self.clear_all_skins)
-        self.appearance_menu.addSeparator()
-        self.appearance_menu.addAction("Reset Default Theme", self.reset_default_theme)
+
+        # CUBE SKIN (Select Cube Skin... first, then all skin actions)
+        self.cube_skin_menu = mb.addMenu("Cube Skin")
+        self.cube_skin_menu.aboutToShow.connect(self._update_cube_skin_menu_state)
+        self.cube_skin_menu.addAction("Select Cube Skin...", self._open_skins)
+        self.cube_skin_menu.addAction("Load Skin Folder...", lambda: self.load_skin_folder_prompt(self))
+        self.act_save_skin = self.cube_skin_menu.addAction("Save Custom Cube Skin...", lambda: self.save_custom_skin_prompt(self))
+        self.act_pause_skins = self.cube_skin_menu.addAction("Pause Animated Skins", self.toggle_skins_paused)
+        self.cube_skin_menu.addAction("Clear All Skins", self.clear_all_skins)
 
         # HELP
         help_menu = mb.addMenu("Help")
         help_menu.addAction("Controls && Cube View", lambda: HelpDialog(self, 0, self).exec())
         help_menu.addAction("Move Notation (2x2–7x7)", lambda: HelpDialog(self, 1, self).exec())
         help_menu.addAction("Translation, Library && csTimer", lambda: HelpDialog(self, 2, self).exec())
-        help_menu.addAction("Appearance && Cube Skins", lambda: HelpDialog(self, 3, self).exec())
+        help_menu.addAction("UI Themes && Cube Skin", lambda: HelpDialog(self, 3, self).exec())
         help_menu.addSeparator()
         help_menu.addAction("About...", lambda: AboutDialog(self, self.get_active_scheme()).exec())
 
-    def _update_appearance_menu_state(self):
+    def _update_cube_skin_menu_state(self):
         self.act_save_skin.setEnabled(self.skins.has_any_skin())
         has_anim = self.skins.has_any_animated_skin()
         self.act_pause_skins.setEnabled(has_anim)
@@ -4492,6 +5340,17 @@ class RubiksCubeApp(QMainWindow):
         btn_load_pb = QPushButton("Load Playback File...")
         btn_load_pb.clicked.connect(self._load_playback_file)
         src_row.addWidget(btn_load_pb)
+
+        btn_setup_case = QPushButton("⟲ Setup Case")
+        btn_setup_case.setToolTip("Apply inverse of current algorithm so Play visibly solves the case")
+        btn_setup_case.clicked.connect(self._apply_inverse_setup)
+        src_row.addWidget(btn_setup_case)
+
+        self.chk_loop_playback = QCheckBox("Loop")
+        self.chk_loop_playback.setToolTip("Automatically repeat playback after a brief pause")
+        self.chk_loop_playback.setChecked(self.loop_playback)
+        self.chk_loop_playback.toggled.connect(self._on_toggle_loop_playback)
+        src_row.addWidget(self.chk_loop_playback)
 
         self.chk_real_pace = QCheckBox("Real Pace")
         self.chk_real_pace.toggled.connect(lambda checked: setattr(self, "real_pace", checked))
@@ -4572,6 +5431,10 @@ class RubiksCubeApp(QMainWindow):
         self.puzzle_combo.currentTextChanged.connect(self._on_puzzle_combo_changed)
         puz_row.addWidget(self.puzzle_combo)
         puz_row.addStretch()
+        btn_scramble = QPushButton("Scramble")
+        btn_scramble.setToolTip("Generate a random scramble for the active puzzle size")
+        btn_scramble.clicked.connect(self._generate_random_scramble)
+        puz_row.addWidget(btn_scramble)
         btn_reset_view = QPushButton("Reset View")
         btn_reset_view.clicked.connect(self._reset_view_only)
         puz_row.addWidget(btn_reset_view)
@@ -4636,12 +5499,21 @@ class RubiksCubeApp(QMainWindow):
         alg_lay = QVBoxLayout(alg_box)
         alg_lay.setSpacing(6)
 
-        self.alg_menu_btn = QPushButton("Basics ▸ Sexy Move")
+        alg_pick_row = QHBoxLayout()
+        alg_pick_row.setSpacing(4)
+        self.alg_menu_btn = QPushButton("Basics ▸ Sexy Move  ▾")
         self.alg_menu_btn.setObjectName("algMenuBtn")
-        self.alg_menu = QMenu(self)
-        self.alg_menu_btn.setMenu(self.alg_menu)
-        self._rebuild_alg_menu()
-        alg_lay.addWidget(self.alg_menu_btn)
+        self.alg_menu_btn.setToolTip("Open Popup Algorithm Browser (Ctrl+K)")
+        self.alg_menu_btn.clicked.connect(self._open_alg_browser)
+        alg_pick_row.addWidget(self.alg_menu_btn, 1)
+
+        self.fav_btn = QPushButton("☆")
+        self.fav_btn.setObjectName("compactBtn")
+        self.fav_btn.setFixedWidth(32)
+        self.fav_btn.setToolTip("Star / Unstar current algorithm in ★ Favorites")
+        self.fav_btn.clicked.connect(self._toggle_current_alg_favorite)
+        alg_pick_row.addWidget(self.fav_btn)
+        alg_lay.addLayout(alg_pick_row)
 
         btn_lib_row = QHBoxLayout()
         btn_lib_row.setSpacing(4)
@@ -4661,7 +5533,13 @@ class RubiksCubeApp(QMainWindow):
         name_row.addWidget(self.name_entry, 1)
         alg_lay.addLayout(name_row)
 
-        alg_lay.addWidget(QLabel("Algorithm (auto-expands):"))
+        alg_hdr_row = QHBoxLayout()
+        alg_hdr_row.addWidget(QLabel("Algorithm (auto-expands):"))
+        alg_hdr_row.addStretch()
+        self.orig_move_count_lbl = QLabel("0 moves")
+        self.orig_move_count_lbl.setFont(QFont("Consolas", 9))
+        alg_hdr_row.addWidget(self.orig_move_count_lbl)
+        alg_lay.addLayout(alg_hdr_row)
         self.alg_text_widget = QPlainTextEdit()
         self.alg_text_widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.alg_text_widget.textChanged.connect(self._on_alg_widget_modified)
@@ -4793,7 +5671,8 @@ class RubiksCubeApp(QMainWindow):
         base_lbl = dict(OUTPUT_META)[key]
         collapsed = self.output_collapsed[key]
         self.output_widgets[key].setVisible(not collapsed)
-        self.output_headers[key].setText(f"{'▸' if collapsed else '▾'} {base_lbl}")
+        cnt = len(self._computed_tokens[key][0]) if hasattr(self, "_computed_tokens") and key in self._computed_tokens else 0
+        self.output_headers[key].setText(f"{'▸' if collapsed else '▾'} {base_lbl}  ({cnt})")
 
     def _on_toggle_output_vis(self, key, checked):
         self.output_visible[key] = bool(checked)
@@ -4817,6 +5696,14 @@ class RubiksCubeApp(QMainWindow):
             act.blockSignals(False)
             self.output_visible[key] = True
         self._refresh_output_visibility()
+
+    def _restore_or_default_splitter_sizes(self):
+        sz = getattr(self, "_saved_splitter_sizes", [])
+        if len(sz) == 2 and sz[0] > 200 and sz[1] > 200:
+            self.main_splitter.setSizes(sz)
+            self._saved_splitter_sizes = []
+            return
+        self._apply_default_splitter_sizes()
 
     def _apply_default_splitter_sizes(self):
         w = self.main_splitter.width()
@@ -4900,6 +5787,12 @@ class RubiksCubeApp(QMainWindow):
             (Qt.Key.Key_Left, self._shortcut_step_back),
             (Qt.Key.Key_Right, self._shortcut_step_fwd),
             ("R", self._shortcut_reset),
+            ("Ctrl+K", self._open_alg_browser),
+            ("Ctrl+Z", self._shortcut_undo),
+            ("Ctrl+Y", self._shortcut_redo),
+            ("Ctrl+Shift+Z", self._shortcut_redo),
+            (Qt.Key.Key_F11, self._toggle_fullscreen),
+            (Qt.Key.Key_Escape, self._exit_fullscreen_if_active),
         ]:
             sc = QShortcut(QKeySequence(seq), self)
             sc.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -4934,119 +5827,161 @@ class RubiksCubeApp(QMainWindow):
         if not self._focus_in_text_input():
             self._reset_cube_playback()
 
+    def _shortcut_undo(self):
+        if not self._focus_in_text_input():
+            self._undo_cube_action()
+
+    def _shortcut_redo(self):
+        if not self._focus_in_text_input():
+            self._redo_cube_action()
+
+    def _toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showMaximized()
+        else:
+            self.showFullScreen()
+
+    def _exit_fullscreen_if_active(self):
+        if self.isFullScreen():
+            self.showMaximized()
+
+    # --- Cube Undo / Redo History ---
+    def _capture_cube_history_state(self):
+        return (
+            self.nxn_cube.snapshot(),
+            [list(r) for r in self.cube_orient_mat],
+            self.play_step,
+            self._last_setup_was_inverse,
+        )
+
+    def _push_cube_undo(self):
+        self._cube_undo_stack.append(self._capture_cube_history_state())
+        if len(self._cube_undo_stack) > 60:
+            self._cube_undo_stack.pop(0)
+        self._cube_redo_stack.clear()
+
+    def _apply_cube_history_state(self, state):
+        snap, orient_mat, step_idx, was_inv = state
+        self._pause_playback(snap_anim=True)
+        self._cancel_cube_snap_anim()
+        self.nxn_cube.restore_snapshot(snap)
+        self.cube_orient_mat = [list(r) for r in orient_mat]
+        self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
+        self.play_step = min(step_idx, len(self.play_tokens))
+        self._last_setup_was_inverse = was_inv
+        self._update_token_display()
+        self._update_outputs(reset_cube=False, refresh_render=False)
+        self._render_cubes()
+
+    def _undo_cube_action(self):
+        if not self._cube_undo_stack:
+            return
+        self._cube_redo_stack.append(self._capture_cube_history_state())
+        prev_state = self._cube_undo_stack.pop()
+        self._apply_cube_history_state(prev_state)
+        self._set_status_text("Undid last cube action.")
+
+    def _redo_cube_action(self):
+        if not self._cube_redo_stack:
+            return
+        self._cube_undo_stack.append(self._capture_cube_history_state())
+        next_state = self._cube_redo_stack.pop()
+        self._apply_cube_history_state(next_state)
+        self._set_status_text("Redid cube action.")
+
     # --------------------------------------------------------------------------
     # Cascading Algorithm Submenu & Library CRUD (With Delete Confirmation)
     # --------------------------------------------------------------------------
 
     def _rebuild_alg_menu(self):
-        self.alg_menu.clear()
+        """Compatibility no-op: v7.2 uses the dynamic Popup Algorithm Browser."""
+        self._update_fav_btn_ui()
 
-        custom_sub = self.alg_menu.addMenu("Custom")
-        custom_sub.addAction("+ Add Custom Algorithm...", lambda: self._start_add_mode("Custom"))
-        if self.custom_algs:
-            custom_sub.addSeparator()
-            for idx, item in enumerate(self.custom_algs):
-                custom_sub.addAction(item["name"], lambda i=idx: self._select_alg_entry("custom", i))
+    @staticmethod
+    def alg_favorite_key(kind, part1, part2=""):
+        return f"{kind}::{part1}::{part2}"
 
-        basics_sub = self.alg_menu.addMenu("Basics")
-        basics_sub.addAction("+ Add Basic Algorithm...", lambda: self._start_add_mode("Basics"))
-        basics_sub.addSeparator()
-        for item in BUILTIN_BASICS:
-            basics_sub.addAction(
-                f"{item['name']}  [locked]",
-                lambda it=item: self._select_alg_entry("locked", "Basics", it["name"], it["alg"]),
-            )
-        if self.user_basics:
-            basics_sub.addSeparator()
-            for idx, item in enumerate(self.user_basics):
-                basics_sub.addAction(item["name"], lambda i=idx: self._select_alg_entry("user_basic", i))
+    def _current_alg_favorite_key(self):
+        ref = self.active_alg_ref
+        if not ref:
+            return None
+        if ref[0] == "custom" and 0 <= ref[1] < len(self.custom_algs):
+            it = self.custom_algs[ref[1]]
+            return self.alg_favorite_key("custom", it["name"], it["alg"])
+        if ref[0] == "user_basic" and 0 <= ref[1] < len(self.user_basics):
+            it = self.user_basics[ref[1]]
+            return self.alg_favorite_key("user_basic", it["name"], it["alg"])
+        if ref[0] == "locked" and len(ref) >= 3:
+            return self.alg_favorite_key("locked", ref[1], ref[2])
+        return None
 
-        oll_sub = self.alg_menu.addMenu("OLL (57)")
-        twolook_sub = oll_sub.addMenu("2-Look OLL (First 10 Cases)")
-        for item in TWOLOOK_OLL:
-            twolook_sub.addAction(
-                item["name"],
-                lambda it=item: self._select_alg_entry("locked", "OLL", it["name"], it["alg"]),
-            )
-        oll_sub.addSeparator()
-        for grp_name, cases in OLL_GROUPS:
-            grp_sub = oll_sub.addMenu(grp_name)
-            for cname, calg in cases:
-                grp_sub.addAction(cname, lambda n=cname, a=calg: self._select_alg_entry("locked", "OLL", n, a))
+    def toggle_favorite_key(self, fav_key):
+        if not fav_key:
+            return False
+        if fav_key in self.favorites:
+            self.favorites.remove(fav_key)
+            now_fav = False
+        else:
+            self.favorites.add(fav_key)
+            now_fav = True
+        self._update_fav_btn_ui()
+        self.save_settings()
+        return now_fav
 
-        pll_sub = self.alg_menu.addMenu("PLL (21)")
-        for set_name, alg_list in PLL_SETS.items():
-            cubist_sub = pll_sub.addMenu(set_name)
-            for idx, (pname, palg) in enumerate(alg_list):
-                if idx == 6:
-                    cubist_sub.addSeparator()
-                cubist_sub.addAction(
-                    pname,
-                    lambda s=set_name, n=pname, a=palg: self._select_alg_entry("locked", f"PLL ({s})", n, a),
-                )
+    def _toggle_current_alg_favorite(self):
+        fk = self._current_alg_favorite_key()
+        if not fk:
+            self._set_status_text("Save this algorithm first to add it to ★ Favorites.")
+            return
+        now_fav = self.toggle_favorite_key(fk)
+        self._set_status_text("Added to ★ Favorites." if now_fav else "Removed from ★ Favorites.")
 
-        roux_sub = self.alg_menu.addMenu("Roux")
-        roux_2l_sub = roux_sub.addMenu("2-Look CMLL (9)")
-        for cname, calg in ROUX_TWOLOOK_CMLL:
-            roux_2l_sub.addAction(
-                cname,
-                lambda n=cname, a=calg: self._select_alg_entry("locked", "Roux 2-Look CMLL", n, a),
-            )
-        roux_lse_sub = roux_sub.addMenu("LSE Essentials (10)")
-        for cname, calg in ROUX_LSE_ESSENTIALS:
-            roux_lse_sub.addAction(
-                cname,
-                lambda n=cname, a=calg: self._select_alg_entry("locked", "Roux LSE", n, a),
-            )
-        roux_sub.addSeparator()
-        roux_cmll_sub = roux_sub.addMenu("Full CMLL (42)")
-        for cuber_name, shape_groups in ROUX_CMLL_SETS.items():
-            cuber_sub = roux_cmll_sub.addMenu(cuber_name)
-            for grp_name, cases in shape_groups:
-                grp_sub = cuber_sub.addMenu(grp_name)
-                for cname, calg in cases:
-                    grp_sub.addAction(
-                        cname,
-                        lambda s=cuber_name, n=cname, a=calg: self._select_alg_entry("locked", f"CMLL ({s})", n, a),
-                    )
+    def _update_fav_btn_ui(self):
+        if not hasattr(self, "fav_btn"):
+            return
+        fk = self._current_alg_favorite_key()
+        is_fav = bool(fk and fk in self.favorites)
+        self.fav_btn.setText("★" if is_fav else "☆")
 
-        zz_sub = self.alg_menu.addMenu("ZZ")
-        zz_2l_sub = zz_sub.addMenu("OCLL (7) + EPLL (4)")
-        for cname, calg in ZZ_OCLL:
-            zz_2l_sub.addAction(
-                cname,
-                lambda n=cname, a=calg: self._select_alg_entry("locked", "ZZ OCLL", n, a),
-            )
-        zz_2l_sub.addSeparator()
-        for cname, calg in ZZ_EPLL:
-            zz_2l_sub.addAction(
-                cname,
-                lambda n=cname, a=calg: self._select_alg_entry("locked", "ZZ EPLL", n, a),
-            )
-        zz_zbll_sub = zz_sub.addMenu("ZBLL Starter (20)")
-        for grp_name, cases in ZZ_ZBLL_STARTER:
-            grp_sub = zz_zbll_sub.addMenu(grp_name)
-            for cname, calg in cases:
-                grp_sub.addAction(
-                    cname,
-                    lambda n=cname, a=calg: self._select_alg_entry("locked", "ZZ ZBLL Starter", n, a),
-                )
-        zz_sub.addSeparator()
-        zz_coll_sub = zz_sub.addMenu("Full COLL (40)")
-        for cuber_name, shape_groups in ZZ_COLL_SETS.items():
-            cuber_sub = zz_coll_sub.addMenu(cuber_name)
-            for grp_name, cases in shape_groups:
-                grp_sub = cuber_sub.addMenu(grp_name)
-                for cname, calg in cases:
-                    grp_sub.addAction(
-                        cname,
-                        lambda s=cuber_name, n=cname, a=calg: self._select_alg_entry("locked", f"COLL ({s})", n, a),
-                    )
+    def _open_alg_browser(self):
+        dlg = AlgorithmBrowserDialog(self, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_action:
+            act = dlg.selected_action
+            if act[0] == "add":
+                self._start_add_mode(act[1])
+            elif act[0] == "select":
+                self._select_alg_entry(act[1], *act[2])
+
+    def _restore_last_session_alg(self):
+        saved = self.settings.get("last_alg_ref")
+        try:
+            if isinstance(saved, list) and saved:
+                kind = saved[0]
+                if kind == "custom" and len(saved) >= 2 and 0 <= int(saved[1]) < len(self.custom_algs):
+                    self._select_alg_entry("custom", int(saved[1]))
+                    return
+                if kind == "user_basic" and len(saved) >= 2 and 0 <= int(saved[1]) < len(self.user_basics):
+                    self._select_alg_entry("user_basic", int(saved[1]))
+                    return
+                if kind == "locked" and len(saved) >= 4:
+                    self._select_alg_entry("locked", str(saved[1]), str(saved[2]), str(saved[3]))
+                    return
+        except Exception:
+            pass
+        self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
+
+    def _sync_orig_position_combos(self):
+        self._updating_combos = True
+        front_idx = FACE_ORDER.index(self.orig_front) if self.orig_front in FACE_ORDER else 0
+        self.orig_front_combo.setCurrentIndex(front_idx)
+        self._updating_combos = False
+        self._update_orig_top_options()
 
     def _start_add_mode(self, target_cat):
         self.play_timestamps = []
         self.active_alg_ref = ("add", target_cat)
-        self.alg_menu_btn.setText(f"{target_cat} ▸ + New Algorithm")
+        self.alg_menu_btn.setText(f"{target_cat} ▸ + New Algorithm  ▾")
+        self._update_fav_btn_ui()
         self.name_entry.setText("")
         self._set_alg_input_text("")
         self.save_btn.setText(f"Add to {target_cat}")
@@ -5061,7 +5996,7 @@ class RubiksCubeApp(QMainWindow):
             idx = args[0]
             item = self.custom_algs[idx]
             self.active_alg_ref = ("custom", idx)
-            self.alg_menu_btn.setText(f"Custom ▸ {item['name']}")
+            self.alg_menu_btn.setText(f"Custom ▸ {item['name']}  ▾")
             self.name_entry.setText(item["name"])
             self._set_alg_input_text(item["alg"])
             self.save_btn.setText("Update Alg")
@@ -5071,7 +6006,7 @@ class RubiksCubeApp(QMainWindow):
             idx = args[0]
             item = self.user_basics[idx]
             self.active_alg_ref = ("user_basic", idx)
-            self.alg_menu_btn.setText(f"Basics ▸ {item['name']}")
+            self.alg_menu_btn.setText(f"Basics ▸ {item['name']}  ▾")
             self.name_entry.setText(item["name"])
             self._set_alg_input_text(item["alg"])
             self.save_btn.setText("Update Alg")
@@ -5080,13 +6015,15 @@ class RubiksCubeApp(QMainWindow):
         else:
             cat, name, alg = args
             self.active_alg_ref = ("locked", cat, name, alg)
-            self.alg_menu_btn.setText(f"{cat} ▸ {name}")
+            self.alg_menu_btn.setText(f"{cat} ▸ {name}  ▾")
             self.name_entry.setText(name)
             self._set_alg_input_text(alg)
             self.save_btn.setText("Save Copy to Custom")
             self.del_btn.setEnabled(False)
             self._set_status_text("Built-in (locked). Edit freely or save a copy to Custom.")
 
+        self._last_setup_was_inverse = False
+        self._update_fav_btn_ui()
         self._update_outputs()
 
     def _get_alg_input_text(self):
@@ -5300,6 +6237,28 @@ class RubiksCubeApp(QMainWindow):
             self._rebuild_alg_menu()
             self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
 
+    def _save_cube_snapshot(self):
+        default_name = os.path.join(
+            self.settings.get("alg_dir", APP_DIR),
+            f"rubiks_cube_{self.puzzle}_snapshot.png",
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Cube Snapshot (PNG)",
+            default_name,
+            "PNG Image (*.png)",
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        img = self.viewport.capture_snapshot_image()
+        if img is not None and not img.isNull() and img.save(path, "PNG"):
+            self._set_status_text(f"Saved snapshot: {os.path.basename(path)}")
+            QMessageBox.information(self, "Snapshot Saved", f"Saved cube snapshot to:\n{path}")
+        else:
+            QMessageBox.critical(self, "Snapshot Error", "Could not capture cube snapshot.")
+
     def _load_playback_file(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -5309,6 +6268,9 @@ class RubiksCubeApp(QMainWindow):
         )
         if not path:
             return
+        self._load_playback_file_from_path(path)
+
+    def _load_playback_file_from_path(self, path):
         ext = os.path.splitext(path)[1].lower()
         try:
             if ext == ".json":
@@ -5409,9 +6371,28 @@ class RubiksCubeApp(QMainWindow):
         self._render_cubes()
         self.save_settings()
 
-    def _apply_inverse_setup(self):
+    def _generate_random_scramble(self):
+        self._push_cube_undo()
+        scr = generate_random_scramble(self.puzzle)
+        self.play_timestamps = []
+        self._last_setup_was_inverse = False
+        self.active_alg_ref = ("add", "Custom")
+        self.alg_menu_btn.setText(f"Scramble ▸ Random ({self.puzzle})  ▾")
+        self.name_entry.setText(f"Random Scramble ({self.puzzle})")
+        self._set_alg_input_text(scr)
+        self.save_btn.setText("Add to Custom")
+        self.del_btn.setEnabled(False)
+        self._update_fav_btn_ui()
+        self._set_play_source_label(PLAY_SOURCES[0][0])
+        self._update_outputs(reset_cube=True)
+        self._set_status_text(f"Generated {count_alg_moves(scr, self.puzzle)}-move {self.puzzle} scramble. Press Play or Step.")
+
+    def _apply_inverse_setup(self, _checked=False, *, record_undo=True):
+        if record_undo:
+            self._push_cube_undo()
         self._pause_playback(snap_anim=True)
         self.play_timestamps = []
+        self._last_setup_was_inverse = True
         self.nxn_cube.reset()
         for b, m in reversed(self.play_tokens):
             axis, pred, cw_q, _ = self.nxn_cube.move_spec(
@@ -5421,6 +6402,7 @@ class RubiksCubeApp(QMainWindow):
         self.play_step = 0
         self._update_token_display()
         self._render_cubes()
+        self._set_status_text("Applied inverse setup — press Play to watch the algorithm solve the cube.")
 
     # --------------------------------------------------------------------------
     # Cube View Settings, Original Position & Live Translated Position
@@ -5477,6 +6459,7 @@ class RubiksCubeApp(QMainWindow):
         self._render_cubes()
 
     def _reset_view_only(self):
+        self._push_cube_undo()
         self._cancel_cube_snap_anim()
         self.cube_orient_mat = flat_matrix_for(self.orig_front, self.orig_top)
         self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
@@ -5514,6 +6497,9 @@ class RubiksCubeApp(QMainWindow):
 
         lines_tokens, invalid = parse_algorithm_multiline(self._get_alg_input_text(), puzzle=self.puzzle)
         self._set_warn_text(f"Ignored ({self.puzzle}): {' '.join(invalid)}" if invalid else "")
+        orig_cnt = sum(len(ln) for ln in lines_tokens)
+        if hasattr(self, "orig_move_count_lbl"):
+            self.orig_move_count_lbl.setText(f"{orig_cnt} {'move' if orig_cnt == 1 else 'moves'}")
 
         mirror_orig_lines = [mirror_left_right_tokens(toks) for toks in lines_tokens]
         undo_orig_lines = reverse_inverse_lines(lines_tokens)
@@ -5538,10 +6524,14 @@ class RubiksCubeApp(QMainWindow):
             "mirror_sel":  format_multiline(mirror_sel_lines),
             "undo_sel":    format_multiline(undo_sel_lines),
         }
+        base_labels = dict(OUTPUT_META)
         for k, val in outputs_text.items():
             w = self.output_widgets[k]
             w.setPlainText(val)
             self._auto_size_text_widget(w, val, min_h=2, max_h=7)
+            cnt = len(self._computed_tokens[k][0])
+            arrow = "▸" if self.output_collapsed[k] else "▾"
+            self.output_headers[k].setText(f"{arrow} {base_labels[k]}  ({cnt})")
 
         self._sync_playback_sequence(reset_cube=reset_cube, refresh_render=refresh_render)
 
@@ -5625,8 +6615,39 @@ class RubiksCubeApp(QMainWindow):
                     cursor.insertText(" ", fmt_todo)
         self.token_text.moveCursor(QTextCursor.MoveOperation.Start)
 
-    def _reset_cube_playback(self):
+    def _on_toggle_loop_playback(self, checked):
+        self.loop_playback = bool(checked)
+        self.save_settings()
+
+    def _restart_loop_playback(self):
+        if not self.is_playing or not self.loop_playback or not self.play_tokens:
+            return
+        if self.play_dir == 1:
+            if self._last_setup_was_inverse:
+                self._apply_inverse_setup(record_undo=False)
+            else:
+                self.nxn_cube.reset()
+                self.play_step = 0
+                self._update_token_display()
+                self._render_cubes()
+            self.is_playing = True
+            self._advance_autoplay()
+        else:
+            self.nxn_cube.reset()
+            for b, m in self.play_tokens:
+                axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, self.play_frame[0], self.play_frame[1])
+                self.nxn_cube.apply_move(axis, pred, cw_q)
+            self.play_step = len(self.play_tokens)
+            self._update_token_display()
+            self._render_cubes()
+            self.is_playing = True
+            self._advance_autoplay()
+
+    def _reset_cube_playback(self, _checked=False, *, record_undo=True):
+        if record_undo:
+            self._push_cube_undo()
         self._pause_playback(snap_anim=True)
+        self._last_setup_was_inverse = False
         self.nxn_cube.reset()
         self.play_step = 0
         self._update_token_display()
@@ -5635,27 +6656,35 @@ class RubiksCubeApp(QMainWindow):
     def _pause_playback(self, snap_anim=False):
         self.is_playing = False
         self.instant_autoplay_timer.stop()
+        self._loop_timer.stop()
         if snap_anim and self.anim_state is not None:
             self.anim_timer.stop()
             self._finish_current_anim()
 
     def _step_forward(self):
         self.is_playing = False
+        self._loop_timer.stop()
         self._finish_if_animating()
         if self.play_step < len(self.play_tokens):
+            self._push_cube_undo()
             self._enqueue_step(+1)
 
     def _step_backward(self):
         self.is_playing = False
+        self._loop_timer.stop()
         self._finish_if_animating()
         if self.play_step > 0:
+            self._push_cube_undo()
             self._enqueue_step(-1)
 
     def _play_forward(self):
         if not self.play_tokens:
             return
         if self.play_step >= len(self.play_tokens):
-            self._reset_cube_playback()
+            if self._last_setup_was_inverse:
+                self._apply_inverse_setup(record_undo=False)
+            else:
+                self._reset_cube_playback(record_undo=False)
         self.is_playing = True
         self.play_dir = 1
         if self.anim_state is None:
@@ -5677,7 +6706,10 @@ class RubiksCubeApp(QMainWindow):
         elif self.play_dir == -1 and self.play_step > 0:
             self._enqueue_step(-1)
         else:
-            self.is_playing = False
+            if self.loop_playback and self.play_tokens:
+                self._loop_timer.start(550)
+            else:
+                self.is_playing = False
 
     def _finish_if_animating(self):
         if self.anim_state is not None:
@@ -5808,6 +6840,8 @@ class RubiksCubeApp(QMainWindow):
         self.drag_axis = None
         self.drag_angle = 0.0
         target_angle = round(cur_angle / (math.pi / 2.0)) * (math.pi / 2.0)
+        if abs(target_angle) > 1e-4:
+            self._push_cube_undo()
         self._start_snap_release_anim(axis, cur_angle, target_angle)
 
     def _cancel_cube_snap_anim(self):
@@ -5914,7 +6948,7 @@ def main():
     app.setApplicationVersion(APP_VERSION)
 
     win = RubiksCubeApp()
-    win.show()
+    win.showMaximized()
     sys.exit(app.exec())
 
 
