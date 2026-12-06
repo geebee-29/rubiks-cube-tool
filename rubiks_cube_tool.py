@@ -1,5 +1,5 @@
-# rubiks_cube_tool_v70_pyside6.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v7.0 — PySide6 + OpenGL)
+# rubiks_cube_tool_v71_pyside6.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v7.1 — PySide6 + OpenGL)
 #
 # Dependencies:
 #   Required:  pip install PySide6
@@ -96,7 +96,7 @@ try:
     PYSIDE6_VERSION = getattr(PySide6, "__version__", "Installed")
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 7.0.\n"
+        "PySide6 is required to run Version 7.1.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
@@ -131,7 +131,7 @@ except ImportError:
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "7.0"
+APP_VERSION = "7.1"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -446,6 +446,436 @@ PLL_SETS = {
     ],
 }
 
+def _build_grouped_alg_set(base_groups, overrides):
+    return [
+        (grp_name, [(cname, overrides.get(cname, calg)) for cname, calg in cases])
+        for grp_name, cases in base_groups
+    ]
+
+# Roux Method Libraries (2-Look CMLL, LSE Essentials, 5x Full CMLL 42)
+ROUX_TWOLOOK_CMLL = [
+    ("1. Sune (OCLL)",                "R U R' U R U2 R'"),
+    ("2. Anti-Sune (OCLL)",           "R U2 R' U' R U' R'"),
+    ("3. H / Double Sune (OCLL)",     "R U R' U R U' R' U R U2 R'"),
+    ("4. Pi / Bruno (OCLL)",          "R U2 R2 U' R2 U' R2 U2 R"),
+    ("5. U / Headlights (OCLL)",      "R2 D R' U2 R D' R' U2 R'"),
+    ("6. T / Chameleon (OCLL)",       "r U R' U' r' F R F'"),
+    ("7. L / Bowtie (OCLL)",          "F' r U R' U' r' F R"),
+    ("8. Adjacent Corner Swap (Jb)",  "R U R' F' R U R' U' R' F R2 U' R'"),
+    ("9. Diagonal Corner Swap (Y)",   "F R U' R' U' R U R' F' R U R' U' R' F R F'"),
+]
+
+ROUX_LSE_ESSENTIALS = [
+    ("EO: Arrow (3U + 1D)",           "M' U M'"),
+    ("EO: Good Arrow (DF + 3U)",      "M' U' M"),
+    ("EO: 2-Flip Opposite",           "M' U M' U2 M' U M'"),
+    ("EO: 2-Flip Adjacent",           "M' U M U' M' U M'"),
+    ("EO: 4-Flip (All U Bad)",        "M' U2 M' U2 M' U M'"),
+    ("EO: 6-Flip (All LSE Bad)",      "R U' r' U' M' U r U r'"),
+    ("4b: UL/UR Insert (Top Pair)",   "U2 M2 U2"),
+    ("4c: 3-Cycle (Front / Back)",    "M' U2 M U2"),
+    ("4c: Opposite Bars (M2 U2 M2)",  "U2 M2 U2 M2"),
+    ("4c: Dots / 4-Edge Swap",        "E2 M E2 M'"),
+]
+
+_BASE_CMLL_GROUPS = [
+    ("O (2)", [
+        ("O1 (Adjacent Swap)",        "R U R' F' R U R' U' R' F R2 U' R'"),
+        ("O2 (Diagonal Swap)",        "F R U' R' U' R U R' F' R U R' U' R' F R F'"),
+    ]),
+    ("H (4)", [
+        ("H1 (Columns)",              "R U R' U R U' R' U R U2 R'"),
+        ("H2 (Rows)",                 "F R U R' U' R U R' U' R U R' U' F'"),
+        ("H3 (Right Bar / Slash)",    "R U R' U R U L' U R' U' L"),
+        ("H4 (Back Bar / Backslash)", "R U2 R2 F R F' U2 R' F R F'"),
+    ]),
+    ("Pi (6)", [
+        ("Pi1 (Right Bar)",           "F R U R' U' R U R' U' F'"),
+        ("Pi2 (Backslash)",           "R' F R U F U' R U R' U' F'"),
+        ("Pi3 (X-Checker)",           "R U2 R' U' R U R' U2 R' F R F'"),
+        ("Pi4 (Forward Slash)",       "R' F2 R U2 R U2 R' F2 U' R U' R'"),
+        ("Pi5 (Columns)",             "R' U' R U' R' U F' U F R"),
+        ("Pi6 (Left Bar)",            "L' U R U' L U' R' U' R U' R'"),
+    ]),
+    ("U (6)", [
+        ("U1 (Forward Slash)",        "R2 D R' U2 R D' R' U2 R'"),
+        ("U2 (Backslash)",            "R2 D' R U2 R' D R U2 R"),
+        ("U3 (Front Row)",            "F R U R' U' F'"),
+        ("U4 (Rows)",                 "R' U' R U' R' U2 R2 U R' U R U2 R'"),
+        ("U5 (X-Checker)",            "F R2 D R' U R D' R2 U' F'"),
+        ("U6 (Back Row)",             "F R U' R' U R U R' U R U' R' F'"),
+    ]),
+    ("T (6)", [
+        ("T1 (Left Bar)",             "R U R' U' R' F R F'"),
+        ("T2 (Right Bar)",            "L' U' L U L F' L' F"),
+        ("T3 (Rows)",                 "r' U r U2 R2 F R F' R"),
+        ("T4 (Front Row)",            "F R' F R2 U' R' U' R U R' F2"),
+        ("T5 (Back Row)",             "R' U R2 D r' U2 r D' R2 U' R"),
+        ("T6 (Columns)",              "F R U R' U' R U' R' U' R U R' F'"),
+    ]),
+    ("Sune (6)", [
+        ("S1 (Left Bar)",             "R U R' U R U2 R'"),
+        ("S2 (X-Checker)",            "L' U2 L U2 L F' L' F"),
+        ("S3 (Forward Slash)",        "F R' F' R U2 R U2 R'"),
+        ("S4 (Columns)",              "R U R' U R U' R D R' U' R D' R2"),
+        ("S5 (Right Bar)",            "R U' L' U R' U' L"),
+        ("S6 (Backslash)",            "R U R' F' R U R' U R U2 R' F R U' R'"),
+    ]),
+    ("Anti-Sune (6)", [
+        ("AS1 (Right Bar)",           "R U2 R' U' R U' R'"),
+        ("AS2 (Columns)",             "R U2 R' U2 R' F R F'"),
+        ("AS3 (Backslash)",           "R' U' R U' R' U R' D' R U R' D R2"),
+        ("AS4 (X-Checker)",           "R U2 R' F R' F' R U' R U' R'"),
+        ("AS5 (Forward Slash)",       "L' U R U' L U R'"),
+        ("AS6 (Left Bar)",            "F' r U R' U' r' F R U' R U2 R' U' R U' R'"),
+    ]),
+    ("L (6)", [
+        ("L1 (Best / Pure)",          "F R' F' R U R U' R'"),
+        ("L2 (Good)",                 "F' r U R' U' r' F R"),
+        ("L3 (Pure Diagonal)",        "R U2 R D R' U2 R D' R2"),
+        ("L4 (Front Comm)",           "R' U2 R' D' R U2 R' D R2"),
+        ("L5 (Back Comm)",            "r U2 R2 F R F' R U2 r'"),
+        ("L6 (Diagonal)",             "R U2 R' U' R U R' U' R U R' U' R U' R'"),
+    ]),
+]
+
+ROUX_CMLL_SETS = {
+    "Kian Mansour": _build_grouped_alg_set(_BASE_CMLL_GROUPS, {
+        "H1 (Columns)":              "R U2 R' U' R U R' U' R U' R'",
+        "Pi1 (Right Bar)":           "r U' r2 U r2 U r2 U' r",
+        "Pi3 (X-Checker)":           "R U2 R' U2 R' F R2 U R' U' F'",
+        "Pi4 (Forward Slash)":       "F R' F' R U2 R U' R' U R U2 R'",
+        "Pi5 (Columns)":             "R' F' U' F U' R U R' U R",
+        "U3 (Front Row)":            "R' U' F' U F R",
+        "U4 (Rows)":                 "R U R' U R U2 R2 U' R U' R' U2 R",
+        "T1 (Left Bar)":             "r U R' U' r' F R F'",
+        "T2 (Right Bar)":            "l' U' L U l F' L' F",
+        "T4 (Front Row)":            "R U2 R' U' R U' R2 U2 R U R' U R",
+        "S2 (X-Checker)":            "R U R' U R2 D R' U2 R D' R2",
+        "S4 (Columns)":              "R2 D' R U' R' D R U' R U R' U R",
+        "S5 (Right Bar)":            "r U' r' U' r U r' F' U F",
+        "AS1 (Right Bar)":           "R' U' R U' R' U2 R",
+        "AS3 (Backslash)":           "R2 D R' U R D' R' U R' U' R U' R'",
+        "L1 (Best / Pure)":          "F R' F' r U R U' r'",
+        "L2 (Good)":                 "F R U' R' U' R U2 R' U' F'",
+        "L6 (Diagonal)":             "R U R' U R U' R' U R U' R' U R U2 R'",
+    }),
+    "Sean Patrick Villanueva": _build_grouped_alg_set(_BASE_CMLL_GROUPS, {
+        "O1 (Adjacent Swap)":        "R' U2 R U2 R' F R U R' U' R' F' R2",
+        "O2 (Diagonal Swap)":        "R' U R' U' R D' R' D R' U D' R2 U' R2 D R2",
+        "H1 (Columns)":              "R' U' R U' R' U R U' R' U2 R",
+        "H3 (Right Bar / Slash)":    "R' F' R U2 R U2 R' F U' R U' R'",
+        "H4 (Back Bar / Backslash)": "F R U' R' U R U2 R' U' R U R' U' F'",
+        "Pi1 (Right Bar)":           "R U2 R2 U' R2 U' R2 U2 R",
+        "Pi2 (Backslash)":           "F U R U' R' U R U2 R' U' R U R' F'",
+        "Pi4 (Forward Slash)":       "R' U2 R U R' U' R U2 R f' U' f",
+        "Pi5 (Columns)":             "R U R' U R U' B U' B' R'",
+        "Pi6 (Left Bar)":            "R U' L' U R' U L U L' U L",
+        "U3 (Front Row)":            "R' U2 R F U' R' U' R U F'",
+        "T2 (Right Bar)":            "R' U' R' D' R U R' D R2",
+        "T3 (Rows)":                 "R' U R U2 R' L' U R U' L",
+        "T5 (Back Row)":             "R U' R2 D' r U2 r' D R2 U R'",
+        "S1 (Left Bar)":             "L' U2 L U L' U L",
+        "S3 (Forward Slash)":        "f R' F' R U2 R U2 R' U2 S'",
+        "S4 (Columns)":              "F R' U2 R F' R' F U2 F' R",
+        "S6 (Backslash)":            "R' U R U2 R' U R U2 R D R' U' R D' R'",
+        "AS2 (Columns)":             "R U2 R' U2 r' F R F' M'",
+        "AS4 (X-Checker)":           "R U' R' U2 R U' R' U2 R' D' R U R' D R",
+        "L3 (Pure Diagonal)":        "R' F' R U R' U' R' F R2 U' R' U2 R",
+        "L5 (Back Comm)":            "R' U' R U R' F' R U R' U' R' F R2",
+    }),
+    "Alexander Lau (Alex Lau)": _build_grouped_alg_set(_BASE_CMLL_GROUPS, {
+        "O1 (Adjacent Swap)":        "R U R' U' R' F R2 U' R' U' R U R' F'",
+        "O2 (Diagonal Swap)":        "F R' F R2 U' R' U' R U R' F' R U R' U' F'",
+        "H2 (Rows)":                 "R' F2 R2 U2 R' F2 R U2 R2 F2 R",
+        "H3 (Right Bar / Slash)":    "L' U' L U' L' U' R U' L U R'",
+        "Pi1 (Right Bar)":           "R' F R2 B' R2 F' R2 B R'",
+        "Pi2 (Backslash)":           "R' U' F' R U R' U' R' F R2 U2 R' U2 R",
+        "Pi3 (X-Checker)":           "R U2 R' U' R U R' U2 r' F R F' M'",
+        "Pi5 (Columns)":             "R' F' U' F U' R U S' R' U R S",
+        "Pi6 (Left Bar)":            "R U R' U F' R U2 R' U2 R' F R",
+        "U3 (Front Row)":            "R U' R' U' R U R D R' U R D' R2",
+        "U5 (X-Checker)":            "R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R",
+        "T1 (Left Bar)":             "R U R D R' U' R D' R2",
+        "T2 (Right Bar)":            "F U R U2 R' U R U R' F'",
+        "T3 (Rows)":                 "L U' L' U2 L R U' L' U R'",
+        "T4 (Front Row)":            "R' U2 R U R' U R2 U2 R' U' R U' R'",
+        "T6 (Columns)":              "R U R' U' R U' R' F' U' F R U R'",
+        "S2 (X-Checker)":            "R' U2 R U2 R B' R' B",
+        "S4 (Columns)":              "R U R' U' R' F R F' R U R' U R U2 R'",
+        "AS1 (Right Bar)":           "L' U' L U' L' U2 L",
+        "AS2 (Columns)":             "R' U' R U' R2 D' R U2 R' D R2",
+        "AS3 (Backslash)":           "F' L U2 L' F L F' U2 F L'",
+        "AS4 (X-Checker)":           "R' U' R U' R' U2 R F' L' U' L U F",
+        "L2 (Good)":                 "R' F R B' R' F' R B",
+        "L4 (Front Comm)":           "R U R' U' R' F R2 U' R' U R U R' F'",
+        "L6 (Diagonal)":             "R' U2 R U R' U' R U R' U' R U R' U R",
+    }),
+    "CriticalCubing": _build_grouped_alg_set(_BASE_CMLL_GROUPS, {
+        "O1 (Adjacent Swap)":        "L' U' L F L' U' L U L F' L2 U L",
+        "H1 (Columns)":              "R U2 R' U' R U R' U' R U' R'",
+        "H4 (Back Bar / Backslash)": "F R U' R' U R U2 R' U' R U R' U' F'",
+        "Pi1 (Right Bar)":           "F U R U' R' U R U' R' F'",
+        "Pi3 (X-Checker)":           "R U R' U' R' F R2 U R' U' R U R' U' F'",
+        "Pi4 (Forward Slash)":       "F U R U' R' U R U' R2 F' R U R U' R'",
+        "Pi5 (Columns)":             "R U D' R U R' D R2 U' R' U' R2 U2 R",
+        "U3 (Front Row)":            "R2 D' R U R' D R U R U' R' U' R",
+        "U4 (Rows)":                 "R U R' U' R U' R' U2 R U' R' U2 R U R'",
+        "U5 (X-Checker)":            "R' F R U' R' U' R U R' F' R U R' U' R' F R F' R",
+        "T1 (Left Bar)":             "r U R' U' r' F R F'",
+        "T2 (Right Bar)":            "R' F' r U R U' r' F",
+        "T3 (Rows)":                 "R' F R U R' U' R' F' R2 U' R' U2 R",
+        "T4 (Front Row)":            "L' U' L U' L' U2 L R U R' U R U2 R'",
+        "S2 (X-Checker)":            "R U R' U R2 D R' U2 R D' R2",
+        "S4 (Columns)":              "r U R' U' r' F R F' R U R' U R U2 R'",
+        "S5 (Right Bar)":            "r U' r' U' r U r' F' U F",
+        "AS2 (Columns)":             "R U2 R' U' F' R U R' U' R' F R2 U' R'",
+        "AS3 (Backslash)":           "R2 D R' U R D' R' U R' U' R U' R'",
+        "AS5 (Forward Slash)":       "R' U L U' R U L'",
+        "L1 (Best / Pure)":          "F R' F' r U R U' r'",
+        "L5 (Back Comm)":            "F R U R' U' F' R U R' U R U2 R'",
+        "L6 (Diagonal)":             "R U2 R' U' R U' R' U2 R U R' U R U2 R'",
+    }),
+    "Gilles Roux (Classic)": _build_grouped_alg_set(_BASE_CMLL_GROUPS, {
+        "O1 (Adjacent Swap)":        "R U R' U' R' F R2 U' R' U' R U R' F'",
+        "H1 (Columns)":              "R U R' U R U' R' U R U2 R'",
+        "H2 (Rows)":                 "F R U R' U' R U R' U' R U R' U' F'",
+        "Pi1 (Right Bar)":           "R' U2 R2 U R2 U R2 U2 R'",
+        "Pi2 (Backslash)":           "R' U' F' R U R' U' R' F R2 U2 R' U2 R",
+        "Pi4 (Forward Slash)":       "R' F2 R U2 R U2 R' F2 U' R U' R'",
+        "Pi5 (Columns)":             "R' U' R U' R' U F' U F R",
+        "U1 (Forward Slash)":        "L' U' L U' L' U2 L U2 R U' L' U R' U' L",
+        "U2 (Backslash)":            "R U R' U R U2 R' U2 L' U R U' L U R'",
+        "U3 (Front Row)":            "F R U R' U' F'",
+        "U4 (Rows)":                 "R' U' R U' R' U2 R2 U R' U R U2 R'",
+        "T1 (Left Bar)":             "R U R' U' R' F R F'",
+        "T2 (Right Bar)":            "R2 F2 R U2 R U2 R' F2 R U' R' U R",
+        "T3 (Rows)":                 "R' U R U2 R' L' U R U' L",
+        "T4 (Front Row)":            "R U R' U R U2 R' L' U' L U' L' U2 L",
+        "S1 (Left Bar)":             "R U R' U R U2 R'",
+        "S3 (Forward Slash)":        "R2 D' R U2 R' D R U2 R U R U R' U R U2 R'",
+        "S5 (Right Bar)":            "L U' R' U L' U' R",
+        "AS1 (Right Bar)":           "R U2 R' U' R U' R'",
+        "AS2 (Columns)":             "R U2 R' U2 R' F R2 U' R' U' R U R' F'",
+        "AS3 (Backslash)":           "R U' L' U R' U' L U R U R' U R U2 R'",
+        "AS5 (Forward Slash)":       "L' U R U' L U R'",
+        "L2 (Good)":                 "F' r U R' U' r' F R",
+        "L3 (Pure Diagonal)":        "L' U R U' L U R' U R U R' U R U2 R'",
+        "L6 (Diagonal)":             "R' U' R U' R' U R U' R' U R U' R' U2 R",
+    }),
+}
+
+# ZZ Method Libraries (OCLL + EPLL, 5x Full COLL 40, ZBLL Starter 20)
+ZZ_OCLL = [
+    ("OCLL: Sune",                    "R U R' U R U2 R'"),
+    ("OCLL: Anti-Sune",               "R U2 R' U' R U' R'"),
+    ("OCLL: H (Double Sune)",         "R U R' U R U' R' U R U2 R'"),
+    ("OCLL: Pi (Bruno)",              "R U2 R2 U' R2 U' R2 U2 R"),
+    ("OCLL: U (Headlights)",          "R2 D' R U2 R' D R U2 R"),
+    ("OCLL: T (Chameleon)",           "r U R' U' r' F R F'"),
+    ("OCLL: L (Bowtie)",              "F' r U R' U' r' F R"),
+]
+
+ZZ_EPLL = [
+    ("EPLL: Ua Perm (2-Gen RU)",      "R U' R U R U R U' R' U' R2"),
+    ("EPLL: Ub Perm (2-Gen RU)",      "R2 U R U R' U' R' U' R' U R'"),
+    ("EPLL: H Perm (MU)",             "M2 U M2 U2 M2 U M2"),
+    ("EPLL: Z Perm (MU)",             "M2 U M2 U M' U2 M2 U2 M' U2"),
+]
+
+_BASE_COLL_GROUPS = [
+    ("H (4)", [
+        ("H1 (Columns)",              "R U R' U R U' R' U R U2 R'"),
+        ("H2 (Rows)",                 "F R U R' U' R U R' U' R U R' U' F'"),
+        ("H3 (Right Bar / Slash)",    "R U R' U R U L' U R' U' L"),
+        ("H4 (Back Bar / Backslash)", "F R U' R' U R U2 R' U' R U R' U' F'"),
+    ]),
+    ("Pi (6)", [
+        ("Pi1 (Right Bar)",           "R U2 R2 U' R2 U' R2 U2 R"),
+        ("Pi2 (Backslash)",           "F U R U' R' U R U2 R' U' R U R' F'"),
+        ("Pi3 (X-Checker)",           "R U R' U' R' F R2 U R' U' R U R' U' F'"),
+        ("Pi4 (Forward Slash)",       "R' F2 R U2 R U2 R' F2 U' R U' R'"),
+        ("Pi5 (Columns)",             "R U D' R U R' D R2 U' R' U' R2 U2 R"),
+        ("Pi6 (Left Bar)",            "L' U R U' L U' R' U' R U' R'"),
+    ]),
+    ("U (6)", [
+        ("U1 (Forward Slash)",        "R2 D R' U2 R D' R' U2 R'"),
+        ("U2 (Backslash)",            "R2 D' R U2 R' D R U2 R"),
+        ("U3 (Front Row)",            "R' U2 R F U' R' U' R U F'"),
+        ("U4 (Rows)",                 "R' U' R U' R' U2 R2 U R' U R U2 R'"),
+        ("U5 (X-Checker)",            "R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R"),
+        ("U6 (Back Row)",             "F R U' R' U R U R' U R U' R' F'"),
+    ]),
+    ("T (6)", [
+        ("T1 (Left Bar)",             "r U R' U' r' F R F'"),
+        ("T2 (Right Bar)",            "l' U' L U l F' L' F"),
+        ("T3 (Rows)",                 "R' U R U2 R' L' U R U' L"),
+        ("T4 (Front Row)",            "R U2 R' U' R U' R2 U2 R U R' U R"),
+        ("T5 (Back Row)",             "R' U R2 D r' U2 r D' R2 U' R"),
+        ("T6 (Columns)",              "F R U R' U' R U' R' U' R U R' F'"),
+    ]),
+    ("L (6)", [
+        ("L1 (Best / Pure)",          "F R' F' r U R U' r'"),
+        ("L2 (Good)",                 "F' r U R' U' r' F R"),
+        ("L3 (Pure Diagonal)",        "R U2 R D R' U2 R D' R2"),
+        ("L4 (Front Comm)",           "R' U2 R' D' R U2 R' D R2"),
+        ("L5 (Back Comm)",            "r U2 R2 F R F' R U2 r'"),
+        ("L6 (Diagonal)",             "R U2 R' U' R U R' U' R U R' U' R U' R'"),
+    ]),
+    ("Sune (6)", [
+        ("S1 (Left Bar)",             "R U R' U R U2 R'"),
+        ("S2 (X-Checker)",            "R U R' U R2 D R' U2 R D' R2"),
+        ("S3 (Forward Slash)",        "f R' F' R U2 R U2 R' U2 S'"),
+        ("S4 (Columns)",              "R U R' U R U' R D R' U' R D' R2"),
+        ("S5 (Right Bar)",            "R U' L' U R' U' L"),
+        ("S6 (Backslash)",            "R U R' F' R U R' U R U2 R' F R U' R'"),
+    ]),
+    ("Anti-Sune (6)", [
+        ("AS1 (Right Bar)",           "R U2 R' U' R U' R'"),
+        ("AS2 (Columns)",             "R' U' R U' R2 D' R U2 R' D R2"),
+        ("AS3 (Backslash)",           "R' U' R U' R' U R' D' R U R' D R2"),
+        ("AS4 (X-Checker)",           "R U' R' U2 R U' R' U2 R' D' R U R' D R"),
+        ("AS5 (Forward Slash)",       "L' U R U' L U R'"),
+        ("AS6 (Left Bar)",            "F' r U R' U' r' F R U' R U2 R' U' R U' R'"),
+    ]),
+]
+
+ZZ_COLL_SETS = {
+    "Phil Yu (asmallkitten)": _build_grouped_alg_set(_BASE_COLL_GROUPS, {
+        "H1 (Columns)":              "R U2 R' U' R U R' U' R U' R'",
+        "Pi1 (Right Bar)":           "R U2 R2 U' R2 U' R2 U2 R",
+        "Pi2 (Backslash)":           "R' U' F' R U R' U' R' F R2 U2 R' U2 R",
+        "Pi4 (Forward Slash)":       "F U R U' R' U R U' R2 F' R U R U' R'",
+        "Pi6 (Left Bar)":            "R U R' U F' R U2 R' U2 R' F R",
+        "U3 (Front Row)":            "R2 D' R U R' D R U R U' R' U' R",
+        "U4 (Rows)":                 "R U R' U R U2 R2 U' R U' R' U2 R",
+        "T1 (Left Bar)":             "R U R D R' U' R D' R2",
+        "T2 (Right Bar)":            "R' U' R' D' R U R' D R2",
+        "T3 (Rows)":                 "L U' L' U2 L R U' L' U R'",
+        "T4 (Front Row)":            "R' U2 R U R' U R2 U2 R' U' R U' R'",
+        "L2 (Good)":                 "F R U' R' U' R U2 R' U' F'",
+        "L6 (Diagonal)":             "R U R' U R U' R' U R U' R' U R U2 R'",
+        "S4 (Columns)":              "R2 D' R U' R' D R U' R U R' U R",
+        "AS1 (Right Bar)":           "R' U' R U' R' U2 R",
+        "AS2 (Columns)":             "R U2 R' U' F' R U R' U' R' F R2 U' R'",
+        "AS3 (Backslash)":           "R2 D R' U R D' R' U R' U' R U' R'",
+    }),
+    "Zbigniew Zborowski (Classic)": _build_grouped_alg_set(_BASE_COLL_GROUPS, {
+        "H1 (Columns)":              "R' U' R U' R' U R U' R' U2 R",
+        "H2 (Rows)":                 "R' F2 R2 U2 R' F2 R U2 R2 F2 R",
+        "H3 (Right Bar / Slash)":    "L' U' L U' L' U' R U' L U R'",
+        "Pi1 (Right Bar)":           "R' U2 R2 U R2 U R2 U2 R'",
+        "Pi6 (Left Bar)":            "R U' L' U R' U L U L' U L",
+        "U1 (Forward Slash)":        "L' U' L U' L' U2 L U2 R U' L' U R' U' L",
+        "U2 (Backslash)":            "R U R' U R U2 R' U2 L' U R U' L U R'",
+        "U4 (Rows)":                 "R U R' U' R U' R' U2 R U' R' U2 R U R'",
+        "T2 (Right Bar)":            "R2 F2 R U2 R U2 R' F2 R U' R' U R",
+        "T4 (Front Row)":            "L' U' L U' L' U2 L R U R' U R U2 R'",
+        "T5 (Back Row)":             "R U' R2 D' r U2 r' D R2 U R'",
+        "L2 (Good)":                 "R' F R B' R' F' R B",
+        "L3 (Pure Diagonal)":        "L' U R U' L U R' U R U R' U R U2 R'",
+        "L6 (Diagonal)":             "R' U' R U' R' U R U' R' U R U' R' U2 R",
+        "S1 (Left Bar)":             "L' U2 L U L' U L",
+        "S3 (Forward Slash)":        "R2 D' R U2 R' D R U2 R U R U R' U R U2 R'",
+        "S5 (Right Bar)":            "L U' R' U L' U' R",
+        "AS1 (Right Bar)":           "L' U' L U' L' U2 L",
+        "AS2 (Columns)":             "R U2 R' U2 R' F R2 U' R' U' R U R' F'",
+        "AS3 (Backslash)":           "R U' L' U R' U' L U R U R' U R U2 R'",
+        "AS5 (Forward Slash)":       "R' U L U' R U L'",
+    }),
+    "Conrad Rider": _build_grouped_alg_set(_BASE_COLL_GROUPS, {
+        "H3 (Right Bar / Slash)":    "R' F' R U2 R U2 R' F U' R U' R'",
+        "Pi1 (Right Bar)":           "R U2 R' U' R U' R2 U' R U' R' U2 R",
+        "Pi3 (X-Checker)":           "R U2 R' U' R U R' U2 r' F R F' M'",
+        "Pi5 (Columns)":             "R' F' U' F U' R U S' R' U R S",
+        "U3 (Front Row)":            "R U' R' U' R U R D R' U R D' R2",
+        "U5 (X-Checker)":            "R' F R U' R' U' R U R' F' R U R' U' R' F R F' R",
+        "T2 (Right Bar)":            "F U R U2 R' U R U R' F'",
+        "T3 (Rows)":                 "R' F R U R' U' R' F' R2 U' R' U2 R",
+        "T4 (Front Row)":            "R U R' U R U2 R' L' U' L U' L' U2 L",
+        "L3 (Pure Diagonal)":        "R' F' R U R' U' R' F R2 U' R' U2 R",
+        "L5 (Back Comm)":            "R' U' R U R' F' R U R' U' R' F R2",
+        "L6 (Diagonal)":             "R' U2 R U R' U' R U R' U' R U R' U R",
+        "S4 (Columns)":              "F R' U2 R F' R' F U2 F' R",
+        "S6 (Backslash)":            "R' U R U2 R' U R U2 R D R' U' R D' R'",
+        "AS2 (Columns)":             "R U2 R' U2 r' F R F' M'",
+        "AS3 (Backslash)":           "F' L U2 L' F L F' U2 F L'",
+    }),
+    "Tao Yu": _build_grouped_alg_set(_BASE_COLL_GROUPS, {
+        "H1 (Columns)":              "R U2 R' U' R U R' U' R U' R'",
+        "H3 (Right Bar / Slash)":    "R' F' R U2 R U2 R' F U' R U' R'",
+        "Pi2 (Backslash)":           "F U R U' R' U R U2 R' U' R U R' F'",
+        "Pi3 (X-Checker)":           "R U2 R' U' R U R' U2 r' F R F' M'",
+        "Pi4 (Forward Slash)":       "R' F2 R U2 R U2 R' F2 U' R U' R'",
+        "Pi5 (Columns)":             "R U D' R U R' D R2 U' R' U' R2 U2 R",
+        "U3 (Front Row)":            "R' U R U R' U' R' D' R U' R' D R2",
+        "U4 (Rows)":                 "R' U' R U' R' U2 R2 U R' U R U2 R'",
+        "T2 (Right Bar)":            "R' F' r U R U' r' F",
+        "T4 (Front Row)":            "R U2 R' U' R U' R2 U2 R U R' U R",
+        "T5 (Back Row)":             "R U' R2 D' r U2 r' D R2 U R'",
+        "L2 (Good)":                 "F R U' R' U' R U2 R' U' F'",
+        "L5 (Back Comm)":            "r U2 R2 F R F' R U2 r'",
+        "L6 (Diagonal)":             "R U2 R' U' R U' R' U2 R U R' U R U2 R'",
+        "S2 (X-Checker)":            "R U R' U R2 D R' U2 R D' R2",
+        "S3 (Forward Slash)":        "f R' F' R U2 R U2 R' U2 S'",
+        "S4 (Columns)":              "r U R' U' r' F R F' R U R' U R U2 R'",
+        "S6 (Backslash)":            "R' U R U2 R' U R U2 R D R' U' R D' R'",
+        "AS2 (Columns)":             "R U2 R' U2 r' F R F' M'",
+        "AS4 (X-Checker)":           "R U' R' U2 R U' R' U2 R' D' R U R' D R",
+    }),
+    "J Perm / CubeSkills (Feliks Zemdegs)": _build_grouped_alg_set(_BASE_COLL_GROUPS, {
+        "H1 (Columns)":              "R U R' U R U' R' U R U2 R'",
+        "H2 (Rows)":                 "F R U R' U' R U R' U' R U R' U' F'",
+        "Pi1 (Right Bar)":           "R U2 R2 U' R2 U' R2 U2 R",
+        "Pi2 (Backslash)":           "R' U' F' R U R' U' R' F R2 U2 R' U2 R",
+        "Pi4 (Forward Slash)":       "F U R U' R' U R U' R2 F' R U R U' R'",
+        "Pi6 (Left Bar)":            "L' U R U' L U' R' U' R U' R'",
+        "U3 (Front Row)":            "R' U2 R F U' R' U' R U F'",
+        "U4 (Rows)":                 "R U R' U R U2 R2 U' R U' R' U2 R",
+        "T1 (Left Bar)":             "r U R' U' r' F R F'",
+        "T2 (Right Bar)":            "R' F' r U R U' r' F",
+        "T3 (Rows)":                 "R' U R U2 R' L' U R U' L",
+        "T4 (Front Row)":            "R U R' U R U2 R' U' R U2 R' U' R U' R'",
+        "L1 (Best / Pure)":          "F R' F' r U R U' r'",
+        "L2 (Good)":                 "F' r U R' U' r' F R",
+        "L6 (Diagonal)":             "R U R' U R U' R' U R U' R' U R U2 R'",
+        "S4 (Columns)":              "R2 D' R U' R' D R U' R U R' U R",
+        "AS2 (Columns)":             "R U2 R' U' F' R U R' U' R' F R2 U' R'",
+        "AS3 (Backslash)":           "R2 D R' U R D' R' U R' U' R U' R'",
+    }),
+}
+
+ZZ_ZBLL_STARTER = [
+    ("H-ZBLL (5)", [
+        ("H-ZBLL 1 (2-Gen Double Sune)",        "R U R' U R U' R' U R U2 R'"),
+        ("H-ZBLL 2 (2-Gen Anti-Double Sune)",   "R U2 R' U' R U R' U' R U' R'"),
+        ("H-ZBLL 3 (2-Gen Back Double Sune)",   "R' U' R U' R' U R U' R' U2 R"),
+        ("H-ZBLL 4 (Triple Sexy F-Trigger)",    "F R U R' U' R U R' U' R U R' U' F'"),
+        ("H-ZBLL 5 (RUL Sune-Niklas)",          "R U R' U R U L' U R' U' L"),
+    ]),
+    ("T-ZBLL (5)", [
+        ("T-ZBLL 1 (2-Gen Sune-AntiSune)",      "R U2 R' U' R U' R2 U2 R U R' U R"),
+        ("T-ZBLL 2 (2-Gen Back Sune-AntiSune)", "R' U2 R U R' U R2 U2 R' U' R U' R'"),
+        ("T-ZBLL 3 (Fat Sledge / Chameleon)",   "r U R' U' r' F R F'"),
+        ("T-ZBLL 4 (RUD Wide-r Commutator)",    "R' U R2 D r' U2 r D' R2 U' R"),
+        ("T-ZBLL 5 (RUL Niklas T)",             "R' U R U2 R' L' U R U' L"),
+    ]),
+    ("U-ZBLL (5)", [
+        ("U-ZBLL 1 (2-Gen Back-Sune Combo)",    "R' U' R U' R' U2 R2 U R' U R U2 R'"),
+        ("U-ZBLL 2 (2-Gen Front-Sune Combo)",   "R U R' U R U2 R2 U' R U' R' U2 R"),
+        ("U-ZBLL 3 (RUD Headlights Front)",     "R2 D R' U2 R D' R' U2 R'"),
+        ("U-ZBLL 4 (RUD Headlights Back)",      "R2 D' R U2 R' D R U2 R"),
+        ("U-ZBLL 5 (RUF Antisune-F)",           "R' U2 R F U' R' U' R U F'"),
+    ]),
+    ("L-ZBLL (5)", [
+        ("L-ZBLL 1 (2-Gen Triple Sune)",        "R U R' U R U' R' U R U' R' U R U2 R'"),
+        ("L-ZBLL 2 (2-Gen Double-U L-Combo)",   "R U2 R' U' R U' R' U2 R U R' U R U2 R'"),
+        ("L-ZBLL 3 (Inverse Fat Sledge)",       "F' r U R' U' r' F R"),
+        ("L-ZBLL 4 (RUD Bowtie Front)",         "R U2 R D R' U2 R D' R2"),
+        ("L-ZBLL 5 (RUD Bowtie Back)",          "R' U2 R' D' R U2 R' D R2"),
+    ]),
+]
+
 PLAY_SOURCES = [
     ("Original Algorithm", "orig"),
     ("Re-oriented (Translated Position)", "reoriented"),
@@ -515,7 +945,7 @@ ORIGINAL POSITION vs TRANSLATED POSITION
 • Click the ▶ button next to any Translated Algorithm to switch Play Source and play it immediately.
 
 LIBRARY & PLAYBACK FILES
-• Built-in Basics, OLL (with 2-Look OLL listed first), and PLL (5 sets) are locked references. Click 'Save Copy to Custom' to save variations.
+• Built-in Basics, OLL (with 2-Look OLL listed first), PLL (5 sets), Roux (2-Look CMLL, LSE Essentials, and 5 Full CMLL sets), and ZZ (OCLL + EPLL, ZBLL Starter, and 5 Full COLL sets) are locked references. Click 'Save Copy to Custom' to save variations.
 • File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), and animation/performance settings.
 • File -> Load Playback File supports simple JSON/TXT/CSV/MD move files and csTimer JSON exports.
 """
@@ -1709,7 +2139,7 @@ class CubeGLViewport(QOpenGLWidget):
             self._gl_ready = False
             return
         try:
-            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
             self._tex_ids = {}
             self._tex_seq = {}
             self._tex_size = {}
@@ -1759,7 +2189,7 @@ class CubeGLViewport(QOpenGLWidget):
                 qimg = qimg.convertToFormat(QImage.Format.Format_RGBA8888)
             raw = bytes(qimg.constBits())
             GL.glBindTexture(GL.GL_TEXTURE_2D, tid)
-            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
             if self._tex_size.get(fkey) == (w, h):
                 GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, w, h, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, raw)
             else:
@@ -2341,6 +2771,11 @@ class CubeGLViewport(QOpenGLWidget):
                 GL.glDisable(GL.GL_TEXTURE_2D)
                 GL.glDisable(GL.GL_BLEND)
                 GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+                GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
+                GL.glMatrixMode(GL.GL_PROJECTION)
+                GL.glLoadIdentity()
+                GL.glMatrixMode(GL.GL_MODELVIEW)
+                GL.glLoadIdentity()
                 painter.endNativePainting()
                 self._active_backend_label = "OpenGL GPU (Hardware)"
             except Exception:
@@ -3261,7 +3696,7 @@ class AboutDialog(QDialog):
 
         p_lbl = QLabel("Prompted by: GeeBee_29")
         p_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        c_lbl = QLabel(f"Coded by: Gemini / Claude (Version {APP_VERSION})")
+        c_lbl = QLabel("Coded by: Gemini 4 Neon / Claude")
         c_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(p_lbl)
         layout.addWidget(c_lbl)
@@ -3274,6 +3709,11 @@ class AboutDialog(QDialog):
             "• Basics: Standard Speedcubing, CFOP & Petrus Fundamentals\n"
             "• OLL (2-Look & Full 57): Speedsolving.com Wiki & Community\n"
             "• PLL (21 Cases — 5 Sets): AI Searched, J Perm, CubeHead, CubeSkills, Yiheng Wang\n"
+            "• Roux (2-Look, LSE & Full 42 CMLL — 5 Sets): Kian Mansour, Sean Patrick Villanueva,\n"
+            "  Alexander Lau, CriticalCubing, Gilles Roux\n"
+            "• ZZ (OCLL, EPLL & Full 40 COLL — 5 Sets): Phil Yu (asmallkitten), Zbigniew Zborowski,\n"
+            "  Conrad Rider, Tao Yu, J Perm / CubeSkills\n"
+            "• ZBLL Starter Subset: Jabari Nuruddin, Tao Yu & Justin Taylor, SpeedCubeDB\n"
             "• Solve Playback Format: csTimer (Shuang Chen)"
         )
         credits_lbl.setWordWrap(True)
@@ -3298,8 +3738,8 @@ class AboutDialog(QDialog):
         foot.addStretch()
         layout.addLayout(foot)
 
-        self.setFixedWidth(520)
-        center_window_on_parent(self, parent, 520, None, is_color_dark(theme_dict["bg"]))
+        self.setFixedWidth(560)
+        center_window_on_parent(self, parent, 560, None, is_color_dark(theme_dict["bg"]))
 
 
 # ==============================================================================
@@ -3597,6 +4037,13 @@ class RubiksCubeApp(QMainWindow):
             background-color: {panel};
             color: {fg};
             border-bottom: 1px solid {border};
+            padding: 0px;
+            font-size: 9pt;
+        }}
+        QMenuBar::item {{
+            padding: 3px 9px;
+            margin: 0px;
+            background: transparent;
         }}
         QMenuBar::item:selected {{
             background-color: {accent};
@@ -3606,6 +4053,11 @@ class RubiksCubeApp(QMainWindow):
             background-color: {panel};
             color: {fg};
             border: 1px solid {border};
+            padding: 3px 0px;
+            font-size: 9pt;
+        }}
+        QMenu::item {{
+            padding: 4px 28px 4px 14px;
         }}
         QMenu::item:selected {{
             background-color: {accent};
@@ -3697,7 +4149,45 @@ class RubiksCubeApp(QMainWindow):
         QCheckBox, QRadioButton {{
             background-color: transparent;
             color: {fg};
-            spacing: 6px;
+            spacing: 7px;
+        }}
+        QRadioButton::indicator {{
+            width: 13px;
+            height: 13px;
+            border-radius: 8px;
+            border: 2px solid {border};
+            background-color: {in_bg};
+        }}
+        QRadioButton::indicator:hover {{
+            border: 2px solid {accent};
+        }}
+        QRadioButton::indicator:checked {{
+            width: 9px;
+            height: 9px;
+            border-radius: 8px;
+            border: 4px solid {accent};
+            background-color: {accent_fg};
+        }}
+        QRadioButton::indicator:disabled {{
+            border: 2px solid {border};
+            background-color: {panel};
+        }}
+        QCheckBox::indicator {{
+            width: 13px;
+            height: 13px;
+            border-radius: 3px;
+            border: 2px solid {border};
+            background-color: {in_bg};
+        }}
+        QCheckBox::indicator:hover {{
+            border: 2px solid {accent};
+        }}
+        QCheckBox::indicator:checked {{
+            width: 9px;
+            height: 9px;
+            border-radius: 3px;
+            border: 4px solid {accent};
+            background-color: {accent_fg};
         }}
         QScrollArea {{
             background-color: {bg};
@@ -4494,6 +4984,64 @@ class RubiksCubeApp(QMainWindow):
                     pname,
                     lambda s=set_name, n=pname, a=palg: self._select_alg_entry("locked", f"PLL ({s})", n, a),
                 )
+
+        roux_sub = self.alg_menu.addMenu("Roux")
+        roux_2l_sub = roux_sub.addMenu("2-Look CMLL (9)")
+        for cname, calg in ROUX_TWOLOOK_CMLL:
+            roux_2l_sub.addAction(
+                cname,
+                lambda n=cname, a=calg: self._select_alg_entry("locked", "Roux 2-Look CMLL", n, a),
+            )
+        roux_lse_sub = roux_sub.addMenu("LSE Essentials (10)")
+        for cname, calg in ROUX_LSE_ESSENTIALS:
+            roux_lse_sub.addAction(
+                cname,
+                lambda n=cname, a=calg: self._select_alg_entry("locked", "Roux LSE", n, a),
+            )
+        roux_sub.addSeparator()
+        roux_cmll_sub = roux_sub.addMenu("Full CMLL (42)")
+        for cuber_name, shape_groups in ROUX_CMLL_SETS.items():
+            cuber_sub = roux_cmll_sub.addMenu(cuber_name)
+            for grp_name, cases in shape_groups:
+                grp_sub = cuber_sub.addMenu(grp_name)
+                for cname, calg in cases:
+                    grp_sub.addAction(
+                        cname,
+                        lambda s=cuber_name, n=cname, a=calg: self._select_alg_entry("locked", f"CMLL ({s})", n, a),
+                    )
+
+        zz_sub = self.alg_menu.addMenu("ZZ")
+        zz_2l_sub = zz_sub.addMenu("OCLL (7) + EPLL (4)")
+        for cname, calg in ZZ_OCLL:
+            zz_2l_sub.addAction(
+                cname,
+                lambda n=cname, a=calg: self._select_alg_entry("locked", "ZZ OCLL", n, a),
+            )
+        zz_2l_sub.addSeparator()
+        for cname, calg in ZZ_EPLL:
+            zz_2l_sub.addAction(
+                cname,
+                lambda n=cname, a=calg: self._select_alg_entry("locked", "ZZ EPLL", n, a),
+            )
+        zz_zbll_sub = zz_sub.addMenu("ZBLL Starter (20)")
+        for grp_name, cases in ZZ_ZBLL_STARTER:
+            grp_sub = zz_zbll_sub.addMenu(grp_name)
+            for cname, calg in cases:
+                grp_sub.addAction(
+                    cname,
+                    lambda n=cname, a=calg: self._select_alg_entry("locked", "ZZ ZBLL Starter", n, a),
+                )
+        zz_sub.addSeparator()
+        zz_coll_sub = zz_sub.addMenu("Full COLL (40)")
+        for cuber_name, shape_groups in ZZ_COLL_SETS.items():
+            cuber_sub = zz_coll_sub.addMenu(cuber_name)
+            for grp_name, cases in shape_groups:
+                grp_sub = cuber_sub.addMenu(grp_name)
+                for cname, calg in cases:
+                    grp_sub.addAction(
+                        cname,
+                        lambda s=cuber_name, n=cname, a=calg: self._select_alg_entry("locked", f"COLL ({s})", n, a),
+                    )
 
     def _start_add_mode(self, target_cat):
         self.play_timestamps = []
@@ -5361,6 +5909,7 @@ def main():
     QSurfaceFormat.setDefaultFormat(fmt)
 
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
 
