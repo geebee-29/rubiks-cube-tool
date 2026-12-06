@@ -1,4 +1,10 @@
-# rubiks_cube_tool_v69.py
+# rubiks_cube_tool_v70_pyside6.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v7.0 — PySide6 + OpenGL)
+#
+# Dependencies:
+#   Required:  pip install PySide6
+#   Recommended (GPU 60 FPS OpenGL viewport): pip install PyOpenGL
+#   Optional (fast perspective fallback):     pip install numpy
 
 import csv
 import ctypes
@@ -10,9 +16,7 @@ import re
 import shutil
 import sys
 import time
-import tkinter as tk
 from collections import deque
-from tkinter import filedialog, messagebox, ttk
 
 try:
     import numpy as np
@@ -24,32 +28,110 @@ except ImportError:
     NUMPY_VERSION = "Not Installed"
 
 try:
-    from PIL import Image, ImageChops, ImageDraw, ImageTk
-    import PIL
-    HAS_PILLOW = True
-    PILLOW_VERSION = getattr(PIL, "__version__", "Installed")
-except ImportError:
-    Image = ImageChops = ImageDraw = ImageTk = None
-    HAS_PILLOW = False
-    PILLOW_VERSION = "Not Installed"
+    import PySide6
+    from PySide6.QtCore import (
+        QEvent,
+        QPointF,
+        QRect,
+        QRectF,
+        QSize,
+        Qt,
+        QTimer,
+        QUrl,
+        QObject,
+        Signal,
+    )
+    from PySide6.QtGui import (
+        QAction,
+        QActionGroup,
+        QBrush,
+        QColor,
+        QFont,
+        QFontMetrics,
+        QImage,
+        QKeySequence,
+        QMovie,
+        QPainter,
+        QPainterPath,
+        QPen,
+        QPolygonF,
+        QShortcut,
+        QSurfaceFormat,
+        QTextCharFormat,
+        QTextCursor,
+        QTransform,
+    )
+    from PySide6.QtWidgets import (
+        QAbstractItemView,
+        QApplication,
+        QButtonGroup,
+        QCheckBox,
+        QComboBox,
+        QDialog,
+        QFileDialog,
+        QFrame,
+        QGridLayout,
+        QGroupBox,
+        QHBoxLayout,
+        QHeaderView,
+        QLabel,
+        QLineEdit,
+        QMainWindow,
+        QMenu,
+        QMessageBox,
+        QPlainTextEdit,
+        QPushButton,
+        QRadioButton,
+        QScrollArea,
+        QSizePolicy,
+        QSlider,
+        QSplitter,
+        QTabWidget,
+        QTextEdit,
+        QTreeWidget,
+        QTreeWidgetItem,
+        QVBoxLayout,
+        QWidget,
+    )
+    PYSIDE6_VERSION = getattr(PySide6, "__version__", "Installed")
+except ImportError as exc:
+    raise SystemExit(
+        "PySide6 is required to run Version 7.0.\n"
+        "Install with: py -m pip install PySide6 PyOpenGL"
+    ) from exc
 
 try:
-    import cv2
-    HAS_OPENCV = True
-    OPENCV_VERSION = getattr(cv2, "__version__", "Installed")
+    from PySide6.QtOpenGLWidgets import QOpenGLWidget
+    HAS_QT_OPENGL = True
 except ImportError:
-    cv2 = None
-    HAS_OPENCV = False
-    OPENCV_VERSION = "Not Installed"
+    QOpenGLWidget = QWidget
+    HAS_QT_OPENGL = False
+
+try:
+    import OpenGL
+    from OpenGL import GL
+    HAS_PYOPENGL = True
+    PYOPENGL_VERSION = getattr(OpenGL, "__version__", "Installed")
+except ImportError:
+    GL = None
+    HAS_PYOPENGL = False
+    PYOPENGL_VERSION = "Not Installed"
+
+try:
+    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+    HAS_MULTIMEDIA = True
+except ImportError:
+    QAudioOutput = QMediaPlayer = QVideoSink = None
+    HAS_MULTIMEDIA = False
 
 
 # ==============================================================================
 # SECTION 1: cube_data (Static Data, Constants, Themes, Algorithms, Help Text)
-# UI-agnostic — zero tkinter / Qt imports.
+# UI-agnostic — zero Qt imports referenced inside definitions.
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "6.9"
+APP_VERSION = "7.0"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
@@ -66,7 +148,11 @@ DEFAULT_ALG_FONT = 12
 MIN_ALG_FONT = 9
 MAX_ALG_FONT = 18
 
-SKIN_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
+STATIC_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
+ANIM_IMAGE_EXTS = (".gif", ".webp")
+VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v")
+SKIN_IMAGE_EXTS = STATIC_IMAGE_EXTS + ANIM_IMAGE_EXTS
+SKIN_MEDIA_EXTS = STATIC_IMAGE_EXTS + ANIM_IMAGE_EXTS + VIDEO_EXTS
 
 FACE_DEFS = {
     "U": {"label": "White",  "name": "White (U)",  "color": "#F5F5F5", "normal": (0, 1, 0),  "u": (1, 0, 0),  "v": (0, 0, -1)},
@@ -86,15 +172,6 @@ CUBIE_BASIS = {
     (0, -1, 0): ((1, 0, 0),  (0, 0, 1)),
     (1, 0, 0):  ((0, 0, -1), (0, 1, 0)),
     (-1, 0, 0): ((0, 0, 1),  (0, 1, 0)),
-}
-
-MOVE_AXIS_ORIG = {
-    "R": (1, 0, 0),  "r": (1, 0, 0),  "Rw": (1, 0, 0),  "x": (1, 0, 0),
-    "L": (-1, 0, 0), "l": (-1, 0, 0), "Lw": (-1, 0, 0), "M": (-1, 0, 0),
-    "U": (0, 1, 0),  "u": (0, 1, 0),  "Uw": (0, 1, 0),  "y": (0, 1, 0),
-    "D": (0, -1, 0), "d": (0, -1, 0), "Dw": (0, -1, 0), "E": (0, -1, 0),
-    "F": (0, 0, 1),  "f": (0, 0, 1),  "Fw": (0, 0, 1),  "S": (0, 0, 1),  "z": (0, 0, 1),
-    "B": (0, 0, -1), "b": (0, 0, -1), "Bw": (0, 0, -1),
 }
 
 NXN_MOVE_PAT = r"(?:[2-9]?[RLUDFB]w?|[2-9]?[rludfb]|[MESxyz])(?:2'?|['’])?"
@@ -444,22 +521,26 @@ LIBRARY & PLAYBACK FILES
 """
 
 HELP_SKINS = """
-APPEARANCE MENU (15 Themes + Cube Skins)
+APPEARANCE MENU (15 Themes + Static, Animated GIF & Video Skins)
 • Select any of the 15 built-in colour themes directly under the Appearance menu (brightness-based contrast automatically adjusts text and accents).
-• Appearance -> Cube Skins... (requires Pillow) lets you apply custom static images to any face of the Main Cube.
-• Supported static image types: .jpg, .jpeg, .png, .gif (first frame), .webp, .bmp.
-• Formats can be mixed freely across sides (e.g., White.jpg, Yellow.png, Green.webp).
+• Appearance -> Cube Skins... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.
+• Supported media types:
+  - Static images: .jpg, .jpeg, .png, .bmp (1024×1024)
+  - Animated images: .gif, .webp (full animation with true per-frame timing & disposal)
+  - Videos (muted, looping): .mp4, .webm, .mov, .mkv, .avi, .m4v
+• Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png).
 • Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.
-• Picture Cube spans one image across the NxN face; Repeat Sticker repeats it on every sticker.
+• Picture Cube spans one image/video across the NxN face; Repeat Sticker repeats it on every sticker.
+• Use Appearance -> Pause / Resume Animated Skins (or the Skins dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.
 
-RENDERING ACCELERATION (Preferences -> Animation & Performance)
-• Auto (Best Available) uses OpenCV + NumPy (SIMD) when installed and falls back automatically to Pillow (CPU), paired with intact-face single-quad warping.
+GPU RENDERING ACCELERATION (Preferences -> Animation & Performance)
+• Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7×7×7 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.
 """
 
 
 # ==============================================================================
 # SECTION 2: cube_engine (3D Math, Notation Translation, NxN Cube State)
-# UI-agnostic — zero tkinter / Qt imports.
+# UI-agnostic — zero Qt imports.
 # ==============================================================================
 
 def vec_dot(a, b):
@@ -555,38 +636,6 @@ def flat_matrix_for(front_face, top_face):
     v_U = FACE_DEFS[top_face]["normal"]
     v_R = vec_cross(v_U, v_F)
     return [list(v_R), list(v_U), list(v_F)]
-
-def compute_perspective_coeffs(dst_pts, src_pts):
-    if HAS_NUMPY:
-        M = np.zeros((8, 8), dtype=np.float64)
-        b = np.zeros(8, dtype=np.float64)
-        for i, ((x, y), (u, v)) in enumerate(zip(dst_pts, src_pts)):
-            r1, r2 = 2 * i, 2 * i + 1
-            M[r1] = [x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y]
-            b[r1] = float(u)
-            M[r2] = [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y]
-            b[r2] = float(v)
-        return np.linalg.solve(M, b).tolist()
-
-    n = 8
-    M = []
-    for (x, y), (u, v) in zip(dst_pts, src_pts):
-        M.append([float(x), float(y), 1.0, 0.0, 0.0, 0.0, -float(u * x), -float(u * y), float(u)])
-        M.append([0.0, 0.0, 0.0, float(x), float(y), 1.0, -float(v * x), -float(v * y), float(v)])
-    for col in range(n):
-        pivot_row = max(range(col, n), key=lambda r: abs(M[r][col]))
-        if abs(M[pivot_row][col]) < 1e-12:
-            raise ValueError("Degenerate quad")
-        M[col], M[pivot_row] = M[pivot_row], M[col]
-        piv = M[col][col]
-        for j in range(col, n + 1):
-            M[col][j] /= piv
-        for r in range(n):
-            if r != col and M[r][col] != 0.0:
-                factor = M[r][col]
-                for j in range(col, n + 1):
-                    M[r][j] -= factor * M[col][j]
-    return [M[i][n] for i in range(n)]
 
 def _apply_cube_rot_to_vec(v, move):
     x, y, z = v
@@ -883,7 +932,6 @@ class NxNCubeState:
         self.version += 1
 
     def intact_picture_faces(self):
-        """Return {norm: orig_face} for faces where every sticker is in its original slot and unrotated."""
         n = self.n
         max_c = n - 1
         expected_count = n * n
@@ -914,9 +962,10 @@ class NxNCubeState:
                 intact[norm] = orig_f
         return intact
 
+
 # ==============================================================================
 # SECTION 3: cube_io (Settings, Algorithm Libraries, csTimer, Colour Helpers)
-# UI-agnostic — zero tkinter / Qt imports.
+# UI-agnostic — zero Qt imports.
 # ==============================================================================
 
 def hex_to_rgb(h):
@@ -924,7 +973,7 @@ def hex_to_rgb(h):
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
     try:
-        return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
     except Exception:
         return (200, 200, 200)
 
@@ -949,6 +998,9 @@ def default_settings_dict():
         "view_yaw_deg": DEFAULT_VIEW_YAW,
         "anim_mode": "smooth",
         "render_backend": "auto",
+        "anim_skin_res": 512,
+        "anim_skin_fps": 30,
+        "skins_paused": False,
         "mouse_sens": 1.0,
         "theme": DEFAULT_THEME,
         "output_visible": {k: True for k, _ in OUTPUT_META},
@@ -990,8 +1042,13 @@ def load_settings_file(path=SETTINGS_FILE):
                 d["theme"] = DEFAULT_THEME
             if d.get("projection") not in ("iso", "persp"):
                 d["projection"] = DEFAULT_PROJECTION
-            if d.get("render_backend") not in ("auto", "opencv", "pillow"):
+            if d.get("render_backend") not in ("auto", "opengl", "qpainter"):
                 d["render_backend"] = "auto"
+            if d.get("anim_skin_res") not in (256, 512, 768):
+                d["anim_skin_res"] = 512
+            if d.get("anim_skin_fps") not in (24, 30, 60):
+                d["anim_skin_fps"] = 30
+            d["skins_paused"] = bool(d.get("skins_paused", False))
             d["show_ref_cube"] = bool(d.get("show_ref_cube", True))
             try:
                 fsize = int(d.get("alg_font_size", DEFAULT_ALG_FONT))
@@ -1127,7 +1184,11 @@ def extract_cstimer_solves(data):
             elif isinstance(bt_raw, str):
                 bt_moves, bt_times = parse_cstimer_bt_moves(bt_raw)
 
-            penalty, ms = (time_info[0], time_info[1]) if isinstance(time_info, list) and len(time_info) >= 2 else (0, 0)
+            penalty, ms = (
+                (time_info[0], time_info[1])
+                if isinstance(time_info, list) and len(time_info) >= 2
+                else (0, 0)
+            )
             if penalty == -1:
                 time_str = "DNF"
             else:
@@ -1142,34 +1203,59 @@ def extract_cstimer_solves(data):
 
 
 # ==============================================================================
-# SECTION 4: cube_skins (Static Image Skin Manager — 1024x1024 via Pillow)
-# UI-agnostic — zero tkinter / ImageTk / Qt imports.
+# SECTION 4: cube_skins (Static Images + Animated GIF/WebP + MP4 Video Skins)
+# Uses Qt native QImage, QMovie, and QMediaPlayer + QVideoSink.
 # ==============================================================================
 
-class SkinManager:
-    def __init__(self):
+class SkinManager(QObject):
+    """Manages per-face static images, animated GIF/WebP (QMovie), and looping videos (QMediaPlayer)."""
+
+    frame_updated = Signal(str)  # Emits face key ("U", "D", "F", "B", "L", "R") when frame changes
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self.faces = {
             f: {
                 "path": "",
+                "media_type": "none",  # "none" | "image" | "gif" | "video"
                 "mode": "Picture Cube",
                 "gaps": "inherit",
-                "image": None,
-                "np_image": None,
+                "qimage": None,
                 "has_alpha": False,
+                "frame_seq": 0,
                 "version": 0,
+                "movie": None,
+                "player": None,
+                "sink": None,
+                "audio": None,
+                "last_video_ts": 0.0,
+                "pause_after_first_frame": False,
             }
             for f in SKIN_FACE_ORDER
         }
         self.global_gaps = "gapped"
         self.crop_mode = "crop"
         self.static_res = 1024
-        self._tile_cache = {}
+        self.anim_res = 512
+        self.anim_fps = 30
+        self.user_paused = False
+        self.window_paused = False
+
+    def is_effectively_paused(self):
+        return self.user_paused or self.window_paused
 
     def has_any_skin(self):
-        return HAS_PILLOW and any(self.faces[f]["image"] is not None for f in SKIN_FACE_ORDER)
+        return any(self.faces[f]["media_type"] != "none" for f in SKIN_FACE_ORDER)
+
+    def has_any_animated_skin(self):
+        return any(self.faces[f]["media_type"] in ("gif", "video") for f in SKIN_FACE_ORDER)
 
     def has_face_skin(self, fkey):
-        return HAS_PILLOW and self.faces[fkey]["image"] is not None
+        return self.faces[fkey]["qimage"] is not None
+
+    def face_media_label(self, fkey):
+        mt = self.faces[fkey]["media_type"]
+        return {"none": "", "image": "Image", "gif": "GIF", "video": "Video"}.get(mt, "")
 
     def face_is_seamless(self, fkey):
         g = self.faces[fkey]["gaps"]
@@ -1179,76 +1265,240 @@ class SkinManager:
             return False
         return self.global_gaps == "seamless"
 
-    def geometry_signature(self):
-        return (
-            self.global_gaps,
-            self.crop_mode,
-            tuple(
-                (f, self.faces[f]["version"], self.faces[f]["mode"], self.faces[f]["gaps"])
-                for f in SKIN_FACE_ORDER
-            ),
-        )
+    def set_anim_settings(self, anim_res=512, anim_fps=30):
+        res_changed = (self.anim_res != anim_res)
+        self.anim_res = anim_res
+        self.anim_fps = max(1, int(anim_fps))
+        if res_changed:
+            for fkey in SKIN_FACE_ORDER:
+                info = self.faces[fkey]
+                if info["media_type"] == "gif" and info["movie"] is not None:
+                    img = info["movie"].currentImage()
+                    if not img.isNull():
+                        self._store_frame_image(fkey, img, self.anim_res, smooth=True)
 
-    def _invalidate_face_cache(self, fkey):
-        for k in [k for k in self._tile_cache if k[0] == fkey]:
-            del self._tile_cache[k]
+    def set_user_paused(self, paused):
+        self.user_paused = bool(paused)
+        self._apply_playback_pause_state()
 
-    def _prepare_image(self, pil_img, target_size):
-        img = pil_img.convert("RGBA")
-        w, h = img.size
+    def set_window_paused(self, paused):
+        self.window_paused = bool(paused)
+        self._apply_playback_pause_state()
+
+    def _apply_playback_pause_state(self):
+        eff_paused = self.is_effectively_paused()
+        for fkey in SKIN_FACE_ORDER:
+            info = self.faces[fkey]
+            if info["movie"] is not None:
+                info["movie"].setPaused(eff_paused)
+            if info["player"] is not None:
+                if eff_paused:
+                    if info["qimage"] is not None:
+                        info["player"].pause()
+                        info["pause_after_first_frame"] = False
+                    else:
+                        info["pause_after_first_frame"] = True
+                else:
+                    info["pause_after_first_frame"] = False
+                    info["player"].play()
+
+    def _prepare_qimage(self, qimg, target_size, smooth=True):
+        if qimg is None or qimg.isNull():
+            return None
+        w, h = qimg.width(), qimg.height()
+        if w <= 0 or h <= 0:
+            return None
         if self.crop_mode == "crop" and w != h:
             side = min(w, h)
             left = (w - side) // 2
             top = (h - side) // 2
-            img = img.crop((left, top, left + side, top + side))
-        return img.resize((target_size, target_size), Image.Resampling.LANCZOS)
+            qimg = qimg.copy(left, top, side, side)
+        mode = Qt.TransformationMode.SmoothTransformation if smooth else Qt.TransformationMode.FastTransformation
+        if qimg.width() != target_size or qimg.height() != target_size:
+            qimg = qimg.scaled(target_size, target_size, Qt.AspectRatioMode.IgnoreAspectRatio, mode)
+        if qimg.format() != QImage.Format.Format_RGBA8888:
+            qimg = qimg.convertToFormat(QImage.Format.Format_RGBA8888)
+        return qimg
+
+    def _store_frame_image(self, fkey, raw_qimg, target_size, smooth=True, check_alpha=True):
+        prepared = self._prepare_qimage(raw_qimg, target_size, smooth=smooth)
+        if prepared is None:
+            return False
+        info = self.faces[fkey]
+        info["qimage"] = prepared
+        info["has_alpha"] = bool(check_alpha and raw_qimg.hasAlphaChannel())
+        info["frame_seq"] += 1
+        self.frame_updated.emit(fkey)
+        return True
+
+    def _stop_face_media(self, fkey):
+        info = self.faces[fkey]
+        if info["movie"] is not None:
+            try:
+                info["movie"].stop()
+                info["movie"].frameChanged.disconnect()
+            except Exception:
+                pass
+            info["movie"].deleteLater()
+            info["movie"] = None
+
+        if info["sink"] is not None:
+            try:
+                info["sink"].videoFrameChanged.disconnect()
+            except Exception:
+                pass
+            info["sink"].deleteLater()
+            info["sink"] = None
+
+        if info["player"] is not None:
+            try:
+                info["player"].stop()
+                info["player"].setVideoSink(None)
+                info["player"].setSource(QUrl())
+            except Exception:
+                pass
+            info["player"].deleteLater()
+            info["player"] = None
+
+        if info["audio"] is not None:
+            info["audio"].deleteLater()
+            info["audio"] = None
+
+        info["pause_after_first_frame"] = False
 
     def load_face_file(self, fkey, path):
-        if not HAS_PILLOW:
-            return False, "Pillow is not installed in this Python environment.\nInstall with: py -m pip install pillow"
         if not path or not os.path.exists(path):
             self.clear_face(fkey)
             return False, "File not found."
-        try:
-            with Image.open(path) as im:
-                im.seek(0)
-                prepared = self._prepare_image(im, self.static_res)
 
-            np_img = None
-            if HAS_NUMPY:
-                np_img = np.ascontiguousarray(np.asarray(prepared, dtype=np.uint8))
-                has_alpha = bool(np_img[:, :, 3].min() < 255)
-            else:
-                lo, _ = prepared.getchannel("A").getextrema()
-                has_alpha = lo < 255
+        ext = os.path.splitext(path)[1].lower()
+        self._stop_face_media(fkey)
+        info = self.faces[fkey]
 
-            self._invalidate_face_cache(fkey)
-            info = self.faces[fkey]
-            info["path"] = path
-            info["image"] = prepared
-            info["np_image"] = np_img
-            info["has_alpha"] = has_alpha
-            info["version"] += 1
-            return True, "Loaded"
-        except Exception as exc:
+        # 1. Video files (.mp4, .webm, .mov, .mkv, .avi, .m4v)
+        if ext in VIDEO_EXTS:
+            if not HAS_MULTIMEDIA:
+                self.clear_face(fkey)
+                return False, "PySide6.QtMultimedia is not available in this Python environment."
+            try:
+                player = QMediaPlayer(self)
+                sink = QVideoSink(self)
+                audio = QAudioOutput(self)
+                audio.setMuted(True)
+                audio.setVolume(0.0)
+                player.setAudioOutput(audio)
+                player.setVideoSink(sink)
+                player.setLoops(getattr(QMediaPlayer.Loops, "Infinite", -1))
+
+                info["path"] = path
+                info["media_type"] = "video"
+                info["qimage"] = None
+                info["has_alpha"] = False
+                info["player"] = player
+                info["sink"] = sink
+                info["audio"] = audio
+                info["last_video_ts"] = 0.0
+                info["pause_after_first_frame"] = self.is_effectively_paused()
+                info["version"] += 1
+
+                sink.videoFrameChanged.connect(lambda frame, k=fkey: self._on_video_frame(k, frame))
+                player.setSource(QUrl.fromLocalFile(os.path.abspath(path)))
+                player.play()
+                return True, "Loaded video"
+            except Exception as exc:
+                self.clear_face(fkey)
+                return False, str(exc)
+
+        # 2. Potentially animated image (.gif, .webp)
+        if ext in ANIM_IMAGE_EXTS:
+            movie = QMovie(path, parent=self)
+            if movie.isValid() and movie.frameCount() != 1:
+                movie.setCacheMode(QMovie.CacheMode.CacheNone)
+                info["path"] = path
+                info["media_type"] = "gif"
+                info["movie"] = movie
+                info["version"] += 1
+
+                movie.jumpToFrame(0)
+                first_img = movie.currentImage()
+                if not first_img.isNull():
+                    self._store_frame_image(fkey, first_img, self.anim_res, smooth=True, check_alpha=True)
+
+                movie.frameChanged.connect(lambda _idx, k=fkey: self._on_gif_frame(k))
+                movie.start()
+                if self.is_effectively_paused():
+                    movie.setPaused(True)
+                return True, "Loaded animated image"
+            movie.deleteLater()
+
+        # 3. Static image (.jpg, .png, .bmp, single-frame .gif/.webp)
+        raw = QImage(path)
+        if raw.isNull():
             self.clear_face(fkey)
-            return False, str(exc)
+            return False, "Unsupported or corrupted image file."
+
+        info["path"] = path
+        info["media_type"] = "image"
+        info["version"] += 1
+        ok = self._store_frame_image(fkey, raw, self.static_res, smooth=True, check_alpha=True)
+        if not ok:
+            self.clear_face(fkey)
+            return False, "Failed to prepare image."
+        return True, "Loaded image"
+
+    def _on_gif_frame(self, fkey):
+        info = self.faces[fkey]
+        movie = info["movie"]
+        if movie is None:
+            return
+        img = movie.currentImage()
+        if not img.isNull():
+            self._store_frame_image(fkey, img, self.anim_res, smooth=True, check_alpha=True)
+
+    def _on_video_frame(self, fkey, video_frame):
+        info = self.faces[fkey]
+        if info["player"] is None or video_frame is None or not video_frame.isValid():
+            return
+        now = time.perf_counter()
+        min_dt = 1.0 / max(1, self.anim_fps)
+        if info["qimage"] is not None and (now - info["last_video_ts"]) < (min_dt * 0.85):
+            return
+        info["last_video_ts"] = now
+
+        img = video_frame.toImage()
+        if img.isNull():
+            return
+        smooth = self.anim_fps <= 30
+        self._store_frame_image(fkey, img, self.anim_res, smooth=smooth, check_alpha=False)
+
+        if info["pause_after_first_frame"] and info["player"] is not None:
+            info["pause_after_first_frame"] = False
+            info["player"].pause()
 
     def clear_face(self, fkey):
-        self._invalidate_face_cache(fkey)
+        self._stop_face_media(fkey)
         info = self.faces[fkey]
         info["path"] = ""
-        info["image"] = None
-        info["np_image"] = None
+        info["media_type"] = "none"
+        info["qimage"] = None
         info["has_alpha"] = False
+        info["frame_seq"] += 1
         info["version"] += 1
+        self.frame_updated.emit(fkey)
+
+    def clear_all(self):
+        for fkey in SKIN_FACE_ORDER:
+            self.clear_face(fkey)
+
+    def shutdown(self):
+        for fkey in SKIN_FACE_ORDER:
+            self._stop_face_media(fkey)
 
     def reload_all(self):
-        self._tile_cache.clear()
-        for f in SKIN_FACE_ORDER:
-            p = self.faces[f]["path"]
+        for fkey in SKIN_FACE_ORDER:
+            p = self.faces[fkey]["path"]
             if p:
-                self.load_face_file(f, p)
+                self.load_face_file(fkey, p)
 
     def load_from_folder(self, folder):
         cfg_path = os.path.join(folder, "skin_config.json")
@@ -1265,11 +1515,12 @@ class SkinManager:
             except Exception:
                 pass
 
-        files = {
-            os.path.splitext(fn)[0].lower(): os.path.join(folder, fn)
-            for fn in os.listdir(folder)
-            if os.path.splitext(fn)[1].lower() in SKIN_IMAGE_EXTS
-        }
+        files = {}
+        for fn in os.listdir(folder):
+            stem, ext = os.path.splitext(fn)
+            if ext.lower() in SKIN_MEDIA_EXTS:
+                files[stem.lower()] = os.path.join(folder, fn)
+
         loaded, missing = [], []
         for fkey in SKIN_FACE_ORDER:
             name_low = FACE_DEFS[fkey]["label"].lower()
@@ -1310,74 +1561,212 @@ class SkinManager:
         except Exception as exc:
             return False, [], str(exc)
 
-    def get_full_image_pil(self, fkey):
-        return self.faces[fkey]["image"]
-
-    def get_full_image_np(self, fkey):
-        return self.faces[fkey]["np_image"]
-
-    def get_sticker_tile_pil(self, fkey, n, col, row):
-        info = self.faces[fkey]
-        img = info["image"]
-        if img is None:
-            return None
-        if info["mode"] == "Repeat Sticker" or n == 1:
-            return img
-        ckey = (fkey, n, col, row)
-        cached = self._tile_cache.get(ckey)
-        if cached is not None:
-            return cached
-        sw, sh = img.size
-        x0, x1 = int(round(col * sw / n)), int(round((col + 1) * sw / n))
-        y0, y1 = int(round(row * sh / n)), int(round((row + 1) * sh / n))
-        tile = img.crop((x0, y0, max(x0 + 1, x1), max(y0 + 1, y1)))
-        self._tile_cache[ckey] = tile
-        return tile
-
-    def get_sticker_tile_np(self, fkey, n, col, row):
-        info = self.faces[fkey]
-        arr = info["np_image"]
-        if arr is None:
-            return None
-        if info["mode"] == "Repeat Sticker" or n == 1:
-            return arr
-        sh, sw = arr.shape[:2]
-        x0, x1 = int(round(col * sw / n)), int(round((col + 1) * sw / n))
-        y0, y1 = int(round(row * sh / n)), int(round((row + 1) * sh / n))
-        return arr[y0:max(y0 + 1, y1), x0:max(x0 + 1, x1)]
+    def get_face_qimage(self, fkey):
+        return self.faces[fkey]["qimage"]
 
 
 # ==============================================================================
-# SECTION 5: cube_renderer (Viewport Renderer: Optional OpenCV + Pillow)
-# Main Cube uses full viewport; optional Original Position renders in top-right PiP.
+# SECTION 5: cube_renderer (PySide6 QOpenGLWidget GPU Renderer + QPainter Fallback)
+# Renders Main Cube (with GPU-accelerated static/GIF/video textures) + optional
+# corner PiP Original Position cube + crisp QPainter overlays.
 # ==============================================================================
 
-class CubeRenderer:
-    """Renders Main Cube + optional corner PiP Original Position cube onto a Tkinter Canvas."""
+class CubeGLViewport(QOpenGLWidget):
+    """Hardware-accelerated OpenGL 3D Cube Viewport with automatic QPainter fallback."""
 
-    def __init__(self):
-        self._frame_tk_img = None
-        self._frame_tk_size = None
-        self._last_render_key = None
-        self._active_backend_label = "Tkinter Vector (No Skins)"
+    mouse_pressed = Signal(float, float, int)   # x, y, width
+    mouse_dragged = Signal(float, float)        # x, y
+    mouse_released = Signal()
 
-    def invalidate_cache(self):
-        self._last_render_key = None
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(320, 260)
+        self.setMouseTracking(False)
 
-    def active_backend_label(self):
-        return self._active_backend_label
+        self._gl_ready = False
+        self._gl_failed = False
+        self._tex_ids = {}
+        self._tex_seq = {}
+        self._tex_size = {}
+        self._active_backend_label = "OpenGL GPU (Initializing)"
+
+        # Render state supplied by RubiksCubeApp
+        self.main_cube = None
+        self.ref_cube = None
+        self.rot_matrix = flat_matrix_for("F", "U")
+        self.view_base_mat = build_view_base_matrix(DEFAULT_VIEW_ELEV, DEFAULT_VIEW_YAW)
+        self.orig_f = "F"
+        self.orig_t = "U"
+        self.trans_f = "F"
+        self.trans_t = "U"
+        self.projection = DEFAULT_PROJECTION
+        self.show_labels = True
+        self.show_letters = True
+        self.show_ref_cube = True
+        self.anim_state = None
+        self.skins = None
+        self.pref_backend = "auto"
+
+        self.bg_hex = "#1F2230"
+        self.fg_hex = "#E6EAF2"
+        self.pip_bg_hex = "#161822"
+        self.border_hex = "#3A4058"
 
     @staticmethod
     def main_center_x(width, show_ref_cube=True):
         return width * (0.45 if show_ref_cube else 0.50)
 
+    def active_backend_label(self):
+        return self._active_backend_label
+
     @staticmethod
-    def resolve_skin_backend(pref_backend):
-        if pref_backend == "pillow":
-            return "pillow"
-        if HAS_OPENCV and HAS_NUMPY:
-            return "opencv"
-        return "pillow"
+    def resolve_backend(pref_backend):
+        if pref_backend == "qpainter":
+            return "qpainter"
+        if HAS_QT_OPENGL and HAS_PYOPENGL:
+            return "opengl"
+        return "qpainter"
+
+    def _should_use_opengl(self):
+        return (
+            HAS_QT_OPENGL
+            and HAS_PYOPENGL
+            and self._gl_ready
+            and not self._gl_failed
+            and self.pref_backend != "qpainter"
+        )
+
+    def set_render_state(
+        self,
+        main_cube,
+        ref_cube,
+        rot_matrix,
+        view_base_mat,
+        orig_f,
+        orig_t,
+        trans_f,
+        trans_t,
+        projection,
+        show_labels,
+        show_letters,
+        anim_state,
+        skins,
+        bg_hex,
+        fg_hex,
+        pip_bg_hex,
+        border_hex,
+        pref_backend="auto",
+        show_ref_cube=True,
+    ):
+        self.main_cube = main_cube
+        self.ref_cube = ref_cube
+        self.rot_matrix = rot_matrix
+        self.view_base_mat = view_base_mat
+        self.orig_f = orig_f
+        self.orig_t = orig_t
+        self.trans_f = trans_f
+        self.trans_t = trans_t
+        self.projection = projection
+        self.show_labels = show_labels
+        self.show_letters = show_letters
+        self.anim_state = anim_state
+        self.skins = skins
+        self.bg_hex = bg_hex
+        self.fg_hex = fg_hex
+        self.pip_bg_hex = pip_bg_hex
+        self.border_hex = border_hex
+        self.pref_backend = pref_backend
+        self.show_ref_cube = show_ref_cube
+        self.update()
+
+    # --- Mouse Events ---
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            self.mouse_pressed.emit(float(pos.x()), float(pos.y()), max(1, self.width()))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            pos = event.position()
+            self.mouse_dragged.emit(float(pos.x()), float(pos.y()))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.mouse_released.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    # --- OpenGL Lifecycle ---
+    def initializeGL(self):
+        if not (HAS_QT_OPENGL and HAS_PYOPENGL):
+            self._gl_ready = False
+            return
+        try:
+            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+            self._tex_ids = {}
+            self._tex_seq = {}
+            self._tex_size = {}
+            for fkey in SKIN_FACE_ORDER:
+                tid = int(GL.glGenTextures(1))
+                GL.glBindTexture(GL.GL_TEXTURE_2D, tid)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
+                GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
+                self._tex_ids[fkey] = tid
+                self._tex_seq[fkey] = -1
+                self._tex_size[fkey] = (0, 0)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            self._gl_ready = True
+            self._gl_failed = False
+        except Exception:
+            self._gl_ready = False
+            self._gl_failed = True
+
+    def cleanup_gl(self):
+        if not (HAS_QT_OPENGL and HAS_PYOPENGL and self._gl_ready and self._tex_ids):
+            return
+        try:
+            self.makeCurrent()
+            GL.glDeleteTextures(list(self._tex_ids.values()))
+            self._tex_ids.clear()
+            self.doneCurrent()
+        except Exception:
+            pass
+
+    def _sync_face_texture_gl(self, fkey):
+        if self.skins is None:
+            return None
+        info = self.skins.faces[fkey]
+        qimg = info["qimage"]
+        if qimg is None or qimg.isNull():
+            return None
+        tid = self._tex_ids.get(fkey)
+        if not tid:
+            return None
+
+        seq = info["frame_seq"]
+        if self._tex_seq.get(fkey) != seq:
+            w, h = qimg.width(), qimg.height()
+            if qimg.format() != QImage.Format.Format_RGBA8888:
+                qimg = qimg.convertToFormat(QImage.Format.Format_RGBA8888)
+            raw = bytes(qimg.constBits())
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tid)
+            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+            if self._tex_size.get(fkey) == (w, h):
+                GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, w, h, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, raw)
+            else:
+                GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, w, h, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, raw)
+                self._tex_size[fkey] = (w, h)
+            self._tex_seq[fkey] = seq
+        return tid
 
     @staticmethod
     def _project_pt(pt3, cx, cy, scale, is_persp):
@@ -1388,18 +1777,42 @@ class CubeRenderer:
         return cx + pt3[0] * scale, cy - pt3[1] * scale
 
     @staticmethod
-    def _round_mat_key(M):
-        return tuple(round(v, 5) for row in M for v in row)
+    def _gl_projection_column_major(w, h, cx, cy, scale, is_persp):
+        ax = (2.0 * scale) / max(1.0, float(w))
+        ay = (2.0 * scale) / max(1.0, float(h))
+        cx_ndc = (2.0 * cx / max(1.0, float(w))) - 1.0
+        cy_ndc = 1.0 - (2.0 * cy / max(1.0, float(h)))
+        if is_persp:
+            d = 8.5
+            return [
+                ax, 0.0, 0.0, 0.0,
+                0.0, ay, 0.0, 0.0,
+                -cx_ndc / d, -cy_ndc / d, -0.15, -1.0 / d,
+                cx_ndc, cy_ndc, 0.0, 1.0,
+            ]
+        return [
+            ax, 0.0, 0.0, 0.0,
+            0.0, ay, 0.0, 0.0,
+            0.0, 0.0, -0.1, 0.0,
+            cx_ndc, cy_ndc, 0.0, 1.0,
+        ]
 
-    def _collect_nxn_faces(self, cube_state, rot_mat, cx, cy, scale, front_face, top_face,
-                           projection, show_labels, anim_state, skins, use_skins):
+    def _draw_cube_gl(self, cube_state, rot_mat, w, h, cx, cy, scale, front_face, top_face,
+                      is_persp, anim_state, use_skins):
+        """Render an NxN cube directly on the GPU with depth testing and texture mapping."""
+        proj_col = self._gl_projection_column_major(w, h, cx, cy, scale, is_persp)
+        GL.glMatrixMode(GL.GL_PROJECTION)
+        GL.glLoadMatrixf(proj_col)
+        GL.glMatrixMode(GL.GL_MODELVIEW)
+        GL.glLoadIdentity()
+
         n = cube_state.n
         half_cubie = 1.0 / n
         unit_step = 1.0 / n
         anim = anim_state
         stickers_only = anim is None
-        is_persp = projection == "persp"
         cam_pos = (0.0, 0.0, 8.5)
+        uv_corners = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
 
         rot_basis = {
             norm: (
@@ -1410,19 +1823,216 @@ class CubeRenderer:
             for norm, (u_vec, v_vec) in CUBIE_BASIS.items()
         }
 
-        intact_map = {}
-        if use_skins and anim is None:
-            for norm, orig_f in cube_state.intact_picture_faces().items():
-                if skins.has_face_skin(orig_f) and skins.faces[orig_f]["mode"] == "Picture Cube":
-                    intact_map[norm] = orig_f
+        v_F = FACE_DEFS[front_face]["normal"]
+        v_U = FACE_DEFS[top_face]["normal"]
+        letters = []
+
+        # Collect quads grouped into untextured bases, solid stickers, and textured stickers per face
+        base_quads = []
+        solid_stickers = []
+        tex_stickers = {f: [] for f in SKIN_FACE_ORDER}
+        outline_quads = []
+
+        for cubie in cube_state.cubies:
+            ix, iy, iz = cubie["pos"]
+            center = (ix * unit_step, iy * unit_step, iz * unit_step)
+            is_moving = anim is not None and anim["pred"](cubie["pos"])
+            if is_moving:
+                c_pos = rotate_axis_angle(center, anim["axis"], anim["current_angle"])
+                c_cam = mat_vec(rot_mat, c_pos)
+            else:
+                c_pos = center
+                c_cam = mat_vec(rot_mat, center)
+
+            if stickers_only:
+                face_iter = ((norm, CUBIE_BASIS[norm], st) for norm, st in cubie["stickers"].items())
+            else:
+                face_iter = ((norm, uv, cubie["stickers"].get(norm)) for norm, uv in CUBIE_BASIS.items())
+
+            for norm, (u_vec, v_vec), st in face_iter:
+                if is_moving:
+                    fn = rotate_axis_angle(norm, anim["axis"], anim["current_angle"])
+                    fu = rotate_axis_angle(u_vec, anim["axis"], anim["current_angle"])
+                    fv = rotate_axis_angle(v_vec, anim["axis"], anim["current_angle"])
+                    fn_cam = mat_vec(rot_mat, fn)
+                    fu_cam = mat_vec(rot_mat, fu)
+                    fv_cam = mat_vec(rot_mat, fv)
+                else:
+                    fn_cam, fu_cam, fv_cam = rot_basis[norm]
+
+                fc_cam = (
+                    c_cam[0] + fn_cam[0] * half_cubie,
+                    c_cam[1] + fn_cam[1] * half_cubie,
+                    c_cam[2] + fn_cam[2] * half_cubie,
+                )
+
+                if is_persp:
+                    to_cam = (cam_pos[0] - fc_cam[0], cam_pos[1] - fc_cam[1], cam_pos[2] - fc_cam[2])
+                    if vec_dot(fn_cam, to_cam) <= 0.0:
+                        continue
+                else:
+                    if fn_cam[2] <= 0.0:
+                        continue
+
+                seamless = use_skins and st is not None and self.skins is not None and self.skins.face_is_seamless(st["orig_face"])
+
+                if not (seamless and stickers_only):
+                    b_verts = [
+                        (
+                            fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
+                            fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
+                            fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
+                        )
+                        for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                    ]
+                    base_quads.append(b_verts)
+
+                if st is not None:
+                    orig_f = st["orig_face"]
+                    pad = 0.0 if seamless else (half_cubie * 0.14)
+                    s_half = half_cubie - pad
+                    sc_cam = (
+                        fc_cam[0] + fn_cam[0] * 0.008,
+                        fc_cam[1] + fn_cam[1] * 0.008,
+                        fc_cam[2] + fn_cam[2] * 0.008,
+                    )
+                    s_verts = [
+                        (
+                            sc_cam[0] + fu_cam[0] * (su * s_half) + fv_cam[0] * (sv * s_half),
+                            sc_cam[1] + fu_cam[1] * (su * s_half) + fv_cam[1] * (sv * s_half),
+                            sc_cam[2] + fu_cam[2] * (su * s_half) + fv_cam[2] * (sv * s_half),
+                        )
+                        for su, sv in ((-1, 1), (-1, -1), (1, -1), (1, 1))
+                    ]
+
+                    has_tex = use_skins and self.skins is not None and self.skins.has_face_skin(orig_f)
+                    has_alpha = has_tex and self.skins.faces[orig_f]["has_alpha"]
+
+                    if (not has_tex) or has_alpha:
+                        r, g, b = hex_to_rgb(st["color"])
+                        solid_stickers.append(((r / 255.0, g / 255.0, b / 255.0), s_verts))
+
+                    if has_tex:
+                        rot_k = st["rot_steps"] % 4
+                        tile_uvs = uv_corners[rot_k:] + uv_corners[:rot_k]
+                        is_repeat = self.skins.faces[orig_f]["mode"] == "Repeat Sticker" or n == 1
+                        if is_repeat:
+                            uvs = tile_uvs
+                        else:
+                            col, row = st["col"], st["row"]
+                            uvs = [((col + u) / n, (row + v) / n) for (u, v) in tile_uvs]
+
+                        if has_alpha:
+                            t_verts = [
+                                (vx + fn_cam[0] * 0.004, vy + fn_cam[1] * 0.004, vz + fn_cam[2] * 0.004)
+                                for (vx, vy, vz) in s_verts
+                            ]
+                        else:
+                            t_verts = s_verts
+                        tex_stickers[orig_f].append((t_verts, uvs))
+
+                    if not seamless:
+                        outline_quads.append(s_verts)
+
+                    if st["letter"] and self.show_letters:
+                        lpos_cam = sc_cam
+                        if self.show_labels and not is_moving:
+                            if norm == v_F:
+                                lpos_cam = mat_vec(
+                                    rot_mat,
+                                    vec_add(vec_add(c_pos, vec_scale(norm, half_cubie + 0.01)), vec_scale(v_U, -0.58)),
+                                )
+                            elif norm == v_U:
+                                lpos_cam = mat_vec(
+                                    rot_mat,
+                                    vec_add(vec_add(c_pos, vec_scale(norm, half_cubie + 0.01)), vec_scale(v_F, -0.58)),
+                                )
+                        lx, ly = self._project_pt(lpos_cam, cx, cy, scale, is_persp)
+                        letters.append((lx, ly, st["letter"]))
+
+        # Pass 1: Dark cubie body quads
+        GL.glDisable(GL.GL_TEXTURE_2D)
+        GL.glDisable(GL.GL_BLEND)
+        if base_quads:
+            GL.glColor3f(17.0 / 255.0, 17.0 / 255.0, 27.0 / 255.0)
+            GL.glBegin(GL.GL_QUADS)
+            for verts in base_quads:
+                for vx, vy, vz in verts:
+                    GL.glVertex3f(vx, vy, vz)
+            GL.glEnd()
+
+        # Pass 2: Solid colored stickers
+        if solid_stickers:
+            GL.glBegin(GL.GL_QUADS)
+            for (r, g, b), verts in solid_stickers:
+                GL.glColor3f(r, g, b)
+                for vx, vy, vz in verts:
+                    GL.glVertex3f(vx, vy, vz)
+            GL.glEnd()
+
+        # Pass 3: GPU-textured stickers grouped by face (at most 6 texture binds total!)
+        if use_skins and self.skins is not None:
+            GL.glEnable(GL.GL_TEXTURE_2D)
+            GL.glColor4f(1.0, 1.0, 1.0, 1.0)
+            for fkey in SKIN_FACE_ORDER:
+                items = tex_stickers[fkey]
+                if not items:
+                    continue
+                tid = self._sync_face_texture_gl(fkey)
+                if not tid:
+                    continue
+                has_alpha = self.skins.faces[fkey]["has_alpha"]
+                if has_alpha:
+                    GL.glEnable(GL.GL_BLEND)
+                    GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+                else:
+                    GL.glDisable(GL.GL_BLEND)
+                GL.glBindTexture(GL.GL_TEXTURE_2D, tid)
+                GL.glBegin(GL.GL_QUADS)
+                for verts, uvs in items:
+                    for (vx, vy, vz), (u, v) in zip(verts, uvs):
+                        GL.glTexCoord2f(u, v)
+                        GL.glVertex3f(vx, vy, vz)
+                GL.glEnd()
+            GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+            GL.glDisable(GL.GL_TEXTURE_2D)
+            GL.glDisable(GL.GL_BLEND)
+
+        # Pass 4: Subtle sticker outlines for crisp separation
+        if outline_quads:
+            GL.glLineWidth(1.0)
+            GL.glColor3f(24.0 / 255.0, 25.0 / 255.0, 38.0 / 255.0)
+            for verts in outline_quads:
+                GL.glBegin(GL.GL_LINE_LOOP)
+                for vx, vy, vz in verts:
+                    GL.glVertex3f(vx, vy, vz)
+                GL.glEnd()
+
+        return letters
+
+    # --- QPainter CPU Fallback Renderer ---
+    def _draw_cube_qpainter(self, painter, cube_state, rot_mat, cx, cy, scale, front_face, top_face,
+                            is_persp, anim_state, use_skins):
+        n = cube_state.n
+        half_cubie = 1.0 / n
+        unit_step = 1.0 / n
+        anim = anim_state
+        stickers_only = anim is None
+        cam_pos = (0.0, 0.0, 8.5)
+        uv_corners = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
+
+        rot_basis = {
+            norm: (
+                mat_vec(rot_mat, norm),
+                mat_vec(rot_mat, u_vec),
+                mat_vec(rot_mat, v_vec),
+            )
+            for norm, (u_vec, v_vec) in CUBIE_BASIS.items()
+        }
 
         v_F = FACE_DEFS[front_face]["normal"]
         v_U = FACE_DEFS[top_face]["normal"]
-        uv_corners = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
-
         draw_items = []
-        intact_sticker_polys = {norm: [] for norm in intact_map}
-        intact_depth_acc = {norm: [] for norm in intact_map}
 
         for cubie in cube_state.cubies:
             ix, iy, iz = cubie["pos"]
@@ -1467,26 +2077,24 @@ class CubeRenderer:
                         continue
                     depth_key = fc_cam[2]
 
-                seamless = use_skins and st is not None and skins.face_is_seamless(st["orig_face"])
+                seamless = use_skins and st is not None and self.skins is not None and self.skins.face_is_seamless(st["orig_face"])
 
-                if seamless and stickers_only:
-                    base_pts = None
-                else:
-                    base_pts = [
-                        self._project_pt(
+                base_poly = None
+                if not (seamless and stickers_only):
+                    base_poly = QPolygonF([
+                        QPointF(*self._project_pt(
                             (
                                 fc_cam[0] + fu_cam[0] * (su * half_cubie) + fv_cam[0] * (sv * half_cubie),
                                 fc_cam[1] + fu_cam[1] * (su * half_cubie) + fv_cam[1] * (sv * half_cubie),
                                 fc_cam[2] + fu_cam[2] * (su * half_cubie) + fv_cam[2] * (sv * half_cubie),
                             ),
                             cx, cy, scale, is_persp,
-                        )
+                        ))
                         for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1))
-                    ]
+                    ])
 
                 sticker_info = None
                 if st is not None:
-                    orig_f = st["orig_face"]
                     pad = 0.0 if seamless else (half_cubie * 0.14)
                     s_half = half_cubie - pad
                     sc_cam = (
@@ -1494,25 +2102,25 @@ class CubeRenderer:
                         fc_cam[1] + fn_cam[1] * 0.002,
                         fc_cam[2] + fn_cam[2] * 0.002,
                     )
-                    s_pts = [
-                        self._project_pt(
+                    s_poly = QPolygonF([
+                        QPointF(*self._project_pt(
                             (
                                 sc_cam[0] + fu_cam[0] * (su * s_half) + fv_cam[0] * (sv * s_half),
                                 sc_cam[1] + fu_cam[1] * (su * s_half) + fv_cam[1] * (sv * s_half),
                                 sc_cam[2] + fu_cam[2] * (su * s_half) + fv_cam[2] * (sv * s_half),
                             ),
                             cx, cy, scale, is_persp,
-                        )
+                        ))
                         for su, sv in ((-1, 1), (-1, -1), (1, -1), (1, 1))
-                    ]
+                    ])
 
                     rot_k = st["rot_steps"] % 4
                     tile_uvs = uv_corners[rot_k:] + uv_corners[:rot_k]
 
                     lpos = None
-                    if st["letter"]:
+                    if st["letter"] and self.show_letters:
                         lpos_cam = sc_cam
-                        if show_labels and not is_moving:
+                        if self.show_labels and not is_moving:
                             if norm == v_F:
                                 lpos_cam = mat_vec(
                                     rot_mat,
@@ -1525,222 +2133,113 @@ class CubeRenderer:
                                 )
                         lpos = self._project_pt(lpos_cam, cx, cy, scale, is_persp)
 
-                    in_intact = norm in intact_map
-                    if in_intact:
-                        intact_sticker_polys[norm].append(s_pts)
-                        intact_depth_acc[norm].append(depth_key)
-
                     sticker_info = {
-                        "s_pts": s_pts,
+                        "poly": s_poly,
                         "color": st["color"],
-                        "orig_face": orig_f,
+                        "orig_face": st["orig_face"],
                         "col": st["col"],
                         "row": st["row"],
-                        "n": n,
                         "tile_uvs": tile_uvs,
+                        "seamless": seamless,
                         "letter": st["letter"],
                         "lpos": lpos,
-                        "seamless": seamless,
-                        "handled_by_intact": in_intact,
                     }
 
-                draw_items.append({
-                    "depth": depth_key,
-                    "base_pts": base_pts,
-                    "sticker": sticker_info,
-                    "intact_face": None,
-                })
+                draw_items.append((depth_key, base_poly, sticker_info))
 
-        for norm, orig_f in intact_map.items():
-            polys = intact_sticker_polys[norm]
-            if not polys:
-                continue
-            fn_cam, fu_cam, fv_cam = rot_basis[norm]
-            fc_cam = (fn_cam[0] * 1.002, fn_cam[1] * 1.002, fn_cam[2] * 1.002)
-            face_pts = [
-                self._project_pt(
-                    (
-                        fc_cam[0] + fu_cam[0] * su + fv_cam[0] * sv,
-                        fc_cam[1] + fu_cam[1] * su + fv_cam[1] * sv,
-                        fc_cam[2] + fu_cam[2] * su + fv_cam[2] * sv,
-                    ),
-                    cx, cy, scale, is_persp,
-                )
-                for su, sv in ((-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0))
-            ]
-            draw_items.append({
-                "depth": max(intact_depth_acc[norm]) + 1e-4,
-                "base_pts": None,
-                "sticker": None,
-                "intact_face": {
-                    "orig_face": orig_f,
-                    "face_pts": face_pts,
-                    "seamless": skins.face_is_seamless(orig_f),
-                    "mask_polys": polys,
-                    "uvs": uv_corners,
-                },
-            })
+        draw_items.sort(key=lambda it: it[0])
 
-        draw_items.sort(key=lambda it: it["depth"])
-        return draw_items
+        base_brush = QBrush(QColor("#11111B"))
+        base_pen = QPen(QColor("#000000"), 1.0)
+        sticker_pen = QPen(QColor("#181926"), 1.0)
+        no_pen = QPen(Qt.PenStyle.NoPen)
+
+        letters = []
+        for _d, base_poly, st in draw_items:
+            if base_poly is not None:
+                painter.setPen(base_pen)
+                painter.setBrush(base_brush)
+                painter.drawPolygon(base_poly)
+
+            if st is not None:
+                painter.setPen(no_pen if st["seamless"] else sticker_pen)
+                painter.setBrush(QBrush(QColor(st["color"])))
+                painter.drawPolygon(st["poly"])
+
+                orig_f = st["orig_face"]
+                if use_skins and self.skins is not None and self.skins.has_face_skin(orig_f):
+                    qimg = self.skins.get_face_qimage(orig_f)
+                    if qimg is not None and not qimg.isNull():
+                        iw, ih = qimg.width(), qimg.height()
+                        is_repeat = self.skins.faces[orig_f]["mode"] == "Repeat Sticker" or n == 1
+                        if is_repeat:
+                            src_poly = QPolygonF([QPointF(u * iw, v * ih) for (u, v) in st["tile_uvs"]])
+                        else:
+                            col, row = st["col"], st["row"]
+                            src_poly = QPolygonF([
+                                QPointF(((col + u) / n) * iw, ((row + v) / n) * ih)
+                                for (u, v) in st["tile_uvs"]
+                            ])
+                        xform = QTransform()
+                        if QTransform.quadToQuad(src_poly, st["poly"], xform):
+                            painter.save()
+                            clip_path = QPainterPath()
+                            clip_path.addPolygon(st["poly"])
+                            painter.setClipPath(clip_path)
+                            painter.setTransform(xform, True)
+                            painter.drawImage(0, 0, qimg)
+                            painter.restore()
+                            if not st["seamless"]:
+                                painter.setPen(sticker_pen)
+                                painter.setBrush(Qt.BrushStyle.NoBrush)
+                                painter.drawPolygon(st["poly"])
+
+                if st["letter"] and st["lpos"] is not None:
+                    letters.append((st["lpos"][0], st["lpos"][1], st["letter"]))
+
+        return letters
+
+    # --- QPainter 2D Overlays (Badges, Center Letters, PiP Header) ---
+    @staticmethod
+    def _draw_shadow_text(painter, x, y, text, font, fill_hex="#FFFFFF"):
+        painter.setFont(font)
+        fm = QFontMetrics(font)
+        tw = fm.horizontalAdvance(text)
+        th = fm.ascent()
+        tx = x - tw / 2.0
+        ty = y + th / 2.0 - 1.0
+        painter.setPen(QColor("#000000"))
+        painter.drawText(QPointF(tx + 1.0, ty + 1.0), text)
+        painter.drawText(QPointF(tx - 1.0, ty - 1.0), text)
+        painter.setPen(QColor(fill_hex))
+        painter.drawText(QPointF(tx, ty), text)
 
     @staticmethod
-    def _warp_cv2(frame_np, src_np, dst_pts, src_uvs, has_alpha, mask_polys=None):
-        h, w = frame_np.shape[:2]
-        xs = [p[0] for p in dst_pts]
-        ys = [p[1] for p in dst_pts]
-        min_x = max(0, int(math.floor(min(xs))))
-        min_y = max(0, int(math.floor(min(ys))))
-        max_x = min(w, int(math.ceil(max(xs))) + 1)
-        max_y = min(h, int(math.ceil(max(ys))) + 1)
-        bw, bh = max_x - min_x, max_y - min_y
-        if bw < 2 or bh < 2:
-            return
+    def _draw_face_badge(painter, x, y, text, font, fg_hex, border_hex, pad_x=8, pad_y=3, border_w=2):
+        painter.setFont(font)
+        fm = QFontMetrics(font)
+        tw = fm.horizontalAdvance(text)
+        th = fm.height()
+        rect = QRectF(
+            x - tw / 2.0 - pad_x,
+            y - th / 2.0 - pad_y,
+            tw + 2.0 * pad_x,
+            th + 2.0 * pad_y,
+        )
+        painter.setBrush(QBrush(QColor("#11111B")))
+        painter.setPen(QPen(QColor(border_hex), float(border_w)))
+        painter.drawRoundedRect(rect, 3.0, 3.0)
+        painter.setPen(QColor(fg_hex))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
-        sh, sw = src_np.shape[:2]
-        local_dst = np.array([(x - min_x, y - min_y) for x, y in dst_pts], dtype=np.float32)
-        src_px = np.array([(u * max(1, sw - 1), v * max(1, sh - 1)) for u, v in src_uvs], dtype=np.float32)
-        try:
-            M = cv2.getPerspectiveTransform(src_px, local_dst)
-        except Exception:
-            return
-
-        warped = cv2.warpPerspective(src_np, M, (bw, bh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        poly_mask = np.zeros((bh, bw), dtype=np.uint8)
-        if mask_polys is not None:
-            pts_list = [
-                np.round(np.array([(x - min_x, y - min_y) for x, y in poly], dtype=np.float32)).astype(np.int32)
-                for poly in mask_polys
-            ]
-            cv2.fillPoly(poly_mask, pts_list, 255)
-        else:
-            cv2.fillPoly(poly_mask, [np.round(local_dst).astype(np.int32)], 255)
-
-        roi = frame_np[min_y:max_y, min_x:max_x]
-        if not has_alpha:
-            mask_bool = poly_mask > 0
-            roi[mask_bool] = warped[mask_bool]
-        else:
-            alpha = np.minimum(warped[:, :, 3], poly_mask).astype(np.uint16)[:, :, None]
-            inv_a = 255 - alpha
-            roi[:, :, :3] = ((warped[:, :, :3].astype(np.uint16) * alpha + roi[:, :, :3].astype(np.uint16) * inv_a) // 255).astype(np.uint8)
-            roi[:, :, 3] = 255
-
-    @staticmethod
-    def _warp_pil(dst_img, src_img, dst_pts, src_uvs, has_alpha, mask_polys=None):
-        xs = [p[0] for p in dst_pts]
-        ys = [p[1] for p in dst_pts]
-        min_x = max(0, int(math.floor(min(xs))))
-        min_y = max(0, int(math.floor(min(ys))))
-        max_x = min(dst_img.width, int(math.ceil(max(xs))) + 1)
-        max_y = min(dst_img.height, int(math.ceil(max(ys))) + 1)
-        bw, bh = max_x - min_x, max_y - min_y
-        if bw < 2 or bh < 2:
-            return
-
-        sw, sh = src_img.size
-        local_dst = [(x - min_x, y - min_y) for x, y in dst_pts]
-        src_px = [(u * max(1, sw - 1), v * max(1, sh - 1)) for u, v in src_uvs]
-        try:
-            coeffs = compute_perspective_coeffs(local_dst, src_px)
-        except Exception:
-            return
-
-        warped = src_img.transform((bw, bh), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BILINEAR)
-        mask = Image.new("L", (bw, bh), 0)
-        mdraw = ImageDraw.Draw(mask)
-        if mask_polys is not None:
-            for poly in mask_polys:
-                mdraw.polygon([(x - min_x, y - min_y) for x, y in poly], fill=255)
-        else:
-            mdraw.polygon(local_dst, fill=255)
-
-        if has_alpha and warped.mode == "RGBA":
-            comb = ImageChops.darker(warped.getchannel("A"), mask)
-            dst_img.paste(warped, (min_x, min_y), comb)
-        else:
-            dst_img.paste(warped, (min_x, min_y), mask)
-
-    def _render_skinned_cv2(self, w, h, bg_rgb, main_items, ref_items, skins, pip_box=None, pip_bg_rgb=None, border_rgb=None):
-        frame_np = np.empty((h, w, 4), dtype=np.uint8)
-        frame_np[:, :, 0] = bg_rgb[0]
-        frame_np[:, :, 1] = bg_rgb[1]
-        frame_np[:, :, 2] = bg_rgb[2]
-        frame_np[:, :, 3] = 255
-
-        for items, is_main in ((main_items, True), (ref_items, False)):
-            if not is_main and pip_box is not None:
-                x0, y0, x1, y1 = pip_box
-                cv2.rectangle(frame_np, (x0, y0), (x1, y1), pip_bg_rgb + (255,), -1)
-                cv2.rectangle(frame_np, (x0, y0), (x1, y1), border_rgb + (255,), 1)
-            for it in items:
-                if it["base_pts"]:
-                    pts = np.round(np.array(it["base_pts"], dtype=np.float32)).astype(np.int32)
-                    cv2.fillPoly(frame_np, [pts], (17, 17, 27, 255))
-                    cv2.polylines(frame_np, [pts], True, (0, 0, 0, 255), 1, cv2.LINE_AA)
-
-                st = it["sticker"]
-                if st is not None:
-                    r, g, b = hex_to_rgb(st["color"])
-                    pts = np.round(np.array(st["s_pts"], dtype=np.float32)).astype(np.int32)
-                    cv2.fillPoly(frame_np, [pts], (r, g, b, 255))
-                    if not st["seamless"]:
-                        cv2.polylines(frame_np, [pts], True, (24, 25, 38, 255), 1, cv2.LINE_AA)
-
-                    if is_main and not st["handled_by_intact"] and skins.has_face_skin(st["orig_face"]):
-                        orig_f = st["orig_face"]
-                        tile_np = skins.get_sticker_tile_np(orig_f, st["n"], st["col"], st["row"])
-                        if tile_np is not None:
-                            self._warp_cv2(frame_np, tile_np, st["s_pts"], st["tile_uvs"], skins.faces[orig_f]["has_alpha"])
-
-                iface = it["intact_face"]
-                if is_main and iface is not None:
-                    orig_f = iface["orig_face"]
-                    full_np = skins.get_full_image_np(orig_f)
-                    if full_np is not None:
-                        mpolys = None if iface["seamless"] else iface["mask_polys"]
-                        self._warp_cv2(frame_np, full_np, iface["face_pts"], iface["uvs"], skins.faces[orig_f]["has_alpha"], mask_polys=mpolys)
-
-        return Image.fromarray(frame_np, "RGBA")
-
-    def _render_skinned_pil(self, w, h, bg_rgb, main_items, ref_items, skins, pip_box=None, pip_bg_rgb=None, border_rgb=None):
-        frame_img = Image.new("RGBA", (w, h), bg_rgb + (255,))
-        draw = ImageDraw.Draw(frame_img)
-
-        for items, is_main in ((main_items, True), (ref_items, False)):
-            if not is_main and pip_box is not None:
-                draw.rectangle(pip_box, fill=pip_bg_rgb + (255,), outline=border_rgb + (255,), width=1)
-            for it in items:
-                if it["base_pts"]:
-                    draw.polygon(it["base_pts"], fill=(17, 17, 27, 255), outline=(0, 0, 0, 255))
-
-                st = it["sticker"]
-                if st is not None:
-                    r, g, b = hex_to_rgb(st["color"])
-                    draw.polygon(st["s_pts"], fill=(r, g, b, 255), outline=None if st["seamless"] else (24, 25, 38, 255))
-                    if is_main and not st["handled_by_intact"] and skins.has_face_skin(st["orig_face"]):
-                        orig_f = st["orig_face"]
-                        tile_pil = skins.get_sticker_tile_pil(orig_f, st["n"], st["col"], st["row"])
-                        if tile_pil is not None:
-                            self._warp_pil(frame_img, tile_pil, st["s_pts"], st["tile_uvs"], skins.faces[orig_f]["has_alpha"])
-
-                iface = it["intact_face"]
-                if is_main and iface is not None:
-                    orig_f = iface["orig_face"]
-                    full_pil = skins.get_full_image_pil(orig_f)
-                    if full_pil is not None:
-                        mpolys = None if iface["seamless"] else iface["mask_polys"]
-                        self._warp_pil(frame_img, full_pil, iface["face_pts"], iface["uvs"], skins.faces[orig_f]["has_alpha"], mask_polys=mpolys)
-
-        return frame_img
-
-    def _draw_front_top_badges(self, canvas, rot_mat, front_face, top_face, cx, cy, scale, is_persp):
+    def _draw_front_top_badges(self, painter, rot_mat, front_face, top_face, cx, cy, scale, is_persp):
         v_F = FACE_DEFS[front_face]["normal"]
         v_U = FACE_DEFS[top_face]["normal"]
         compact = scale < 75.0
-        badge_sz = max(6, min(18, int(scale * (0.12 if compact else 0.105))))
-        pad_x, pad_y = (4, 1) if compact else (8, 3)
+        badge_sz = max(7, min(18, int(scale * (0.115 if compact else 0.10))))
+        pad_x, pad_y = (5, 2) if compact else (8, 3)
         cam_pos = (0.0, 0.0, 8.5)
+        font = QFont("Segoe UI", badge_sz, QFont.Weight.Bold)
 
         for f_norm, text_lbl, accent in ((v_F, "FRONT", "#FFFFFF"), (v_U, "TOP", "#00F5D4")):
             fn_cam = mat_vec(rot_mat, f_norm)
@@ -1752,71 +2251,39 @@ class CubeRenderer:
             if visible:
                 bx, by = self._project_pt(mat_vec(rot_mat, vec_scale(f_norm, 1.04)), cx, cy, scale, is_persp)
                 self._draw_face_badge(
-                    canvas, bx, by, text_lbl, ("Segoe UI", badge_sz, "bold"),
-                    fg=accent, border=accent, pad_x=pad_x, pad_y=pad_y, border_w=1 if compact else 2,
+                    painter, bx, by, text_lbl, font,
+                    fg_hex=accent, border_hex=accent,
+                    pad_x=pad_x, pad_y=pad_y, border_w=1 if compact else 2,
                 )
 
-    @staticmethod
-    def _draw_face_badge(canvas, x, y, text, font, fg="#FFFFFF", border="#FFFFFF", pad_x=8, pad_y=3, border_w=2):
-        txt_id = canvas.create_text(x, y, text=text, font=font, fill=fg)
-        bbox = canvas.bbox(txt_id)
-        if bbox:
-            rect_id = canvas.create_rectangle(
-                bbox[0] - pad_x, bbox[1] - pad_y, bbox[2] + pad_x, bbox[3] + pad_y,
-                fill="#11111B", outline=border, width=border_w,
-            )
-            canvas.tag_raise(txt_id, rect_id)
+    def paintGL(self):
+        self._render_frame()
 
-    @staticmethod
-    def _draw_shadow_text(canvas, x, y, text, font, fill="#FFFFFF"):
-        canvas.create_text(x + 1, y + 1, text=text, font=font, fill="#000000")
-        canvas.create_text(x - 1, y - 1, text=text, font=font, fill="#000000")
-        canvas.create_text(x, y, text=text, font=font, fill=fill)
+    def paintEvent(self, event):
+        if HAS_QT_OPENGL and isinstance(self, QOpenGLWidget):
+            super().paintEvent(event)
+        else:
+            self._render_frame()
 
-    def render(self, canvas, main_cube, ref_cube, rot_matrix, view_base_mat,
-               orig_f, orig_t, trans_f, trans_t, projection, show_labels, show_letters,
-               anim_state, skins, fg_hex, pref_backend="auto",
-               show_ref_cube=True, pip_bg_hex="#161822", border_hex="#3A4058"):
-        w = canvas.winfo_width()
-        h = canvas.winfo_height()
+    def _render_frame(self):
+        if self.main_cube is None or self.ref_cube is None:
+            return
+        w = self.width()
+        h = self.height()
         if w < 24 or h < 24:
             return
 
-        ref_mat = mat_mul(view_base_mat, flat_matrix_for(orig_f, orig_t))
-        bg_hex = canvas.cget("bg")
-        use_tex = skins.has_any_skin()
-        backend = self.resolve_skin_backend(pref_backend) if use_tex else "vector"
-
-        if anim_state is None:
-            render_key = (
-                backend, w, h, projection, show_ref_cube,
-                self._round_mat_key(rot_matrix),
-                self._round_mat_key(ref_mat) if show_ref_cube else None,
-                main_cube.version, main_cube.n,
-                orig_f, orig_t, trans_f, trans_t,
-                show_labels, show_letters, bg_hex, fg_hex, pip_bg_hex, border_hex,
-                skins.geometry_signature() if use_tex else None,
-            )
-            if render_key == self._last_render_key:
-                return
-        else:
-            render_key = None
-
-        is_persp = projection == "persp"
+        dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        is_persp = (self.projection == "persp")
         base_factor = (0.30 if not is_persp else 0.275) * ZOOM_MULT
-        main_cx = self.main_center_x(w, show_ref_cube)
-        main_cy = h * 0.52 if show_ref_cube else h * 0.50
-        main_scale = min(w * (0.86 if show_ref_cube else 0.94), h * 0.94) * base_factor
+        main_cx = self.main_center_x(w, self.show_ref_cube)
+        main_cy = h * 0.52 if self.show_ref_cube else h * 0.50
+        main_scale = min(w * (0.86 if self.show_ref_cube else 0.94), h * 0.94) * base_factor
 
-        main_items = self._collect_nxn_faces(
-            main_cube, rot_matrix, main_cx, main_cy, main_scale,
-            trans_f, trans_t, projection, show_labels, anim_state, skins, use_tex,
-        )
-
+        ref_mat = mat_mul(self.view_base_mat, flat_matrix_for(self.orig_f, self.orig_t))
         pip_box = None
-        ref_items = []
         ref_cx = ref_cy = ref_scale = 0.0
-        if show_ref_cube and w >= 240 and h >= 200:
+        if self.show_ref_cube and w >= 240 and h >= 200:
             pip_w = max(136, min(206, int(min(w * 0.30, h * 0.35))))
             pip_h = int(pip_w * 1.06)
             pad = 12
@@ -1828,153 +2295,133 @@ class CubeRenderer:
             ref_cx = (x0 + x1) / 2.0
             ref_cy = y0 + 24 + (pip_h - 24) / 2.0
             ref_scale = min(pip_w, pip_h - 24) * (0.295 if not is_persp else 0.27)
-            ref_items = self._collect_nxn_faces(
-                ref_cube, ref_mat, ref_cx, ref_cy, ref_scale,
-                orig_f, orig_t, projection, show_labels, None, skins, False,
-            )
 
-        canvas.delete("all")
+        use_skins = self.skins is not None and self.skins.has_any_skin()
         main_letters = []
         ref_letters = []
-        main_letter_sz = max(7, int(main_scale * 0.088))
-        ref_letter_sz = max(6, int(ref_scale * 0.115)) if pip_box else 6
 
-        if use_tex:
-            bg_rgb = hex_to_rgb(bg_hex)
-            pip_bg_rgb = hex_to_rgb(pip_bg_hex)
-            border_rgb = hex_to_rgb(border_hex)
-            frame_img = None
-            if backend == "opencv":
-                try:
-                    frame_img = self._render_skinned_cv2(
-                        w, h, bg_rgb, main_items, ref_items, skins,
-                        pip_box=pip_box, pip_bg_rgb=pip_bg_rgb, border_rgb=border_rgb,
-                    )
-                    self._active_backend_label = "OpenCV + NumPy (SIMD)"
-                except Exception:
-                    frame_img = None
-            if frame_img is None:
-                frame_img = self._render_skinned_pil(
-                    w, h, bg_rgb, main_items, ref_items, skins,
-                    pip_box=pip_box, pip_bg_rgb=pip_bg_rgb, border_rgb=border_rgb,
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        if self._should_use_opengl():
+            try:
+                painter.beginNativePainting()
+                bg_r, bg_g, bg_b = hex_to_rgb(self.bg_hex)
+                GL.glViewport(0, 0, max(1, int(round(w * dpr))), max(1, int(round(h * dpr))))
+                GL.glDisable(GL.GL_SCISSOR_TEST)
+                GL.glClearColor(bg_r / 255.0, bg_g / 255.0, bg_b / 255.0, 1.0)
+                GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+                GL.glEnable(GL.GL_DEPTH_TEST)
+                GL.glDepthFunc(GL.GL_LESS)
+
+                main_letters = self._draw_cube_gl(
+                    self.main_cube, self.rot_matrix, w, h, main_cx, main_cy, main_scale,
+                    self.trans_f, self.trans_t, is_persp, self.anim_state, use_skins,
                 )
-                self._active_backend_label = "Pillow (CPU)"
 
-            if self._frame_tk_img is None or self._frame_tk_size != (w, h):
-                self._frame_tk_img = ImageTk.PhotoImage(frame_img)
-                self._frame_tk_size = (w, h)
-            else:
+                if pip_box is not None:
+                    x0, y0, x1, y1 = pip_box
+                    sx = int(round(x0 * dpr))
+                    sy = int(round((h - y1) * dpr))
+                    sw = max(1, int(round((x1 - x0) * dpr)))
+                    sh = max(1, int(round((y1 - y0) * dpr)))
+                    pr, pg, pb = hex_to_rgb(self.pip_bg_hex)
+                    GL.glEnable(GL.GL_SCISSOR_TEST)
+                    GL.glScissor(sx, sy, sw, sh)
+                    GL.glClearColor(pr / 255.0, pg / 255.0, pb / 255.0, 1.0)
+                    GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+                    ref_letters = self._draw_cube_gl(
+                        self.ref_cube, ref_mat, w, h, ref_cx, ref_cy, ref_scale,
+                        self.orig_f, self.orig_t, is_persp, None, False,
+                    )
+                    GL.glDisable(GL.GL_SCISSOR_TEST)
+
+                GL.glDisable(GL.GL_DEPTH_TEST)
+                GL.glDisable(GL.GL_TEXTURE_2D)
+                GL.glDisable(GL.GL_BLEND)
+                GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+                painter.endNativePainting()
+                self._active_backend_label = "OpenGL GPU (Hardware)"
+            except Exception:
                 try:
-                    self._frame_tk_img.paste(frame_img)
+                    painter.endNativePainting()
                 except Exception:
-                    self._frame_tk_img = ImageTk.PhotoImage(frame_img)
-            canvas.create_image(0, 0, anchor="nw", image=self._frame_tk_img)
-
-            if show_letters:
-                for it in main_items:
-                    st = it["sticker"]
-                    if st is not None and st["letter"] and st["lpos"] is not None:
-                        main_letters.append((st["lpos"][0], st["lpos"][1], st["letter"], main_letter_sz))
-                for it in ref_items:
-                    st = it["sticker"]
-                    if st is not None and st["letter"] and st["lpos"] is not None:
-                        ref_letters.append((st["lpos"][0], st["lpos"][1], st["letter"], ref_letter_sz))
+                    pass
+                self._gl_failed = True
+                self._draw_qpainter_scene(
+                    painter, w, h, main_cx, main_cy, main_scale, ref_mat,
+                    pip_box, ref_cx, ref_cy, ref_scale, is_persp, use_skins,
+                    main_letters, ref_letters,
+                )
         else:
-            self._active_backend_label = "Tkinter Vector (No Skins)"
-            for it in main_items:
-                if it["base_pts"]:
-                    canvas.create_polygon([c for p in it["base_pts"] for c in p], fill="#11111B", outline="#000000", width=1)
-                st = it["sticker"]
-                if st is not None:
-                    canvas.create_polygon([c for p in st["s_pts"] for c in p], fill=st["color"], outline="#181926", width=1)
-                    if st["letter"] and show_letters and st["lpos"] is not None:
-                        main_letters.append((st["lpos"][0], st["lpos"][1], st["letter"], main_letter_sz))
+            self._draw_qpainter_scene(
+                painter, w, h, main_cx, main_cy, main_scale, ref_mat,
+                pip_box, ref_cx, ref_cy, ref_scale, is_persp, use_skins,
+                main_letters, ref_letters,
+            )
 
-            if pip_box is not None:
-                x0, y0, x1, y1 = pip_box
-                canvas.create_rectangle(x0, y0, x1, y1, fill=pip_bg_hex, outline=border_hex, width=1)
-                for it in ref_items:
-                    if it["base_pts"]:
-                        canvas.create_polygon([c for p in it["base_pts"] for c in p], fill="#11111B", outline="#000000", width=1)
-                    st = it["sticker"]
-                    if st is not None:
-                        canvas.create_polygon([c for p in st["s_pts"] for c in p], fill=st["color"], outline="#181926", width=1)
-                        if st["letter"] and show_letters and st["lpos"] is not None:
-                            ref_letters.append((st["lpos"][0], st["lpos"][1], st["letter"], ref_letter_sz))
-
-        for lx, ly, letter, l_sz in main_letters:
-            self._draw_shadow_text(canvas, lx, ly, letter, font=("Segoe UI", l_sz, "bold"))
-        if show_labels:
-            self._draw_front_top_badges(canvas, rot_matrix, trans_f, trans_t, main_cx, main_cy, main_scale, is_persp)
+        # Crisp 2D Overlays (Center Letters, FRONT/TOP Badges, PiP Frame & Title)
+        main_letter_font = QFont("Segoe UI", max(7, int(main_scale * 0.085)), QFont.Weight.Bold)
+        for lx, ly, letter in main_letters:
+            self._draw_shadow_text(painter, lx, ly, letter, main_letter_font)
+        if self.show_labels:
+            self._draw_front_top_badges(
+                painter, self.rot_matrix, self.trans_f, self.trans_t,
+                main_cx, main_cy, main_scale, is_persp,
+            )
 
         if pip_box is not None:
             x0, y0, x1, y1 = pip_box
-            for lx, ly, letter, l_sz in ref_letters:
-                self._draw_shadow_text(canvas, lx, ly, letter, font=("Segoe UI", l_sz, "bold"))
-            if show_labels:
-                self._draw_front_top_badges(canvas, ref_mat, orig_f, orig_t, ref_cx, ref_cy, ref_scale, is_persp)
-            canvas.create_text(
-                (x0 + x1) / 2.0, y0 + 13,
-                text="Original Position",
-                font=("Segoe UI", 9, "bold"),
-                fill=fg_hex,
+            painter.setPen(QPen(QColor(self.border_hex), 1.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(x0 + 0.5, y0 + 0.5, (x1 - x0) - 1.0, (y1 - y0) - 1.0))
+
+            ref_letter_font = QFont("Segoe UI", max(6, int(ref_scale * 0.11)), QFont.Weight.Bold)
+            for lx, ly, letter in ref_letters:
+                self._draw_shadow_text(painter, lx, ly, letter, ref_letter_font)
+            if self.show_labels:
+                self._draw_front_top_badges(
+                    painter, ref_mat, self.orig_f, self.orig_t,
+                    ref_cx, ref_cy, ref_scale, is_persp,
+                )
+            painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            painter.setPen(QColor(self.fg_hex))
+            painter.drawText(QRectF(x0, y0 + 2, x1 - x0, 20), Qt.AlignmentFlag.AlignCenter, "Original Position")
+
+        painter.end()
+
+    def _draw_qpainter_scene(self, painter, w, h, main_cx, main_cy, main_scale, ref_mat,
+                             pip_box, ref_cx, ref_cy, ref_scale, is_persp, use_skins,
+                             main_letters_out, ref_letters_out):
+        self._active_backend_label = "Qt QPainter (CPU Fallback)"
+        painter.fillRect(0, 0, w, h, QColor(self.bg_hex))
+        main_letters_out.extend(
+            self._draw_cube_qpainter(
+                painter, self.main_cube, self.rot_matrix, main_cx, main_cy, main_scale,
+                self.trans_f, self.trans_t, is_persp, self.anim_state, use_skins,
+            )
+        )
+        if pip_box is not None:
+            x0, y0, x1, y1 = pip_box
+            painter.fillRect(QRectF(x0, y0, x1 - x0, y1 - y0), QColor(self.pip_bg_hex))
+            ref_letters_out.extend(
+                self._draw_cube_qpainter(
+                    painter, self.ref_cube, ref_mat, ref_cx, ref_cy, ref_scale,
+                    self.orig_f, self.orig_t, is_persp, None, False,
+                )
             )
 
-        self._last_render_key = render_key
 
 # ==============================================================================
-# SECTION 6: cube_dialogs (Secondary Windows & Toolkit Window Helpers)
+# SECTION 6: cube_dialogs (Secondary Windows & Platform Helpers)
 # ==============================================================================
 
-class _WinRECT(ctypes.Structure):
-    _fields_ = [
-        ("left", ctypes.c_long),
-        ("top", ctypes.c_long),
-        ("right", ctypes.c_long),
-        ("bottom", ctypes.c_long),
-    ]
-
-class _WinMONITORINFO(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", ctypes.c_ulong),
-        ("rcMonitor", _WinRECT),
-        ("rcWork", _WinRECT),
-        ("dwFlags", ctypes.c_ulong),
-    ]
-
-def _get_monitor_work_area(parent):
-    """Return (left, top, right, bottom) of the monitor currently holding parent."""
-    if sys.platform == "win32":
-        try:
-            parent.update_idletasks()
-            user32 = ctypes.windll.user32
-            hwnd = user32.GetParent(parent.winfo_id()) or parent.winfo_id()
-            hmon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
-            if hmon:
-                mi = _WinMONITORINFO()
-                mi.cbSize = ctypes.sizeof(_WinMONITORINFO)
-                if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
-                    rc = mi.rcWork
-                    return (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
-        except Exception:
-            pass
-
-    vx = parent.winfo_vrootx()
-    vy = parent.winfo_vrooty()
-    vw = parent.winfo_vrootwidth()
-    vh = parent.winfo_vrootheight()
-    sw = parent.winfo_screenwidth()
-    sh = parent.winfo_screenheight()
-    if vw > sw or vh > sh:
-        return (vx, vy, vx + vw, vy + vh)
-    return (0, 0, sw, sh)
-
-def set_windows_titlebar_dark(window, is_dark):
+def set_windows_titlebar_dark(widget, is_dark):
     if sys.platform != "win32":
         return
     try:
-        window.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        hwnd = int(widget.winId())
         val = ctypes.c_int(1 if is_dark else 0)
         res = ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
         if res != 0:
@@ -1982,207 +2429,238 @@ def set_windows_titlebar_dark(window, is_dark):
     except Exception:
         pass
 
-def center_window_on_parent(win, parent, width=None, height=None):
-    win.update_idletasks()
-    parent.update_idletasks()
-    req_w = win.winfo_reqwidth()
-    req_h = win.winfo_reqheight()
-    ww = max(width, req_w) if width else req_w
-    wh = max(height, req_h) if height else (req_h + 8)
+def center_window_on_parent(dialog, parent, width=None, height=None, is_dark=True):
+    dialog.adjustSize()
+    hint = dialog.sizeHint()
+    ww = max(width, hint.width()) if width else hint.width()
+    wh = max(height, hint.height()) if height else hint.height()
+    dialog.resize(ww, wh)
 
-    pw = parent.winfo_width()
-    ph = parent.winfo_height()
-    px = parent.winfo_rootx()
-    py = parent.winfo_rooty()
+    if parent is not None:
+        pg = parent.frameGeometry()
+        screen = parent.screen() or QApplication.primaryScreen()
+    else:
+        screen = QApplication.primaryScreen()
+        pg = screen.availableGeometry() if screen else QRect(0, 0, 1280, 720)
 
-    mon_l, mon_t, mon_r, mon_b = _get_monitor_work_area(parent)
-    x = px + (pw - ww) // 2
-    y = py + (ph - wh) // 2
+    avail = screen.availableGeometry() if screen else QRect(0, 0, 1280, 720)
+    x = pg.x() + (pg.width() - ww) // 2
+    y = pg.y() + (pg.height() - wh) // 2
 
-    min_x = mon_l + 8
-    max_x = max(min_x, mon_r - ww - 8)
-    min_y = mon_t + 8
-    max_y = max(min_y, mon_b - wh - 8)
-    x = max(min_x, min(x, max_x))
-    y = max(min_y, min(y, max_y))
-
-    # Explicit '+' before x and y ensures negative multi-monitor coords serialize as "+-1200"
-    win.geometry(f"{ww}x{wh}+{x}+{y}")
-    win.deiconify()
-    win.lift()
-    try:
-        set_windows_titlebar_dark(win, is_color_dark(win.cget("bg")))
-    except Exception:
-        pass
+    min_x = avail.left() + 8
+    max_x = max(min_x, avail.right() - ww - 8)
+    min_y = avail.top() + 8
+    max_y = max(min_y, avail.bottom() - wh - 8)
+    dialog.move(max(min_x, min(x, max_x)), max(min_y, min(y, max_y)))
+    set_windows_titlebar_dark(dialog, is_dark)
 
 
-class CsTimerSolveDialog(tk.Toplevel):
+class CsTimerSolveDialog(QDialog):
     def __init__(self, parent, solves, app):
         super().__init__(parent)
-        self.withdraw()
-        self.title("Load Solve / Scramble from csTimer JSON")
-        self.transient(parent)
+        self.setWindowTitle("Load Solve / Scramble from csTimer JSON")
         self.solves = solves
         self.result = None
-        self.configure(bg=app.get_active_scheme()["bg"])
 
-        main = ttk.Frame(self, padding=10)
-        main.pack(fill=tk.BOTH, expand=True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
 
-        ttk.Label(
-            main,
-            text="Select a csTimer solve. The Scramble sets the starting cube state, and Bluetooth moves play back the solve.",
-            wraplength=720,
-        ).pack(anchor="w", pady=(0, 6))
+        info = QLabel(
+            "Select a csTimer solve. The Scramble sets the starting cube state, "
+            "and Bluetooth moves play back the solve."
+        )
+        info.setWordWrap(True)
+        layout.addWidget(info)
 
-        cols = ("session", "num", "time", "bt", "scramble")
-        self.tree = ttk.Treeview(main, columns=cols, show="headings", height=12)
-        self.tree.heading("session", text="Session")
-        self.tree.heading("num", text="#")
-        self.tree.heading("time", text="Time")
-        self.tree.heading("bt", text="Bluetooth Moves?")
-        self.tree.heading("scramble", text="Scramble")
-        self.tree.column("session", width=85)
-        self.tree.column("num", width=45, anchor="center")
-        self.tree.column("time", width=75, anchor="e")
-        self.tree.column("bt", width=120, anchor="center")
-        self.tree.column("scramble", width=395)
-        self.tree.pack(fill=tk.BOTH, expand=True)
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(5)
+        self.tree.setHeaderLabels(["Session", "#", "Time", "Bluetooth Moves?", "Scramble"])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tree.setAlternatingRowColors(True)
+        hdr = self.tree.header()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.tree.setColumnWidth(0, 90)
+        self.tree.setColumnWidth(1, 48)
+        self.tree.setColumnWidth(2, 80)
+        self.tree.setColumnWidth(3, 130)
 
         for i, s in enumerate(solves):
             has_bt = f"Yes ({len(s['solution'].split())} moves)" if s["solution"] else "Scramble Only"
-            self.tree.insert("", tk.END, iid=str(i), values=(s["session"], s["num"], s["time_str"], has_bt, s["scramble"]))
+            item = QTreeWidgetItem([s["session"], str(s["num"]), s["time_str"], has_bt, s["scramble"]])
+            item.setData(0, Qt.ItemDataRole.UserRole, i)
+            item.setTextAlignment(1, Qt.AlignmentFlag.AlignCenter)
+            item.setTextAlignment(2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            item.setTextAlignment(3, Qt.AlignmentFlag.AlignCenter)
+            self.tree.addTopLevelItem(item)
         if solves:
-            self.tree.selection_set("0")
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        self.tree.itemDoubleClicked.connect(lambda _it, _col: self._on_load())
+        layout.addWidget(self.tree, 1)
 
-        bt_box = ttk.LabelFrame(main, text="Optional: Paste / Override Solve Moves (with or without @ms)", padding=6)
-        bt_box.pack(fill=tk.X, pady=(8, 6))
-        self.bt_entry = ttk.Entry(bt_box, font=("Consolas", 10))
-        self.bt_entry.pack(fill=tk.X)
+        bt_box = QGroupBox("Optional: Paste / Override Solve Moves (with or without @ms)")
+        bt_lay = QVBoxLayout(bt_box)
+        self.bt_entry = QLineEdit()
+        self.bt_entry.setFont(QFont("Consolas", 10))
+        bt_lay.addWidget(self.bt_entry)
+        layout.addWidget(bt_box)
 
-        self.mode_var = tk.StringVar(value="solve")
-        mode_row = ttk.Frame(main)
-        mode_row.pack(fill=tk.X, pady=(0, 6))
-        ttk.Radiobutton(mode_row, text="Apply Scramble as Start & Play Solution", variable=self.mode_var, value="solve").pack(side=tk.LEFT, padx=(0, 12))
-        ttk.Radiobutton(mode_row, text="Play Scramble Only (from Solved)", variable=self.mode_var, value="scramble_only").pack(side=tk.LEFT)
+        mode_row = QHBoxLayout()
+        self.rb_solve = QRadioButton("Apply Scramble as Start && Play Solution")
+        self.rb_scramble = QRadioButton("Play Scramble Only (from Solved)")
+        self.rb_solve.setChecked(True)
+        mode_row.addWidget(self.rb_solve)
+        mode_row.addWidget(self.rb_scramble)
+        mode_row.addStretch()
+        layout.addLayout(mode_row)
 
-        btns = ttk.Frame(main)
-        btns.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="Load into Playback", command=self._on_load).pack(side=tk.RIGHT)
+        btns = QHBoxLayout()
+        btns.addStretch()
+        btn_load = QPushButton("Load into Playback")
+        btn_load.clicked.connect(self._on_load)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btns.addWidget(btn_load)
+        btns.addWidget(btn_cancel)
+        layout.addLayout(btns)
 
-        center_window_on_parent(self, app.root, 760, 480)
-        self.grab_set()
+        center_window_on_parent(self, app, 780, 500, is_color_dark(app.get_active_scheme()["bg"]))
 
     def _on_load(self):
-        sel = self.tree.selection()
-        if not sel:
+        item = self.tree.currentItem()
+        if item is None:
             return
-        s = dict(self.solves[int(sel[0])])
-        override = self.bt_entry.get().strip()
+        idx = item.data(0, Qt.ItemDataRole.UserRole)
+        s = dict(self.solves[idx])
+        override = self.bt_entry.text().strip()
         if override:
             clean, ts = parse_cstimer_bt_moves(override)
             s["solution"] = clean
             s["timestamps"] = ts
-        s["load_mode"] = self.mode_var.get()
+        s["load_mode"] = "solve" if self.rb_solve.isChecked() else "scramble_only"
         self.result = s
-        self.destroy()
+        self.accept()
 
 
-class CubeViewDialog(tk.Toplevel):
+class CubeViewDialog(QDialog):
     def __init__(self, parent, app):
         super().__init__(parent)
-        self.withdraw()
-        self.title("Cube View")
-        self.resizable(False, False)
-        self.transient(parent)
+        self.setWindowTitle("Cube View")
         self.app = app
-        self.configure(bg=app.get_active_scheme()["bg"])
-
         self._orig = {
             "projection": app.settings.get("projection", DEFAULT_PROJECTION),
             "view_angle_deg": float(app.settings.get("view_angle_deg", DEFAULT_VIEW_ELEV)),
             "view_yaw_deg": float(app.settings.get("view_yaw_deg", DEFAULT_VIEW_YAW)),
         }
         self._syncing = False
+        self._accepted = False
 
-        main = ttk.Frame(self, padding=14)
-        main.pack(fill=tk.BOTH, expand=True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
 
-        proj_box = ttk.LabelFrame(main, text="Projection", padding=10)
-        proj_box.pack(fill=tk.X, pady=(0, 10))
-        self.proj_var = tk.StringVar(value=self._orig["projection"])
-        ttk.Radiobutton(proj_box, text="True Perspective", variable=self.proj_var, value="persp", command=self._push_preview).pack(side=tk.LEFT, padx=(0, 20))
-        ttk.Radiobutton(proj_box, text="Isometric View", variable=self.proj_var, value="iso", command=self._push_preview).pack(side=tk.LEFT)
+        proj_box = QGroupBox("Projection")
+        proj_lay = QHBoxLayout(proj_box)
+        self.rb_persp = QRadioButton("True Perspective")
+        self.rb_iso = QRadioButton("Isometric View")
+        if self._orig["projection"] == "iso":
+            self.rb_iso.setChecked(True)
+        else:
+            self.rb_persp.setChecked(True)
+        self.rb_persp.toggled.connect(self._push_preview)
+        self.rb_iso.toggled.connect(self._push_preview)
+        proj_lay.addWidget(self.rb_persp)
+        proj_lay.addWidget(self.rb_iso)
+        proj_lay.addStretch()
+        layout.addWidget(proj_box)
 
-        ang_box = ttk.LabelFrame(main, text="Viewing Angles (Live Preview)", padding=10)
-        ang_box.pack(fill=tk.X, pady=(0, 8))
+        ang_box = QGroupBox("Viewing Angles (Live Preview)")
+        grid = QGridLayout(ang_box)
 
-        ttk.Label(ang_box, text="Vertical Angle (0° – 360°):").grid(row=0, column=0, sticky="w", pady=4)
-        self.elev_slider_var = tk.DoubleVar(value=self._orig["view_angle_deg"])
-        ttk.Scale(
-            ang_box, from_=0.0, to=360.0, variable=self.elev_slider_var, length=230,
-            command=lambda v: self._on_angle_slide("elev", v),
-        ).grid(row=0, column=1, padx=8, pady=4, sticky="ew")
-        self.elev_entry_var = tk.StringVar(value=f"{self._orig['view_angle_deg']:g}")
-        elev_ent = ttk.Entry(ang_box, textvariable=self.elev_entry_var, width=8, font=("Consolas", 10))
-        elev_ent.grid(row=0, column=2, pady=4)
-        ttk.Label(ang_box, text="°").grid(row=0, column=3, padx=(2, 0), pady=4)
-        elev_ent.bind("<KeyRelease>", lambda _e: self._on_angle_key("elev"))
-        elev_ent.bind("<Return>", lambda _e: self._on_angle_commit("elev"))
-        elev_ent.bind("<FocusOut>", lambda _e: self._on_angle_commit("elev"))
+        grid.addWidget(QLabel("Vertical Angle (0° – 360°):"), 0, 0)
+        self.elev_slider = QSlider(Qt.Orientation.Horizontal)
+        self.elev_slider.setRange(0, 3600)
+        self.elev_slider.setValue(int(round(self._orig["view_angle_deg"] * 10)))
+        self.elev_slider.valueChanged.connect(lambda v: self._on_angle_slide("elev", v / 10.0))
+        grid.addWidget(self.elev_slider, 0, 1)
 
-        ttk.Label(ang_box, text="Horizontal Angle (-180° – +180°):").grid(row=1, column=0, sticky="w", pady=4)
-        self.yaw_slider_var = tk.DoubleVar(value=self._orig["view_yaw_deg"])
-        ttk.Scale(
-            ang_box, from_=-180.0, to=180.0, variable=self.yaw_slider_var, length=230,
-            command=lambda v: self._on_angle_slide("yaw", v),
-        ).grid(row=1, column=1, padx=8, pady=4, sticky="ew")
-        self.yaw_entry_var = tk.StringVar(value=f"{self._orig['view_yaw_deg']:g}")
-        yaw_ent = ttk.Entry(ang_box, textvariable=self.yaw_entry_var, width=8, font=("Consolas", 10))
-        yaw_ent.grid(row=1, column=2, pady=4)
-        ttk.Label(ang_box, text="°").grid(row=1, column=3, padx=(2, 0), pady=4)
-        yaw_ent.bind("<KeyRelease>", lambda _e: self._on_angle_key("yaw"))
-        yaw_ent.bind("<Return>", lambda _e: self._on_angle_commit("yaw"))
-        yaw_ent.bind("<FocusOut>", lambda _e: self._on_angle_commit("yaw"))
-        ang_box.columnconfigure(1, weight=1)
+        self.elev_entry = QLineEdit(f"{self._orig['view_angle_deg']:g}")
+        self.elev_entry.setFixedWidth(72)
+        self.elev_entry.setFont(QFont("Consolas", 10))
+        self.elev_entry.textEdited.connect(lambda _t: self._on_angle_key("elev"))
+        self.elev_entry.editingFinished.connect(lambda: self._on_angle_commit("elev"))
+        grid.addWidget(self.elev_entry, 0, 2)
+        grid.addWidget(QLabel("°"), 0, 3)
 
-        self.err_var = tk.StringVar()
-        ttk.Label(main, textvariable=self.err_var, foreground="#DC2626").pack(anchor="w", pady=(0, 6))
+        grid.addWidget(QLabel("Horizontal Angle (-180° – +180°):"), 1, 0)
+        self.yaw_slider = QSlider(Qt.Orientation.Horizontal)
+        self.yaw_slider.setRange(-1800, 1800)
+        self.yaw_slider.setValue(int(round(self._orig["view_yaw_deg"] * 10)))
+        self.yaw_slider.valueChanged.connect(lambda v: self._on_angle_slide("yaw", v / 10.0))
+        grid.addWidget(self.yaw_slider, 1, 1)
 
-        btns = ttk.Frame(main)
-        btns.pack(fill=tk.X, pady=(4, 2))
-        ttk.Button(btns, text="Reset to Default", command=self._on_default).pack(side=tk.LEFT)
-        ttk.Button(btns, text="Cancel", command=self._on_cancel).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btns, text="OK", width=10, command=self._on_ok).pack(side=tk.RIGHT)
+        self.yaw_entry = QLineEdit(f"{self._orig['view_yaw_deg']:g}")
+        self.yaw_entry.setFixedWidth(72)
+        self.yaw_entry.setFont(QFont("Consolas", 10))
+        self.yaw_entry.textEdited.connect(lambda _t: self._on_angle_key("yaw"))
+        self.yaw_entry.editingFinished.connect(lambda: self._on_angle_commit("yaw"))
+        grid.addWidget(self.yaw_entry, 1, 2)
+        grid.addWidget(QLabel("°"), 1, 3)
+        grid.setColumnStretch(1, 1)
+        layout.addWidget(ang_box)
 
-        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        center_window_on_parent(self, app.root, width=580)
-        self.grab_set()
+        self.err_lbl = QLabel("")
+        self.err_lbl.setStyleSheet("color: #EF4444;")
+        layout.addWidget(self.err_lbl)
 
-    def _on_angle_slide(self, which, val):
+        btns = QHBoxLayout()
+        btn_def = QPushButton("Reset to Default")
+        btn_def.clicked.connect(self._on_default)
+        btn_ok = QPushButton("OK")
+        btn_ok.setMinimumWidth(88)
+        btn_ok.clicked.connect(self._on_ok)
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btns.addWidget(btn_def)
+        btns.addStretch()
+        btns.addWidget(btn_ok)
+        btns.addWidget(btn_cancel)
+        layout.addLayout(btns)
+
+        self.setFixedWidth(560)
+        center_window_on_parent(self, app, 560, None, is_color_dark(app.get_active_scheme()["bg"]))
+
+    def _current_proj(self):
+        return "iso" if self.rb_iso.isChecked() else "persp"
+
+    def _on_angle_slide(self, which, ang):
         if self._syncing:
             return
         self._syncing = True
-        ang = round(float(val), 1)
+        ang = round(float(ang), 1)
         if which == "elev":
-            self.elev_entry_var.set(f"{ang:g}")
+            self.elev_entry.setText(f"{ang:g}")
         else:
-            self.yaw_entry_var.set(f"{ang:g}")
-        self.err_var.set("")
+            self.yaw_entry.setText(f"{ang:g}")
+        self.err_lbl.setText("")
         self._syncing = False
         self._push_preview()
 
     def _parse_field(self, which):
         if which == "elev":
-            raw = self.elev_entry_var.get().strip()
+            raw = self.elev_entry.text().strip()
             if not raw:
                 return None
             val = float(raw)
             if not (0.0 <= val <= 360.0):
                 raise ValueError("Vertical angle must be between 0° and 360°.")
             return val
-        raw = self.yaw_entry_var.get().strip()
+        raw = self.yaw_entry.text().strip()
         if not raw or raw in ("-", "+"):
             return None
         val = float(raw)
@@ -2199,10 +2677,10 @@ class CubeViewDialog(tk.Toplevel):
                 return
             self._syncing = True
             if which == "elev":
-                self.elev_slider_var.set(val)
+                self.elev_slider.setValue(int(round(val * 10)))
             else:
-                self.yaw_slider_var.set(val)
-            self.err_var.set("")
+                self.yaw_slider.setValue(int(round(val * 10)))
+            self.err_lbl.setText("")
             self._syncing = False
             self._push_preview()
         except ValueError:
@@ -2215,32 +2693,33 @@ class CubeViewDialog(tk.Toplevel):
                 return
             self._syncing = True
             if which == "elev":
-                self.elev_slider_var.set(val)
-                self.elev_entry_var.set(f"{val:g}")
+                self.elev_slider.setValue(int(round(val * 10)))
+                self.elev_entry.setText(f"{val:g}")
             else:
-                self.yaw_slider_var.set(val)
-                self.yaw_entry_var.set(f"{val:g}")
-            self.err_var.set("")
+                self.yaw_slider.setValue(int(round(val * 10)))
+                self.yaw_entry.setText(f"{val:g}")
+            self.err_lbl.setText("")
             self._syncing = False
             self._push_preview()
         except ValueError as exc:
-            self.err_var.set(str(exc))
+            self.err_lbl.setText(str(exc))
 
     def _push_preview(self):
         self.app.preview_cube_view(
-            projection=self.proj_var.get(),
-            elev_deg=round(float(self.elev_slider_var.get()), 2),
-            yaw_deg=round(float(self.yaw_slider_var.get()), 2),
+            projection=self._current_proj(),
+            elev_deg=round(self.elev_slider.value() / 10.0, 2),
+            yaw_deg=round(self.yaw_slider.value() / 10.0, 2),
         )
 
     def _on_default(self):
         self._syncing = True
-        self.proj_var.set(DEFAULT_PROJECTION)
-        self.elev_slider_var.set(DEFAULT_VIEW_ELEV)
-        self.elev_entry_var.set(f"{DEFAULT_VIEW_ELEV:g}")
-        self.yaw_slider_var.set(DEFAULT_VIEW_YAW)
-        self.yaw_entry_var.set(f"{DEFAULT_VIEW_YAW:g}")
-        self.err_var.set("")
+        self.rb_persp.setChecked(DEFAULT_PROJECTION == "persp")
+        self.rb_iso.setChecked(DEFAULT_PROJECTION == "iso")
+        self.elev_slider.setValue(int(round(DEFAULT_VIEW_ELEV * 10)))
+        self.elev_entry.setText(f"{DEFAULT_VIEW_ELEV:g}")
+        self.yaw_slider.setValue(int(round(DEFAULT_VIEW_YAW * 10)))
+        self.yaw_entry.setText(f"{DEFAULT_VIEW_YAW:g}")
+        self.err_lbl.setText("")
         self._syncing = False
         self._push_preview()
 
@@ -2251,343 +2730,482 @@ class CubeViewDialog(tk.Toplevel):
             if elev is None or yaw is None:
                 raise ValueError("Please enter valid numbers for both angles.")
         except ValueError as exc:
-            self.err_var.set(str(exc))
+            self.err_lbl.setText(str(exc))
             return
-
+        self._accepted = True
         self.app.apply_cube_view(
-            projection=self.proj_var.get(),
+            projection=self._current_proj(),
             elev_deg=round(elev, 2),
             yaw_deg=round(yaw, 2),
             save=True,
         )
-        self.destroy()
+        self.accept()
 
-    def _on_cancel(self):
-        self.app.preview_cube_view(**self._orig)
-        self.destroy()
+    def reject(self):
+        if not self._accepted:
+            self.app.preview_cube_view(**self._orig)
+        super().reject()
 
 
-class SkinsDialog(tk.Toplevel):
+class SkinsDialog(QDialog):
     def __init__(self, parent, app):
         super().__init__(parent)
-        self.withdraw()
-        self.title("Cube Skins")
-        self.transient(parent)
+        self.setWindowTitle("Cube Skins (Static Images, Animated GIFs & Videos)")
         self.app = app
-        self.configure(bg=app.get_active_scheme()["bg"])
-
-        s = ttk.Frame(self, padding=12)
-        s.pack(fill=tk.BOTH, expand=True)
         sm = app.skins
 
-        if not HAS_PILLOW:
-            ttk.Label(
-                s,
-                text="Note: Pillow is not installed in this Python environment. Install it with 'py -m pip install pillow' to enable image skins.",
-                foreground="#DC2626",
-                wraplength=690,
-            ).pack(anchor="w", pady=(0, 8))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
 
-        top_opts = ttk.LabelFrame(s, text="Global Skin & Gap Options (1024x1024 Static Images)", padding=8)
-        top_opts.pack(fill=tk.X, pady=(0, 8))
+        if not HAS_MULTIMEDIA:
+            warn = QLabel("Note: PySide6.QtMultimedia is unavailable; video files (.mp4, .webm, .mov) are disabled.")
+            warn.setStyleSheet("color: #EF4444;")
+            warn.setWordWrap(True)
+            layout.addWidget(warn)
 
-        r1 = ttk.Frame(top_opts)
-        r1.pack(fill=tk.X, pady=2)
-        ttk.Label(r1, text="Cube Gaps (Whole Cube):").pack(side=tk.LEFT)
-        self.global_gap_var = tk.StringVar(value=sm.global_gaps)
-        ttk.Radiobutton(r1, text="With Cube Gaps", variable=self.global_gap_var, value="gapped", command=self._apply_skin_opts).pack(side=tk.LEFT, padx=8)
-        ttk.Radiobutton(r1, text="Span Cube Gaps (Seamless)", variable=self.global_gap_var, value="seamless", command=self._apply_skin_opts).pack(side=tk.LEFT)
+        top_opts = QGroupBox("Global Skin & Gap Options")
+        top_lay = QVBoxLayout(top_opts)
+        top_lay.setSpacing(6)
 
-        r2 = ttk.Frame(top_opts)
-        r2.pack(fill=tk.X, pady=2)
-        ttk.Label(r2, text="Non-square Images:").pack(side=tk.LEFT)
-        self.crop_var = tk.StringVar(value=sm.crop_mode)
-        ttk.Radiobutton(r2, text="Center-Crop to Square", variable=self.crop_var, value="crop", command=self._apply_skin_opts).pack(side=tk.LEFT, padx=8)
-        ttk.Radiobutton(r2, text="Stretch to Fit", variable=self.crop_var, value="stretch", command=self._apply_skin_opts).pack(side=tk.LEFT)
+        r1 = QHBoxLayout()
+        r1.addWidget(QLabel("Cube Gaps (Whole Cube):"))
+        self.gap_group = QButtonGroup(self)
+        self.rb_gapped = QRadioButton("With Cube Gaps")
+        self.rb_seamless = QRadioButton("Span Cube Gaps (Seamless)")
+        self.gap_group.addButton(self.rb_gapped)
+        self.gap_group.addButton(self.rb_seamless)
+        (self.rb_seamless if sm.global_gaps == "seamless" else self.rb_gapped).setChecked(True)
+        self.rb_gapped.toggled.connect(self._apply_skin_opts)
+        self.rb_seamless.toggled.connect(self._apply_skin_opts)
+        r1.addWidget(self.rb_gapped)
+        r1.addWidget(self.rb_seamless)
+        r1.addStretch()
+        top_lay.addLayout(r1)
 
-        info_text = (
-            "Supported static image types: .jpg, .jpeg, .png, .gif (first frame), .webp, .bmp.\n"
-            "Formats can be mixed freely across sides (for example: White.jpg, Yellow.png, Green.webp).\n"
-            "When loading a Skin Folder, name files: White, Yellow, Green, Blue, Orange, Red."
+        r2 = QHBoxLayout()
+        r2.addWidget(QLabel("Non-square Media:"))
+        self.crop_group = QButtonGroup(self)
+        self.rb_crop = QRadioButton("Center-Crop to Square")
+        self.rb_stretch = QRadioButton("Stretch to Fit")
+        self.crop_group.addButton(self.rb_crop)
+        self.crop_group.addButton(self.rb_stretch)
+        (self.rb_stretch if sm.crop_mode == "stretch" else self.rb_crop).setChecked(True)
+        self.rb_crop.toggled.connect(self._apply_skin_opts)
+        self.rb_stretch.toggled.connect(self._apply_skin_opts)
+        r2.addWidget(self.rb_crop)
+        r2.addWidget(self.rb_stretch)
+        r2.addStretch()
+        top_lay.addLayout(r2)
+
+        info_lbl = QLabel(
+            "Supported media: Static images (.jpg, .png, .bmp), Animated (.gif, .webp), "
+            "and Looping Videos (.mp4, .webm, .mov, .mkv, .avi, .m4v).\n"
+            "Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png). "
+            "For Skin Folders, name files: White, Yellow, Green, Blue, Orange, Red."
         )
-        ttk.Label(top_opts, text=info_text, wraplength=690).pack(anchor="w", pady=(6, 4))
+        info_lbl.setWordWrap(True)
+        top_lay.addWidget(info_lbl)
 
-        r3 = ttk.Frame(top_opts)
-        r3.pack(fill=tk.X, pady=2)
-        ttk.Button(r3, text="Load Skin Folder...", command=self._load_skin_folder).pack(side=tk.LEFT)
-        self.save_skin_btn = ttk.Button(r3, text="Save Custom Cube Skin...", command=self._save_custom_skin)
-        self.save_skin_btn.pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(r3, text="Clear All Skins", command=self._clear_all_skins).pack(side=tk.LEFT, padx=8)
+        r3 = QHBoxLayout()
+        btn_load = QPushButton("Load Skin Folder...")
+        btn_load.clicked.connect(self._load_skin_folder)
+        self.save_skin_btn = QPushButton("Save Custom Cube Skin...")
+        self.save_skin_btn.clicked.connect(self._save_custom_skin)
+        self.pause_anim_btn = QPushButton()
+        self.pause_anim_btn.clicked.connect(self._toggle_anim_pause)
+        btn_clear = QPushButton("Clear All Skins")
+        btn_clear.clicked.connect(self._clear_all_skins)
+        r3.addWidget(btn_load)
+        r3.addWidget(self.save_skin_btn)
+        r3.addWidget(self.pause_anim_btn)
+        r3.addWidget(btn_clear)
+        r3.addStretch()
+        top_lay.addLayout(r3)
+        layout.addWidget(top_opts)
 
-        table = ttk.LabelFrame(s, text="Per-Side Custom Skins (Applied to Main Cube)", padding=8)
-        table.pack(fill=tk.BOTH, expand=True)
+        table = QGroupBox("Per-Side Custom Skins (Applied to Main Cube)")
+        grid = QGridLayout(table)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
 
-        self.face_file_vars = {}
-        self.face_mode_vars = {}
-        self.face_gap_vars = {}
+        self.face_file_lbls = {}
+        self.face_mode_combos = {}
+        self.face_gap_combos = {}
 
         for idx, fkey in enumerate(SKIN_FACE_ORDER):
             info = sm.faces[fkey]
             lbl = FACE_DEFS[fkey]["label"]
-            ttk.Label(table, text=f"{lbl} ({fkey}):", width=11).grid(row=idx, column=0, sticky="w", pady=4)
+            grid.addWidget(QLabel(f"{lbl} ({fkey}):"), idx, 0)
 
-            fvar = tk.StringVar(value=os.path.basename(info["path"]) if info["path"] else "(Solid Color)")
-            self.face_file_vars[fkey] = fvar
-            ttk.Label(table, textvariable=fvar, width=22, anchor="w").grid(row=idx, column=1, sticky="w", padx=4)
+            flbl = QLabel(self._format_face_label(fkey))
+            flbl.setMinimumWidth(210)
+            self.face_file_lbls[fkey] = flbl
+            grid.addWidget(flbl, idx, 1)
 
-            ttk.Button(table, text="File Select...", command=lambda k=fkey: self._pick_face_file(k)).grid(row=idx, column=2, padx=2)
-            ttk.Button(table, text="Clear", width=6, command=lambda k=fkey: self._clear_face(k)).grid(row=idx, column=3, padx=2)
+            btn_pick = QPushButton("File Select...")
+            btn_pick.clicked.connect(lambda _chk=False, k=fkey: self._pick_face_file(k))
+            grid.addWidget(btn_pick, idx, 2)
 
-            mvar = tk.StringVar(value=info["mode"])
-            self.face_mode_vars[fkey] = mvar
-            mcb = ttk.Combobox(table, textvariable=mvar, values=["Picture Cube", "Repeat Sticker"], state="readonly", width=14)
-            mcb.grid(row=idx, column=4, padx=4)
-            mcb.bind("<<ComboboxSelected>>", lambda _e, k=fkey: self._on_face_mode_gap(k))
+            btn_clr = QPushButton("Clear")
+            btn_clr.setFixedWidth(64)
+            btn_clr.clicked.connect(lambda _chk=False, k=fkey: self._clear_face(k))
+            grid.addWidget(btn_clr, idx, 3)
 
-            gvar = tk.StringVar(value=info["gaps"])
-            self.face_gap_vars[fkey] = gvar
-            gcb = ttk.Combobox(table, textvariable=gvar, values=["inherit", "gapped", "seamless"], state="readonly", width=9)
-            gcb.grid(row=idx, column=5, padx=2)
-            gcb.bind("<<ComboboxSelected>>", lambda _e, k=fkey: self._on_face_mode_gap(k))
+            mcb = QComboBox()
+            mcb.addItems(["Picture Cube", "Repeat Sticker"])
+            mcb.setCurrentText(info["mode"])
+            mcb.currentTextChanged.connect(lambda _t, k=fkey: self._on_face_mode_gap(k))
+            self.face_mode_combos[fkey] = mcb
+            grid.addWidget(mcb, idx, 4)
 
-        ttk.Button(s, text="Close", command=self.destroy).pack(anchor="e", pady=(10, 0))
-        self._refresh_save_btn_state()
-        center_window_on_parent(self, app.root, width=780)
-        self.grab_set()
+            gcb = QComboBox()
+            gcb.addItems(["inherit", "gapped", "seamless"])
+            gcb.setCurrentText(info["gaps"])
+            gcb.currentTextChanged.connect(lambda _t, k=fkey: self._on_face_mode_gap(k))
+            self.face_gap_combos[fkey] = gcb
+            grid.addWidget(gcb, idx, 5)
 
-    def _refresh_save_btn_state(self):
-        self.save_skin_btn.config(state=tk.NORMAL if self.app.skins.has_any_skin() else tk.DISABLED)
+        grid.setColumnStretch(1, 1)
+        layout.addWidget(table)
+
+        foot = QHBoxLayout()
+        foot.addStretch()
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self.accept)
+        foot.addWidget(btn_close)
+        layout.addLayout(foot)
+
+        self._refresh_btn_states()
+        center_window_on_parent(self, app, 820, None, is_color_dark(app.get_active_scheme()["bg"]))
+
+    def _format_face_label(self, fkey):
+        info = self.app.skins.faces[fkey]
+        if not info["path"]:
+            return "(Solid Color)"
+        base = os.path.basename(info["path"])
+        tag = self.app.skins.face_media_label(fkey)
+        return f"{base}  [{tag}]" if tag else base
+
+    def _refresh_btn_states(self):
+        self.save_skin_btn.setEnabled(self.app.skins.has_any_skin())
+        has_anim = self.app.skins.has_any_animated_skin()
+        self.pause_anim_btn.setEnabled(has_anim)
+        self.pause_anim_btn.setText(
+            "Resume Animated Skins" if self.app.skins.user_paused else "Pause Animated Skins"
+        )
+
+    def _toggle_anim_pause(self):
+        self.app.toggle_skins_paused()
+        self._refresh_btn_states()
 
     def _save_custom_skin(self):
         self.app.save_custom_skin_prompt(parent_win=self)
 
     def _apply_skin_opts(self):
-        need_reload = self.app.skins.crop_mode != self.crop_var.get()
-        self.app.skins.global_gaps = self.global_gap_var.get()
-        self.app.skins.crop_mode = self.crop_var.get()
+        new_crop = "stretch" if self.rb_stretch.isChecked() else "crop"
+        need_reload = self.app.skins.crop_mode != new_crop
+        self.app.skins.global_gaps = "seamless" if self.rb_seamless.isChecked() else "gapped"
+        self.app.skins.crop_mode = new_crop
         if need_reload:
             self.app.skins.reload_all()
         self.app.save_skin_settings()
-        self.app.renderer.invalidate_cache()
         self.app._render_cubes()
 
     def _on_face_mode_gap(self, fkey):
-        self.app.skins.faces[fkey]["mode"] = self.face_mode_vars[fkey].get()
-        self.app.skins.faces[fkey]["gaps"] = self.face_gap_vars[fkey].get()
+        self.app.skins.faces[fkey]["mode"] = self.face_mode_combos[fkey].currentText()
+        self.app.skins.faces[fkey]["gaps"] = self.face_gap_combos[fkey].currentText()
         self.app.save_skin_settings()
-        self.app.renderer.invalidate_cache()
         self.app._render_cubes()
 
     def _pick_face_file(self, fkey):
-        if not HAS_PILLOW:
-            messagebox.showwarning("Pillow Required", "Pillow is needed to load image skins.\nInstall with: py -m pip install pillow", parent=self)
-            return
-        patterns = " ".join(f"*{ext}" for ext in SKIN_IMAGE_EXTS)
-        path = filedialog.askopenfilename(
-            parent=self,
-            title=f"Select Image for {FACE_DEFS[fkey]['name']}",
-            filetypes=[("Image files", patterns), ("All files", "*.*")],
+        all_pat = " ".join(f"*{e}" for e in SKIN_MEDIA_EXTS)
+        img_pat = " ".join(f"*{e}" for e in SKIN_IMAGE_EXTS)
+        vid_pat = " ".join(f"*{e}" for e in VIDEO_EXTS)
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Select Image, GIF, or Video for {FACE_DEFS[fkey]['name']}",
+            "",
+            f"All Skin Media ({all_pat});;Images & GIFs ({img_pat});;Videos ({vid_pat});;All Files (*.*)",
         )
         if path:
             ok, msg = self.app.skins.load_face_file(fkey, path)
             if ok:
-                self.face_file_vars[fkey].set(os.path.basename(path))
+                self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
                 self.app.on_skins_updated()
-                self._refresh_save_btn_state()
+                self._refresh_btn_states()
             else:
-                messagebox.showerror("Skin Load Error", f"Could not load image:\n{msg}", parent=self)
+                QMessageBox.critical(self, "Skin Load Error", f"Could not load media:\n{msg}")
 
     def _clear_face(self, fkey):
         self.app.skins.clear_face(fkey)
-        self.face_file_vars[fkey].set("(Solid Color)")
+        self.face_file_lbls[fkey].setText("(Solid Color)")
         self.app.on_skins_updated()
-        self._refresh_save_btn_state()
+        self._refresh_btn_states()
 
     def _load_skin_folder(self):
         self.app.load_skin_folder_prompt(parent_win=self)
         sm = self.app.skins
-        self.global_gap_var.set(sm.global_gaps)
-        self.crop_var.set(sm.crop_mode)
+        (self.rb_seamless if sm.global_gaps == "seamless" else self.rb_gapped).setChecked(True)
+        (self.rb_stretch if sm.crop_mode == "stretch" else self.rb_crop).setChecked(True)
         for fkey in SKIN_FACE_ORDER:
-            p = sm.faces[fkey]["path"]
-            self.face_file_vars[fkey].set(os.path.basename(p) if p else "(Solid Color)")
-            self.face_mode_vars[fkey].set(sm.faces[fkey]["mode"])
-            self.face_gap_vars[fkey].set(sm.faces[fkey]["gaps"])
-        self._refresh_save_btn_state()
+            self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
+            self.face_mode_combos[fkey].setCurrentText(sm.faces[fkey]["mode"])
+            self.face_gap_combos[fkey].setCurrentText(sm.faces[fkey]["gaps"])
+        self._refresh_btn_states()
 
     def _clear_all_skins(self):
         self.app.clear_all_skins()
         for fkey in SKIN_FACE_ORDER:
-            self.face_file_vars[fkey].set("(Solid Color)")
-        self._refresh_save_btn_state()
+            self.face_file_lbls[fkey].setText("(Solid Color)")
+        self._refresh_btn_states()
 
 
-class PreferencesDialog(tk.Toplevel):
+class PreferencesDialog(QDialog):
     def __init__(self, parent, app):
         super().__init__(parent)
-        self.withdraw()
-        self.title("Preferences")
-        self.transient(parent)
+        self.setWindowTitle("Preferences")
         self.app = app
-        self.configure(bg=app.get_active_scheme()["bg"])
 
-        nb = ttk.Notebook(self, padding=8)
-        nb.pack(fill=tk.BOTH, expand=True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
 
-        self.tab_files = ttk.Frame(nb, padding=12)
-        self.tab_perf = ttk.Frame(nb, padding=12)
-        nb.add(self.tab_files, text="Files & Storage")
-        nb.add(self.tab_perf, text="Animation & Performance")
+        tabs = QTabWidget()
+        self.tab_files = QWidget()
+        self.tab_perf = QWidget()
+        tabs.addTab(self.tab_files, "Files && Storage")
+        tabs.addTab(self.tab_perf, "Animation && Performance")
+        layout.addWidget(tabs)
 
         self._build_files_tab()
         self._build_perf_tab()
 
-        bottom = ttk.Frame(self, padding=(10, 0, 10, 10))
-        bottom.pack(fill=tk.X)
-        ttk.Button(bottom, text="Close", command=self.destroy).pack(side=tk.RIGHT)
+        foot = QHBoxLayout()
+        foot.addStretch()
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self.accept)
+        foot.addWidget(btn_close)
+        layout.addLayout(foot)
 
-        center_window_on_parent(self, app.root, width=640)
-        self.grab_set()
+        center_window_on_parent(self, app, 660, None, is_color_dark(app.get_active_scheme()["bg"]))
 
     def _build_files_tab(self):
-        f = self.tab_files
-        ttk.Label(f, text="Saved Algorithms Folder:", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        dir_row = ttk.Frame(f)
-        dir_row.pack(fill=tk.X, pady=(4, 12))
-        self.dir_var = tk.StringVar(value=self.app.settings["alg_dir"])
-        ttk.Entry(dir_row, textvariable=self.dir_var, state="readonly").pack(side=tk.LEFT, fill=tk.X, expand=True)
-        ttk.Button(dir_row, text="Browse Folder...", command=self._choose_alg_dir).pack(side=tk.RIGHT, padx=(6, 0))
+        lay = QVBoxLayout(self.tab_files)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
 
-        ttk.Label(f, text="Default Algorithm Library File Format:", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        self.fmt_var = tk.StringVar(value=self.app.settings["alg_format"])
+        lbl_dir = QLabel("Saved Algorithms Folder:")
+        lbl_dir.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        lay.addWidget(lbl_dir)
+
+        dir_row = QHBoxLayout()
+        self.dir_edit = QLineEdit(self.app.settings["alg_dir"])
+        self.dir_edit.setReadOnly(True)
+        btn_browse = QPushButton("Browse Folder...")
+        btn_browse.clicked.connect(self._choose_alg_dir)
+        dir_row.addWidget(self.dir_edit, 1)
+        dir_row.addWidget(btn_browse)
+        lay.addLayout(dir_row)
+
+        lbl_fmt = QLabel("Default Algorithm Library File Format:")
+        lbl_fmt.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        lay.addWidget(lbl_fmt)
+
+        self.fmt_group = QButtonGroup(self)
+        self.fmt_radios = {}
+        cur_fmt = self.app.settings["alg_format"]
         for label, val in [
             ("JSON (.json) — Recommended (preserves categories & multi-line)", "json"),
             ("Plain Text (.txt) — Human-readable blocks", "txt"),
             ("CSV (.csv) — Excel / Google Sheets compatible", "csv"),
             ("Markdown (.md) — Formatted notes", "md"),
         ]:
-            ttk.Radiobutton(f, text=label, variable=self.fmt_var, value=val, command=self._save_file_prefs).pack(anchor="w", pady=2)
+            rb = QRadioButton(label)
+            if val == cur_fmt:
+                rb.setChecked(True)
+            rb.clicked.connect(lambda _chk=False, v=val: self._save_file_prefs(new_fmt=v))
+            self.fmt_group.addButton(rb)
+            self.fmt_radios[val] = rb
+            lay.addWidget(rb)
 
-        self.file_note_var = tk.StringVar(value=f"Active library path: {self.app.get_library_filepath()}")
-        ttk.Label(f, textvariable=self.file_note_var, wraplength=580).pack(anchor="w", pady=(14, 0))
+        self.file_note_lbl = QLabel(f"Active library path: {self.app.get_library_filepath()}")
+        self.file_note_lbl.setWordWrap(True)
+        lay.addWidget(self.file_note_lbl)
+        lay.addStretch()
 
     def _choose_alg_dir(self):
-        d = filedialog.askdirectory(initialdir=self.dir_var.get(), title="Select Saved Algorithms Folder", parent=self)
+        d = QFileDialog.getExistingDirectory(self, "Select Saved Algorithms Folder", self.dir_edit.text())
         if d:
             old_dir = self.app.settings["alg_dir"]
-            self.dir_var.set(d)
-            if not self._save_file_prefs():
-                self.dir_var.set(old_dir)
+            self.dir_edit.setText(d)
+            if not self._save_file_prefs(new_dir=d):
+                self.dir_edit.setText(old_dir)
 
-    def _save_file_prefs(self):
+    def _save_file_prefs(self, new_dir=None, new_fmt=None):
         prev_dir = self.app.settings["alg_dir"]
         prev_fmt = self.app.settings["alg_format"]
-        new_dir = self.dir_var.get()
-        new_fmt = self.fmt_var.get()
-        target_path = os.path.join(new_dir, f"rubiks_algorithms.{new_fmt}")
+        target_dir = new_dir if new_dir is not None else self.dir_edit.text()
+        target_fmt = new_fmt if new_fmt is not None else next(
+            (v for v, rb in self.fmt_radios.items() if rb.isChecked()), prev_fmt
+        )
+        target_path = os.path.join(target_dir, f"rubiks_algorithms.{target_fmt}")
 
-        if (new_dir != prev_dir or new_fmt != prev_fmt) and os.path.exists(target_path):
-            choice = messagebox.askyesnocancel(
+        if (target_dir != prev_dir or target_fmt != prev_fmt) and os.path.exists(target_path):
+            ans = QMessageBox.question(
+                self,
                 "Existing Library Found",
                 f"A library file already exists at:\n{target_path}\n\n"
                 "Yes = Load existing file from that location\n"
                 "No = Overwrite it with your current algorithms\n"
                 "Cancel = Keep previous location/format",
-                parent=self,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
             )
-            if choice is None:
-                self.dir_var.set(prev_dir)
-                self.fmt_var.set(prev_fmt)
+            if ans == QMessageBox.StandardButton.Cancel:
+                self.dir_edit.setText(prev_dir)
+                self.fmt_radios[prev_fmt].setChecked(True)
                 return False
-            self.app.settings["alg_dir"] = new_dir
-            self.app.settings["alg_format"] = new_fmt
+            self.app.settings["alg_dir"] = target_dir
+            self.app.settings["alg_format"] = target_fmt
             self.app.save_settings()
-            if choice:
+            if ans == QMessageBox.StandardButton.Yes:
                 self.app._import_library_from_path(target_path, replace=True)
                 self.app._rebuild_alg_menu()
                 self.app._on_library_replaced()
             else:
                 self.app.save_custom_library()
         else:
-            self.app.settings["alg_dir"] = new_dir
-            self.app.settings["alg_format"] = new_fmt
+            self.app.settings["alg_dir"] = target_dir
+            self.app.settings["alg_format"] = target_fmt
             self.app.save_settings()
             self.app.save_custom_library()
 
-        self.file_note_var.set(f"Active library path: {self.app.get_library_filepath()}")
+        self.file_note_lbl.setText(f"Active library path: {self.app.get_library_filepath()}")
         return True
 
     def _build_perf_tab(self):
-        p = self.tab_perf
+        lay = QVBoxLayout(self.tab_perf)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(10)
         perf = self.app.settings
 
-        vp_box = ttk.LabelFrame(p, text="Animation & Mouse", padding=10)
-        vp_box.pack(fill=tk.X, pady=(0, 10))
+        vp_box = QGroupBox("Animation && Mouse")
+        vp_lay = QVBoxLayout(vp_box)
 
-        r_anim = ttk.Frame(vp_box)
-        r_anim.pack(fill=tk.X, pady=3)
-        ttk.Label(r_anim, text="Move Animation Mode:").pack(side=tk.LEFT)
-        self.anim_mode_var = tk.StringVar(value=perf.get("anim_mode", "smooth"))
+        r_anim = QHBoxLayout()
+        r_anim.addWidget(QLabel("Move Animation Mode:"))
+        self.anim_group = QButtonGroup(self)
+        self.anim_radios = {}
+        cur_anim = perf.get("anim_mode", "smooth")
         for val, lbl in [("smooth", "Smooth (60 FPS)"), ("balanced", "Balanced (30 FPS)"), ("instant", "Instant Snap")]:
-            ttk.Radiobutton(r_anim, text=lbl, variable=self.anim_mode_var, value=val, command=self._save_perf).pack(side=tk.LEFT, padx=8)
+            rb = QRadioButton(lbl)
+            if val == cur_anim:
+                rb.setChecked(True)
+            rb.clicked.connect(self._save_perf)
+            self.anim_group.addButton(rb)
+            self.anim_radios[val] = rb
+            r_anim.addWidget(rb)
+        r_anim.addStretch()
+        vp_lay.addLayout(r_anim)
 
-        r_sens = ttk.Frame(vp_box)
-        r_sens.pack(fill=tk.X, pady=4)
-        ttk.Label(r_sens, text="Mouse Drag Sensitivity:").pack(side=tk.LEFT)
-        self.sens_var = tk.DoubleVar(value=perf.get("mouse_sens", 1.0))
-        ttk.Scale(r_sens, from_=0.4, to=2.0, variable=self.sens_var, length=180, command=lambda _v: self._save_perf()).pack(side=tk.LEFT, padx=8)
+        r_sens = QHBoxLayout()
+        r_sens.addWidget(QLabel("Mouse Drag Sensitivity:"))
+        self.sens_slider = QSlider(Qt.Orientation.Horizontal)
+        self.sens_slider.setRange(40, 200)
+        self.sens_slider.setValue(int(round(perf.get("mouse_sens", 1.0) * 100)))
+        self.sens_lbl = QLabel(f"{self.sens_slider.value() / 100.0:.2f}x")
+        self.sens_lbl.setFixedWidth(48)
+        self.sens_slider.valueChanged.connect(self._on_sens_changed)
+        r_sens.addWidget(self.sens_slider, 1)
+        r_sens.addWidget(self.sens_lbl)
+        vp_lay.addLayout(r_sens)
+        lay.addWidget(vp_box)
 
-        skin_box = ttk.LabelFrame(p, text="Skin Rendering", padding=10)
-        skin_box.pack(fill=tk.X)
+        skin_box = QGroupBox("3D Renderer && Animated Skins (GIF / Video)")
+        skin_lay = QVBoxLayout(skin_box)
 
-        row_be = ttk.Frame(skin_box)
-        row_be.pack(fill=tk.X, pady=(2, 4))
-        ttk.Label(row_be, text="Skin Render Backend:").pack(side=tk.LEFT)
-        self.backend_var = tk.StringVar(value=perf.get("render_backend", "auto"))
-        backends = [
+        r_be = QHBoxLayout()
+        r_be.addWidget(QLabel("Viewport Renderer:"))
+        self.be_group = QButtonGroup(self)
+        self.be_radios = {}
+        cur_be = perf.get("render_backend", "auto")
+        for val, lbl, enabled in [
             ("auto", "Auto (Best)", True),
-            ("opencv", "OpenCV (SIMD)", HAS_OPENCV and HAS_NUMPY),
-            ("pillow", "Pillow (CPU)", HAS_PILLOW),
-        ]
-        for val, lbl, enabled in backends:
-            rb = ttk.Radiobutton(row_be, text=lbl, variable=self.backend_var, value=val, command=self._save_perf)
-            if not enabled:
-                rb.config(state=tk.DISABLED)
-            rb.pack(side=tk.LEFT, padx=8)
+            ("opengl", "OpenGL (GPU)", HAS_QT_OPENGL and HAS_PYOPENGL),
+            ("qpainter", "QPainter (CPU)", True),
+        ]:
+            rb = QRadioButton(lbl)
+            rb.setEnabled(enabled)
+            if val == cur_be:
+                rb.setChecked(True)
+            rb.clicked.connect(self._save_perf)
+            self.be_group.addButton(rb)
+            self.be_radios[val] = rb
+            r_be.addWidget(rb)
+        r_be.addStretch()
+        skin_lay.addLayout(r_be)
 
-        self.active_be_var = tk.StringVar()
-        ttk.Label(skin_box, textvariable=self.active_be_var).pack(anchor="w", pady=(4, 0))
+        r_media = QHBoxLayout()
+        r_media.addWidget(QLabel("Animated Skin Resolution:"))
+        self.anim_res_combo = QComboBox()
+        self.anim_res_combo.addItems(["256 px (Fastest)", "512 px (Recommended)", "768 px (High Detail)"])
+        res_map = {256: 0, 512: 1, 768: 2}
+        self.anim_res_combo.setCurrentIndex(res_map.get(perf.get("anim_skin_res", 512), 1))
+        self.anim_res_combo.currentIndexChanged.connect(self._save_perf)
+        r_media.addWidget(self.anim_res_combo)
+
+        r_media.addSpacing(14)
+        r_media.addWidget(QLabel("Video FPS Cap:"))
+        self.anim_fps_combo = QComboBox()
+        self.anim_fps_combo.addItems(["24 FPS", "30 FPS", "60 FPS"])
+        fps_map = {24: 0, 30: 1, 60: 2}
+        self.anim_fps_combo.setCurrentIndex(fps_map.get(perf.get("anim_skin_fps", 30), 1))
+        self.anim_fps_combo.currentIndexChanged.connect(self._save_perf)
+        r_media.addWidget(self.anim_fps_combo)
+        r_media.addStretch()
+        skin_lay.addLayout(r_media)
+
+        self.active_be_lbl = QLabel("")
+        skin_lay.addWidget(self.active_be_lbl)
+        lay.addWidget(skin_box)
+        lay.addStretch()
         self._refresh_backend_status()
 
+    def _on_sens_changed(self, val):
+        self.sens_lbl.setText(f"{val / 100.0:.2f}x")
+        self._save_perf()
+
     def _refresh_backend_status(self):
-        resolved = self.app.renderer.resolve_skin_backend(self.backend_var.get())
-        pretty = {"opencv": "OpenCV + NumPy (SIMD)", "pillow": "Pillow (CPU)"}.get(resolved, resolved)
-        self.active_be_var.set(f"Active Skin Backend: {pretty}  •  Current Viewport: {self.app.renderer.active_backend_label()}")
+        chosen = next((v for v, rb in self.be_radios.items() if rb.isChecked()), "auto")
+        resolved = self.app.viewport.resolve_backend(chosen)
+        pretty = {"opengl": "OpenGL GPU (Hardware)", "qpainter": "Qt QPainter (CPU)"}.get(resolved, resolved)
+        self.active_be_lbl.setText(
+            f"Preferred Backend: {pretty}  •  Active Viewport: {self.app.viewport.active_backend_label()}"
+        )
 
     def _save_perf(self):
         s = self.app.settings
-        s["anim_mode"] = self.anim_mode_var.get()
-        s["mouse_sens"] = round(self.sens_var.get(), 2)
-        s["render_backend"] = self.backend_var.get()
+        s["anim_mode"] = next((v for v, rb in self.anim_radios.items() if rb.isChecked()), "smooth")
+        s["mouse_sens"] = round(self.sens_slider.value() / 100.0, 2)
+        s["render_backend"] = next((v for v, rb in self.be_radios.items() if rb.isChecked()), "auto")
+        s["anim_skin_res"] = [256, 512, 768][self.anim_res_combo.currentIndex()]
+        s["anim_skin_fps"] = [24, 30, 60][self.anim_fps_combo.currentIndex()]
+        self.app.skins.set_anim_settings(s["anim_skin_res"], s["anim_skin_fps"])
         self.app.save_settings()
-        self.app.renderer.invalidate_cache()
         self.app._render_cubes()
         self._refresh_backend_status()
 
 
-class HelpDialog(tk.Toplevel):
+class HelpDialog(QDialog):
     def __init__(self, parent, initial_tab=0, app=None):
         super().__init__(parent)
-        self.withdraw()
-        self.title("Documentation & Help")
-        self.transient(parent)
-        sc = app.get_active_scheme() if app else None
-        if sc:
-            self.configure(bg=sc["bg"])
+        self.setWindowTitle("Documentation & Help")
 
-        nb = ttk.Notebook(self, padding=8)
-        nb.pack(fill=tk.BOTH, expand=True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
 
+        nb = QTabWidget()
         tabs = [
             ("Controls & Cube View", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
@@ -2595,102 +3213,116 @@ class HelpDialog(tk.Toplevel):
             ("Appearance & Cube Skins", HELP_SKINS),
         ]
         for title, body in tabs:
-            fr = ttk.Frame(nb, padding=8)
-            nb.add(fr, text=title)
-            txt = tk.Text(fr, wrap=tk.WORD, font=("Segoe UI", 10), relief=tk.FLAT, padx=8, pady=6)
-            if sc:
-                txt.configure(bg=sc["input_bg"], fg=sc["input_fg"])
-            sb = ttk.Scrollbar(fr, orient=tk.VERTICAL, command=txt.yview)
-            txt.configure(yscrollcommand=sb.set)
-            txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-            sb.pack(side=tk.RIGHT, fill=tk.Y)
-            txt.insert("1.0", body.strip())
-            txt.config(state=tk.DISABLED)
+            txt = QTextEdit()
+            txt.setReadOnly(True)
+            txt.setFont(QFont("Segoe UI", 10))
+            txt.setPlainText(body.strip())
+            nb.addTab(txt, title)
 
-        nb.select(initial_tab)
-        ttk.Button(self, text="Close", command=self.destroy).pack(pady=(0, 8))
-        center_window_on_parent(self, parent, 700, 500)
+        nb.setCurrentIndex(max(0, min(initial_tab, len(tabs) - 1)))
+        layout.addWidget(nb, 1)
+
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self.accept)
+        foot = QHBoxLayout()
+        foot.addStretch()
+        foot.addWidget(btn_close)
+        foot.addStretch()
+        layout.addLayout(foot)
+
+        is_dark = is_color_dark(app.get_active_scheme()["bg"]) if app else True
+        center_window_on_parent(self, parent, 720, 520, is_dark)
 
 
-class AboutDialog(tk.Toplevel):
+class AboutDialog(QDialog):
     def __init__(self, parent, theme_dict):
         super().__init__(parent)
-        self.withdraw()
-        self.title(f"About — Version {APP_VERSION}")
-        self.resizable(False, False)
-        self.transient(parent)
-        self.configure(bg=theme_dict["bg"])
+        self.setWindowTitle(f"About — Version {APP_VERSION}")
 
-        box = ttk.Frame(self, padding=20)
-        box.pack(fill=tk.BOTH, expand=True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(8)
 
-        ttk.Label(
-            box,
-            text=APP_NAME,
-            font=("Segoe UI", 11, "bold"),
-            wraplength=480,
-            justify=tk.CENTER,
-        ).pack(pady=(0, 4))
+        title = QLabel(APP_NAME)
+        title.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        title.setWordWrap(True)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title)
 
-        ttk.Label(
-            box,
-            text=f"Version {APP_VERSION}",
-            font=("Segoe UI", 10, "bold"),
-            foreground=theme_dict["accent"],
-        ).pack(pady=(0, 10))
+        ver = QLabel(f"Version {APP_VERSION} (PySide6 + OpenGL GPU)")
+        ver.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ver.setStyleSheet(f"color: {theme_dict['accent']};")
+        layout.addWidget(ver)
 
-        ttk.Separator(box, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 10))
+        sep1 = QFrame()
+        sep1.setFrameShape(QFrame.Shape.HLine)
+        layout.addWidget(sep1)
 
-        ttk.Label(box, text="Prompted by: GeeBee_29", font=("Segoe UI", 10)).pack(pady=1)
-        ttk.Label(box, text=f"Coded by: Gemini / Claude (Version {APP_VERSION})", font=("Segoe UI", 10)).pack(pady=1)
+        p_lbl = QLabel("Prompted by: GeeBee_29")
+        p_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        c_lbl = QLabel(f"Coded by: Gemini / Claude (Version {APP_VERSION})")
+        c_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(p_lbl)
+        layout.addWidget(c_lbl)
 
-        ttk.Separator(box, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=10)
+        sep2 = QFrame()
+        sep2.setFrameShape(QFrame.Shape.HLine)
+        layout.addWidget(sep2)
 
-        credits_text = (
+        credits_lbl = QLabel(
             "• Basics: Standard Speedcubing, CFOP & Petrus Fundamentals\n"
             "• OLL (2-Look & Full 57): Speedsolving.com Wiki & Community\n"
             "• PLL (21 Cases — 5 Sets): AI Searched, J Perm, CubeHead, CubeSkills, Yiheng Wang\n"
             "• Solve Playback Format: csTimer (Shuang Chen)"
         )
-        ttk.Label(
-            box,
-            text=credits_text,
-            font=("Segoe UI", 9),
-            justify=tk.LEFT,
-            wraplength=480,
-        ).pack(fill=tk.X, pady=(0, 10))
+        credits_lbl.setWordWrap(True)
+        credits_lbl.setFont(QFont("Segoe UI", 9))
+        layout.addWidget(credits_lbl)
 
-        ttk.Label(
-            box,
-            text=(
-                f"Python {platform.python_version()}  •  Tkinter {tk.TkVersion}\n"
-                f"NumPy: {NUMPY_VERSION}  •  Pillow: {PILLOW_VERSION}  •  OpenCV: {OPENCV_VERSION}"
-            ),
-            font=("Consolas", 9),
-            justify=tk.CENTER,
-        ).pack(pady=(0, 14))
+        mm_status = "Installed" if HAS_MULTIMEDIA else "Not Installed"
+        env_lbl = QLabel(
+            f"Python {platform.python_version()}  •  PySide6 {PYSIDE6_VERSION}\n"
+            f"PyOpenGL: {PYOPENGL_VERSION}  •  Qt Multimedia: {mm_status}  •  NumPy: {NUMPY_VERSION}"
+        )
+        env_lbl.setFont(QFont("Consolas", 9))
+        env_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(env_lbl)
 
-        ttk.Button(box, text="OK", width=12, command=self.destroy).pack()
-        center_window_on_parent(self, parent)
-        self.grab_set()
+        foot = QHBoxLayout()
+        foot.addStretch()
+        btn_ok = QPushButton("OK")
+        btn_ok.setMinimumWidth(96)
+        btn_ok.clicked.connect(self.accept)
+        foot.addWidget(btn_ok)
+        foot.addStretch()
+        layout.addLayout(foot)
+
+        self.setFixedWidth(520)
+        center_window_on_parent(self, parent, 520, None, is_color_dark(theme_dict["bg"]))
+
 
 # ==============================================================================
-# SECTION 7: main (Main Application Window & Event Coordinator)
+# SECTION 7: main (PySide6 Main Application Window & Event Coordinator)
 # ==============================================================================
 
-class RubiksCubeApp:
-    def __init__(self, root):
-        self.root = root
-        self.root.title(f"{APP_NAME} (v{APP_VERSION})")
-        self.root.geometry("1440x880")
-        self.root.minsize(1120, 700)
-        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+class RubiksCubeApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} (v{APP_VERSION})")
+        self.resize(1440, 880)
+        self.setMinimumSize(1120, 700)
 
         self.settings = load_settings_file()
-        self.skins = SkinManager()
-        self._restore_skin_settings()
 
-        self.renderer = CubeRenderer()
+        self.skins = SkinManager(self)
+        self.skins.set_anim_settings(
+            self.settings.get("anim_skin_res", 512),
+            self.settings.get("anim_skin_fps", 30),
+        )
+        self.skins.set_user_paused(self.settings.get("skins_paused", False))
+        self._restore_skin_settings()
+        self.skins.frame_updated.connect(self._on_skin_frame_updated)
 
         self.custom_algs = []
         self.user_basics = []
@@ -2698,18 +3330,20 @@ class RubiksCubeApp:
 
         self.active_alg_ref = ("locked", "Basics", "Sexy Move", "R U R' U'")
         self._updating_alg_widget = False
+        self._updating_combos = False
 
-        self.puzzle_var = tk.StringVar(value=self.settings.get("puzzle", "3x3x3"))
-        self.orig_front_var = tk.StringVar(value="F")
-        self.orig_top_var = tk.StringVar(value="U")
-        self.show_labels_var = tk.BooleanVar(value=True)
-        self.show_letters_var = tk.BooleanVar(value=True)
-        self.show_ref_cube_var = tk.BooleanVar(value=self.settings.get("show_ref_cube", True))
+        self.puzzle = self.settings.get("puzzle", "3x3x3")
+        if self.puzzle not in PUZZLES:
+            self.puzzle = "3x3x3"
+        self.orig_front = "F"
+        self.orig_top = "U"
+        self.show_labels = True
+        self.show_letters = True
+        self.show_ref_cube = bool(self.settings.get("show_ref_cube", True))
+        self.controls_on_left = bool(self.settings.get("controls_on_left", False))
+        self.show_playback = True
 
-        self.controls_on_left_var = tk.BooleanVar(value=self.settings.get("controls_on_left", False))
         self.alg_font_size = int(self.settings.get("alg_font_size", DEFAULT_ALG_FONT))
-        self.alg_font_lbl_var = tk.StringVar(value=f"{self.alg_font_size}pt")
-
         self.projection = self.settings.get("projection", DEFAULT_PROJECTION)
         self.view_elev_deg = float(self.settings.get("view_angle_deg", DEFAULT_VIEW_ELEV))
         self.view_yaw_deg = float(self.settings.get("view_yaw_deg", DEFAULT_VIEW_YAW))
@@ -2718,53 +3352,37 @@ class RubiksCubeApp:
         self.view_front_dir = mat_vec(self.view_base_mat, (0.0, 0.0, 1.0))
         self.view_top_dir = mat_vec(self.view_base_mat, (0.0, 1.0, 0.0))
 
-        self.theme_var = tk.StringVar(value=self.settings["theme"])
-        self.show_playback_var = tk.BooleanVar(value=True)
+        self.theme_name = self.settings.get("theme", DEFAULT_THEME)
+        if self.theme_name not in BUILTIN_SCHEMES:
+            self.theme_name = DEFAULT_THEME
 
-        self.output_visible_vars = {
-            k: tk.BooleanVar(value=self.settings["output_visible"].get(k, True))
+        self.output_visible = {
+            k: bool(self.settings["output_visible"].get(k, True))
             for k, _ in OUTPUT_META
         }
         self.output_collapsed = {k: False for k, _ in OUTPUT_META}
 
-        self.alg_name_var = tk.StringVar()
-        self.save_status_var = tk.StringVar()
-        self.parse_warn_var = tk.StringVar()
-        self.alg_menu_btn_var = tk.StringVar(value="Basics ▸ Sexy Move")
+        self.nxn_cube = NxNCubeState(int(self.puzzle[0]))
+        self.ref_cube = NxNCubeState(int(self.puzzle[0]))
 
-        self.view_facing_var = tk.StringVar()
-        self.rot_seq_var = tk.StringVar()
-        self.face_map_var = tk.StringVar()
-
-        p_str = self.puzzle_var.get()
-        if p_str not in PUZZLES:
-            p_str = "3x3x3"
-            self.puzzle_var.set(p_str)
-        self.nxn_cube = NxNCubeState(int(p_str[0]))
-        self.ref_cube = NxNCubeState(int(p_str[0]))
-
-        self.play_source_var = tk.StringVar(value=PLAY_SOURCES[0][0])
-        self.speed_var = tk.DoubleVar(value=1.0)
-        self.speed_label_var = tk.StringVar(value="1.0x")
-        self.step_status_var = tk.StringVar(value="Step 0 / 0")
+        self.play_source_label = PLAY_SOURCES[0][0]
+        self.play_speed = 1.0
         self.play_tokens = []
         self.play_frame = ("F", "U")
         self.play_step = 0
         self.play_timestamps = []
-        self.real_pace_var = tk.BooleanVar(value=False)
+        self.real_pace = False
         self.is_playing = False
         self.play_dir = 1
         self.anim_state = None
-        self.anim_after_id = None
 
         self.cube_orient_mat = flat_matrix_for("F", "U")
         self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
         self.cube_anim_state = None
-        self.cube_anim_after_id = None
         self._last_trans_face = ("F", "U")
 
-        self.drag_start = (0, 0)
-        self.last_mouse = (0, 0)
+        self.drag_start = (0.0, 0.0)
+        self.last_mouse = (0.0, 0.0)
         self.drag_axis = None
         self.drag_side = "left"
         self.drag_angle = 0.0
@@ -2772,19 +3390,26 @@ class RubiksCubeApp:
 
         self.output_cards = {}
         self.output_headers = {}
-        self.output_bodies = {}
         self.output_widgets = {}
         self.group_frames = {}
         self.group_headings = {}
-        self._render_pending = False
-        self._status_packed = False
-        self._warn_packed = False
 
-        self.style = ttk.Style()
-        try:
-            self.style.theme_use("clam")
-        except Exception:
-            pass
+        # Timers
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.timeout.connect(self._render_cubes)
+
+        self.anim_timer = QTimer(self)
+        self.anim_timer.setSingleShot(True)
+        self.anim_timer.timeout.connect(self._tick_animation)
+
+        self.instant_autoplay_timer = QTimer(self)
+        self.instant_autoplay_timer.setSingleShot(True)
+        self.instant_autoplay_timer.timeout.connect(self._advance_autoplay)
+
+        self.snap_timer = QTimer(self)
+        self.snap_timer.setSingleShot(True)
+        self.snap_timer.timeout.connect(self._tick_snap_release)
 
         self._build_menu_bar()
         self._build_ui()
@@ -2793,26 +3418,43 @@ class RubiksCubeApp:
         self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
         self._update_orig_top_options()
         self._update_outputs()
-        self._apply_fixed_fonts()
         self.apply_active_theme()
 
-        self.root.after(60, self._apply_default_sash)
-        self.root.after(90, self._render_cubes)
+        QTimer.singleShot(40, self._apply_default_splitter_sizes)
+        QTimer.singleShot(80, self._render_cubes)
 
-    def _on_close(self):
-        self.root.destroy()
+    # --------------------------------------------------------------------------
+    # Window Lifecycle Events
+    # --------------------------------------------------------------------------
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowStateChange:
+            is_min = bool(self.windowState() & Qt.WindowState.WindowMinimized)
+            self.skins.set_window_paused(is_min)
+        super().changeEvent(event)
+
+    def closeEvent(self, event):
+        self._render_timer.stop()
+        self.anim_timer.stop()
+        self.instant_autoplay_timer.stop()
+        self.snap_timer.stop()
+        self.save_settings()
+        self.skins.shutdown()
+        self.viewport.cleanup_gl()
+        super().closeEvent(event)
 
     # --------------------------------------------------------------------------
     # Settings, Themes & Persistence
     # --------------------------------------------------------------------------
 
     def save_settings(self):
-        self.settings["puzzle"] = self.puzzle_var.get()
-        self.settings["controls_on_left"] = self.controls_on_left_var.get()
-        self.settings["show_ref_cube"] = self.show_ref_cube_var.get()
+        self.settings["puzzle"] = self.puzzle
+        self.settings["controls_on_left"] = self.controls_on_left
+        self.settings["show_ref_cube"] = self.show_ref_cube
         self.settings["alg_font_size"] = self.alg_font_size
-        self.settings["theme"] = self.theme_var.get()
-        self.settings["output_visible"] = {k: var.get() for k, var in self.output_visible_vars.items()}
+        self.settings["theme"] = self.theme_name
+        self.settings["skins_paused"] = self.skins.user_paused
+        self.settings["output_visible"] = dict(self.output_visible)
         save_settings_file(self.settings)
 
     def save_skin_settings(self):
@@ -2839,7 +3481,7 @@ class RubiksCubeApp:
                 self.skins.faces[fkey]["mode"] = fdata.get("mode", "Picture Cube")
                 self.skins.faces[fkey]["gaps"] = fdata.get("gaps", "inherit")
                 p = fdata.get("path", "")
-                if p and os.path.exists(p) and HAS_PILLOW:
+                if p and os.path.exists(p):
                     self.skins.load_face_file(fkey, p)
 
     def get_library_filepath(self):
@@ -2861,7 +3503,7 @@ class RubiksCubeApp:
     def _import_library_from_path(self, path, replace=False):
         ok, custom_in, basics_in, err = read_library_file(path)
         if not ok:
-            messagebox.showerror("Import Error", f"Could not read file:\n{err}", parent=self.root)
+            QMessageBox.critical(self, "Import Error", f"Could not read file:\n{err}")
             return
         if replace:
             self.custom_algs = custom_in
@@ -2885,15 +3527,17 @@ class RubiksCubeApp:
     def _export_library_to_path(self, path):
         ok, err = write_library_file(path, self.custom_algs, self.user_basics)
         if not ok:
-            messagebox.showerror("Save Error", f"Could not save algorithms to {path}:\n{err}", parent=self.root)
+            QMessageBox.critical(self, "Save Error", f"Could not save algorithms to {path}:\n{err}")
 
-    # --- UI Themes (Brightness-Based Contrast) & Dynamic Algorithm Font ---
+    # --- UI Themes (QSS) & Dynamic Algorithm Fonts ---
     def get_active_scheme(self):
-        return BUILTIN_SCHEMES.get(self.theme_var.get(), BUILTIN_SCHEMES[DEFAULT_THEME])
+        return BUILTIN_SCHEMES.get(self.theme_name, BUILTIN_SCHEMES[DEFAULT_THEME])
 
     def _set_theme(self, name):
-        self.theme_var.set(name)
+        self.theme_name = name
         self.settings["theme"] = name
+        if name in self.theme_actions:
+            self.theme_actions[name].setChecked(True)
         self.save_settings()
         self.apply_active_theme()
 
@@ -2905,53 +3549,27 @@ class RubiksCubeApp:
         if new_sz == self.alg_font_size:
             return
         self.alg_font_size = new_sz
-        self.alg_font_lbl_var.set(f"{new_sz}pt")
+        self.alg_font_lbl.setText(f"{new_sz}pt")
         self._apply_fixed_fonts()
         self.save_settings()
 
     def _apply_fixed_fonts(self):
-        ui_fnt = ("Segoe UI", 10)
-        ui_hdr_fnt = ("Segoe UI", 10, "bold")
-        ui_sm_bold = ("Segoe UI", 9, "bold")
-        mono_input_fnt = ("Consolas", max(10, min(14, self.alg_font_size - 1)))
-        mono_out_fnt = ("Consolas", self.alg_font_size)
-        mono_feat_fnt = ("Consolas", self.alg_font_size, "bold")
-        mono_lg_fnt = ("Consolas", 11, "bold")
-
-        self.style.configure(".", font=ui_fnt)
-        self.style.configure("TLabel", font=ui_fnt)
-        self.style.configure("TButton", font=ui_fnt)
-        self.style.configure("Compact.TButton", font=("Segoe UI", 9), padding=(4, 1))
-        self.style.configure("TCheckbutton", font=ui_fnt)
-        self.style.configure("TRadiobutton", font=ui_fnt)
-        self.style.configure("TMenubutton", font=ui_fnt)
-        self.style.configure("TLabelframe.Label", font=ui_hdr_fnt)
+        mono_input_fnt = QFont("Consolas", max(10, min(14, self.alg_font_size - 1)))
+        mono_out_fnt = QFont("Consolas", self.alg_font_size)
+        mono_feat_fnt = QFont("Consolas", self.alg_font_size, QFont.Weight.Bold)
+        mono_lg_fnt = QFont("Consolas", 11, QFont.Weight.Bold)
 
         if hasattr(self, "alg_text_widget"):
-            self.alg_text_widget.configure(font=mono_input_fnt)
+            self.alg_text_widget.setFont(mono_input_fnt)
+            self._auto_size_text_widget(self.alg_text_widget, self._get_alg_input_text(), min_h=5, max_h=10)
         if hasattr(self, "token_text"):
-            self.token_text.configure(font=mono_lg_fnt)
+            self.token_text.setFont(mono_lg_fnt)
         for key, tw in self.output_widgets.items():
-            tw.configure(font=mono_feat_fnt if key == "reoriented" else mono_out_fnt)
-        for hdr_lbl in self.output_headers.values():
-            hdr_lbl.configure(font=ui_sm_bold)
-        for grp_lbl in self.group_headings.values():
-            grp_lbl.configure(font=ui_hdr_fnt)
-        if hasattr(self, "trans_algs_heading"):
-            self.trans_algs_heading.configure(font=("Segoe UI", 11, "bold"))
-        if hasattr(self, "name_entry"):
-            self.name_entry.configure(font=ui_fnt)
+            tw.setFont(mono_feat_fnt if key == "reoriented" else mono_out_fnt)
+            self._auto_size_text_widget(tw, tw.toPlainText(), min_h=2, max_h=7)
 
     def apply_active_theme(self):
-        self.apply_scheme_dict(self.get_active_scheme())
-
-    def apply_scheme_dict(self, sc):
-        st = self.style
-        try:
-            st.theme_use("clam")
-        except Exception:
-            pass
-
+        sc = self.get_active_scheme()
         bg = sc["bg"]
         panel = sc["panel"]
         fg = sc["fg"]
@@ -2959,664 +3577,870 @@ class RubiksCubeApp:
         in_fg = sc["input_fg"]
         border = sc["border"]
         accent = sc["accent"]
-
-        dark_bg = is_color_dark(bg)
-        dark_panel = is_color_dark(panel)
-        dark_in = is_color_dark(in_bg)
         accent_fg = contrast_fg(accent)
+        dark_bg = is_color_dark(bg)
+        warn_fg = "#F87171" if is_color_dark(panel) else "#DC2626"
 
-        self.active_theme = sc
-        self.root.configure(bg=bg)
-        set_windows_titlebar_dark(self.root, dark_bg)
+        qss = f"""
+        QMainWindow, QDialog {{
+            background-color: {bg};
+            color: {fg};
+            font-family: "Segoe UI", sans-serif;
+            font-size: 10pt;
+        }}
+        QWidget {{
+            color: {fg};
+            font-family: "Segoe UI", sans-serif;
+            font-size: 10pt;
+        }}
+        QMenuBar {{
+            background-color: {panel};
+            color: {fg};
+            border-bottom: 1px solid {border};
+        }}
+        QMenuBar::item:selected {{
+            background-color: {accent};
+            color: {accent_fg};
+        }}
+        QMenu {{
+            background-color: {panel};
+            color: {fg};
+            border: 1px solid {border};
+        }}
+        QMenu::item:selected {{
+            background-color: {accent};
+            color: {accent_fg};
+        }}
+        QMenu::item:disabled {{
+            color: {border};
+        }}
+        QMenu::separator {{
+            height: 1px;
+            background: {border};
+            margin: 4px 8px;
+        }}
+        QGroupBox {{
+            background-color: {panel};
+            border: 1px solid {border};
+            border-radius: 4px;
+            margin-top: 10px;
+            padding: 8px 6px 6px 6px;
+            font-weight: bold;
+        }}
+        QGroupBox::title {{
+            subcontrol-origin: margin;
+            subcontrol-position: top left;
+            left: 8px;
+            padding: 0 4px;
+            color: {accent};
+            background-color: {panel};
+        }}
+        QPushButton {{
+            background-color: {panel};
+            color: {fg};
+            border: 1px solid {border};
+            border-radius: 3px;
+            padding: 4px 10px;
+        }}
+        QPushButton:hover {{
+            background-color: {accent};
+            color: {accent_fg};
+            border-color: {accent};
+        }}
+        QPushButton:pressed {{
+            background-color: {accent};
+            color: {accent_fg};
+        }}
+        QPushButton:disabled {{
+            color: {border};
+        }}
+        QPushButton#compactBtn {{
+            padding: 2px 6px;
+            font-size: 9pt;
+        }}
+        QPushButton#algMenuBtn {{
+            background-color: {in_bg};
+            color: {in_fg};
+            text-align: left;
+            padding: 5px 8px;
+        }}
+        QPushButton#algMenuBtn:hover {{
+            background-color: {panel};
+            color: {fg};
+            border-color: {accent};
+        }}
+        QLineEdit, QPlainTextEdit, QTextEdit {{
+            background-color: {in_bg};
+            color: {in_fg};
+            border: 1px solid {border};
+            border-radius: 3px;
+            selection-background-color: {accent};
+            selection-color: {accent_fg};
+        }}
+        QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {{
+            border: 1px solid {accent};
+        }}
+        QComboBox {{
+            background-color: {in_bg};
+            color: {in_fg};
+            border: 1px solid {border};
+            border-radius: 3px;
+            padding: 3px 6px;
+        }}
+        QComboBox QAbstractItemView {{
+            background-color: {in_bg};
+            color: {in_fg};
+            selection-background-color: {accent};
+            selection-color: {accent_fg};
+            border: 1px solid {border};
+        }}
+        QCheckBox, QRadioButton {{
+            background-color: transparent;
+            color: {fg};
+            spacing: 6px;
+        }}
+        QScrollArea {{
+            background-color: {bg};
+            border: none;
+        }}
+        QScrollArea > QWidget > QWidget {{
+            background-color: {bg};
+        }}
+        QScrollBar:vertical {{
+            background: {bg};
+            width: 11px;
+            margin: 0px;
+        }}
+        QScrollBar::handle:vertical {{
+            background: {border};
+            min-height: 24px;
+            border-radius: 4px;
+            margin: 2px;
+        }}
+        QScrollBar::handle:vertical:hover {{
+            background: {accent};
+        }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+            height: 0px;
+        }}
+        QSplitter::handle {{
+            background-color: {border};
+            width: 5px;
+        }}
+        QSplitter::handle:hover {{
+            background-color: {accent};
+        }}
+        QTabWidget::pane {{
+            border: 1px solid {border};
+            background-color: {bg};
+        }}
+        QTabBar::tab {{
+            background-color: {panel};
+            color: {fg};
+            border: 1px solid {border};
+            padding: 5px 12px;
+            margin-right: 2px;
+        }}
+        QTabBar::tab:selected {{
+            background-color: {accent};
+            color: {accent_fg};
+            border-color: {accent};
+        }}
+        QTreeWidget {{
+            background-color: {in_bg};
+            alternate-background-color: {panel};
+            color: {in_fg};
+            border: 1px solid {border};
+        }}
+        QHeaderView::section {{
+            background-color: {panel};
+            color: {fg};
+            border: 1px solid {border};
+            padding: 4px;
+        }}
+        QSlider::groove:horizontal {{
+            background: {bg};
+            height: 6px;
+            border: 1px solid {border};
+            border-radius: 3px;
+        }}
+        QSlider::handle:horizontal {{
+            background: {accent};
+            width: 14px;
+            margin: -5px 0;
+            border-radius: 7px;
+        }}
+        QFrame#viewportFrame {{
+            border: 1px solid {border};
+            background-color: {panel};
+        }}
+        QFrame#transShell {{
+            border: 1px solid {border};
+            background-color: {bg};
+        }}
+        QFrame#outputCard {{
+            background-color: {panel};
+            border: 1px solid {border};
+            border-radius: 4px;
+        }}
+        QFrame#outputCardFeatured {{
+            background-color: {panel};
+            border: 2px solid {accent};
+            border-radius: 4px;
+        }}
+        QLabel#transHeading {{
+            color: {accent};
+            font-size: 11pt;
+            font-weight: bold;
+        }}
+        QLabel#groupHeading {{
+            color: {fg};
+            font-size: 10pt;
+            font-weight: bold;
+        }}
+        QLabel#cardHeader {{
+            color: {fg};
+            font-size: 9pt;
+            font-weight: bold;
+            background-color: transparent;
+        }}
+        QLabel#cardHeaderFeatured {{
+            color: {accent};
+            font-size: 9pt;
+            font-weight: bold;
+            background-color: transparent;
+        }}
+        QLabel#warnLabel {{
+            color: {warn_fg};
+            background-color: transparent;
+        }}
+        QLabel#panelLabel {{
+            background-color: transparent;
+        }}
+        """
 
-        st.configure(".", background=bg, foreground=fg, bordercolor=border, troughcolor=panel, focuscolor=accent)
-        st.configure("TFrame", background=bg)
-        st.configure("TPanel.TFrame", background=panel)
-        st.configure("TPanedwindow", background=bg)
-        st.configure("Sash", background=border, sashthickness=5, gripcount=6)
-        st.configure("TLabel", background=bg, foreground=fg)
-        st.configure("TLabelframe", background=panel, foreground=fg, bordercolor=border, relief="solid", borderwidth=1)
-        st.configure("TLabelframe.Label", background=panel, foreground=accent)
-        st.configure("TButton", background=panel, foreground=fg, bordercolor=border, padding=(6, 3))
-        st.map(
-            "TButton",
-            background=[("active", accent), ("pressed", accent)],
-            foreground=[("disabled", border), ("active", accent_fg), ("pressed", accent_fg)],
-        )
-        st.configure("Compact.TButton", background=panel, foreground=fg, bordercolor=border, padding=(4, 1))
-        st.map(
-            "Compact.TButton",
-            background=[("active", accent), ("pressed", accent)],
-            foreground=[("disabled", border), ("active", accent_fg), ("pressed", accent_fg)],
-        )
-        st.configure("TMenubutton", background=in_bg, foreground=in_fg, bordercolor=border, padding=(6, 4))
-        st.map("TMenubutton", background=[("active", panel)])
-        st.configure("TEntry", fieldbackground=in_bg, foreground=in_fg, insertcolor=in_fg, bordercolor=border)
-        st.configure("TCombobox", fieldbackground=in_bg, foreground=in_fg, background=panel, bordercolor=border, arrowcolor=fg)
-        st.map("TCombobox", fieldbackground=[("readonly", in_bg)], foreground=[("readonly", in_fg)])
-        st.configure("TCheckbutton", background=panel, foreground=fg)
-        st.map("TCheckbutton", background=[("active", panel)])
-        st.configure("TRadiobutton", background=panel, foreground=fg)
-        st.configure("TScale", background=panel, troughcolor=bg)
-        st.configure("TScrollbar", background=panel, troughcolor=bg, bordercolor=border, arrowcolor=fg)
-        st.map("TScrollbar", background=[("active", accent), ("pressed", accent)])
-        st.configure("TNotebook", background=bg, bordercolor=border)
-        st.configure("TNotebook.Tab", background=panel, foreground=fg, padding=(10, 4))
-        st.map("TNotebook.Tab", background=[("selected", accent)], foreground=[("selected", accent_fg)])
-        st.configure("Treeview", background=in_bg, fieldbackground=in_bg, foreground=in_fg, bordercolor=border)
-        st.configure("Treeview.Heading", background=panel, foreground=fg)
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setStyleSheet(qss)
 
-        if hasattr(self, "viewport_frame"):
-            self.viewport_frame.configure(bg=border)
-            self.main_canvas.configure(bg=panel)
-        if hasattr(self, "setup_canvas"):
-            self.setup_canvas.configure(bg=bg)
-        if hasattr(self, "trans_canvas"):
-            self.trans_canvas.configure(bg=bg)
-        if hasattr(self, "trans_col_border"):
-            self.trans_col_border.configure(bg=border)
-        if hasattr(self, "trans_col_inner_shell"):
-            self.trans_col_inner_shell.configure(bg=bg)
-
-        text_widgets = []
-        if hasattr(self, "alg_text_widget"):
-            text_widgets.append(self.alg_text_widget)
-        if hasattr(self, "token_text"):
-            text_widgets.append(self.token_text)
-        text_widgets.extend(self.output_widgets.values())
-
-        for tw in text_widgets:
-            tw.configure(
-                bg=in_bg, fg=in_fg, insertbackground=in_fg,
-                highlightbackground=border, highlightcolor=accent,
-                selectbackground=accent, selectforeground=accent_fg,
-            )
-
-        for key, card in self.output_cards.items():
-            is_feat = (key == "reoriented")
-            card.configure(
-                bg=panel,
-                highlightbackground=accent if is_feat else border,
-                highlightcolor=accent,
-                highlightthickness=2 if is_feat else 1,
-            )
-
-        if hasattr(self, "token_text"):
-            done_fg = "#4ADE80" if dark_in else "#15803D"
-            self.token_text.tag_configure("done", foreground=done_fg)
-            self.token_text.tag_configure("current", background=accent, foreground=accent_fg)
-            self.token_text.tag_configure("todo", foreground=in_fg)
-
-        if hasattr(self, "warn_lbl"):
-            self.warn_lbl.configure(background=panel, foreground="#F87171" if dark_panel else "#DC2626")
-
-        if hasattr(self, "themed_labels"):
-            for lbl in self.themed_labels:
-                lbl.configure(background=panel, foreground=fg)
-        if hasattr(self, "bg_labels"):
-            for lbl in self.bg_labels:
-                lbl.configure(background=bg, foreground=fg)
-        if hasattr(self, "trans_algs_heading"):
-            self.trans_algs_heading.configure(background=bg, foreground=accent)
-        for grp_lbl in self.group_headings.values():
-            grp_lbl.configure(background=bg, foreground=fg)
-        if hasattr(self, "themed_panel_frames"):
-            for fr in self.themed_panel_frames:
-                fr.configure(style="TPanel.TFrame")
-        for key, hdr_lbl in self.output_headers.items():
-            hdr_lbl.configure(background=panel, foreground=accent if key == "reoriented" else fg)
-
+        set_windows_titlebar_dark(self, dark_bg)
         self._apply_fixed_fonts()
-        self.renderer.invalidate_cache()
-        if hasattr(self, "main_canvas"):
-            self._schedule_render()
+        self._update_token_display()
+        self._schedule_render()
 
     # --------------------------------------------------------------------------
     # Menu Bar (File, Puzzle, View, Appearance, Help)
     # --------------------------------------------------------------------------
 
     def _build_menu_bar(self):
-        menubar = tk.Menu(self.root)
-        self.root.config(menu=menubar)
+        mb = self.menuBar()
 
         # FILE
-        file_menu = tk.Menu(menubar, tearoff=0)
-        file_menu.add_command(label="Preferences...", command=self._open_preferences)
-        file_menu.add_separator()
-        file_menu.add_command(label="Load Playback File (csTimer / Alg)...", command=self._load_playback_file)
-        file_menu.add_separator()
-        file_menu.add_command(label="Import Algorithms...", command=self._import_algs_dialog)
-        file_menu.add_command(label="Export Algorithms...", command=self._export_algs_dialog)
-        file_menu.add_command(label="Set Algorithms to Default", command=self._reset_custom_library)
-        file_menu.add_separator()
-        file_menu.add_command(label="Exit", command=self._on_close)
-        menubar.add_cascade(label="File", menu=file_menu)
+        file_menu = mb.addMenu("File")
+        file_menu.addAction("Preferences...", self._open_preferences)
+        file_menu.addSeparator()
+        file_menu.addAction("Load Playback File (csTimer / Alg)...", self._load_playback_file)
+        file_menu.addSeparator()
+        file_menu.addAction("Import Algorithms...", self._import_algs_dialog)
+        file_menu.addAction("Export Algorithms...", self._export_algs_dialog)
+        file_menu.addAction("Set Algorithms to Default", self._reset_custom_library)
+        file_menu.addSeparator()
+        file_menu.addAction("Exit", self.close)
 
         # PUZZLE
-        puzzle_menu = tk.Menu(menubar, tearoff=0)
+        puzzle_menu = mb.addMenu("Puzzle")
+        self.puzzle_action_group = QActionGroup(self)
+        self.puzzle_action_group.setExclusive(True)
+        self.puzzle_actions = {}
         for p in PUZZLES:
-            puzzle_menu.add_radiobutton(label=p, variable=self.puzzle_var, value=p, command=self._on_puzzle_changed)
-        puzzle_menu.add_separator()
-        puzzle_menu.add_command(label="Reset Cube to Solved (R)", command=self._reset_cube_playback)
-        puzzle_menu.add_command(label="Apply Inverse Setup (Play Solves Cube)", command=self._apply_inverse_setup)
-        menubar.add_cascade(label="Puzzle", menu=puzzle_menu)
+            act = QAction(p, self, checkable=True)
+            act.setChecked(p == self.puzzle)
+            act.triggered.connect(lambda _chk=False, pz=p: self._set_puzzle(pz))
+            self.puzzle_action_group.addAction(act)
+            puzzle_menu.addAction(act)
+            self.puzzle_actions[p] = act
+        puzzle_menu.addSeparator()
+        puzzle_menu.addAction("Reset Cube to Solved (R)", self._reset_cube_playback)
+        puzzle_menu.addAction("Apply Inverse Setup (Play Solves Cube)", self._apply_inverse_setup)
 
         # VIEW
-        view_menu = tk.Menu(menubar, tearoff=0)
-        outputs_sub = tk.Menu(view_menu, tearoff=0)
+        view_menu = mb.addMenu("View")
+        outputs_sub = view_menu.addMenu("Show Outputs")
+        self.output_vis_actions = {}
         for key, label in OUTPUT_META:
-            outputs_sub.add_checkbutton(
-                label=label,
-                variable=self.output_visible_vars[key],
-                command=self._refresh_output_visibility,
-            )
-        outputs_sub.add_separator()
-        outputs_sub.add_command(label="Show All Outputs", command=self._show_all_outputs)
-        view_menu.add_cascade(label="Show Outputs", menu=outputs_sub)
+            act = QAction(label, self, checkable=True)
+            act.setChecked(self.output_visible[key])
+            act.toggled.connect(lambda checked, k=key: self._on_toggle_output_vis(k, checked))
+            outputs_sub.addAction(act)
+            self.output_vis_actions[key] = act
+        outputs_sub.addSeparator()
+        outputs_sub.addAction("Show All Outputs", self._show_all_outputs)
 
-        view_menu.add_command(label="Cube View...", command=self._open_cube_view_dialog)
-        view_menu.add_checkbutton(
-            label="Show Original Position Cube",
-            variable=self.show_ref_cube_var,
-            command=self._on_toggle_ref_cube,
-        )
-        view_menu.add_checkbutton(
-            label="Controls on Left Side",
-            variable=self.controls_on_left_var,
-            command=self._apply_workspace_side,
-        )
-        view_menu.add_separator()
-        view_menu.add_command(label="Reset View (Match Original Position)", command=self._reset_view_only)
-        view_menu.add_separator()
-        view_menu.add_checkbutton(label="FRONT / TOP Labels", variable=self.show_labels_var, command=self._schedule_render)
-        view_menu.add_checkbutton(label="Center Letters", variable=self.show_letters_var, command=self._schedule_render)
-        view_menu.add_checkbutton(label="Show Playback Controls", variable=self.show_playback_var, command=self._toggle_playback_panel)
-        menubar.add_cascade(label="View", menu=view_menu)
+        view_menu.addAction("Cube View...", self._open_cube_view_dialog)
 
-        # APPEARANCE (15 Themes Directly + Static Skins)
-        self.appearance_menu = tk.Menu(menubar, tearoff=0, postcommand=self._update_appearance_menu_state)
+        self.act_show_ref = QAction("Show Original Position Cube", self, checkable=True)
+        self.act_show_ref.setChecked(self.show_ref_cube)
+        self.act_show_ref.toggled.connect(self._on_toggle_ref_cube)
+        view_menu.addAction(self.act_show_ref)
+
+        self.act_ctrl_left = QAction("Controls on Left Side", self, checkable=True)
+        self.act_ctrl_left.setChecked(self.controls_on_left)
+        self.act_ctrl_left.toggled.connect(self._on_toggle_controls_left)
+        view_menu.addAction(self.act_ctrl_left)
+
+        view_menu.addSeparator()
+        view_menu.addAction("Reset View (Match Original Position)", self._reset_view_only)
+        view_menu.addSeparator()
+
+        self.act_show_labels = QAction("FRONT / TOP Labels", self, checkable=True)
+        self.act_show_labels.setChecked(self.show_labels)
+        self.act_show_labels.toggled.connect(self._on_toggle_labels)
+        view_menu.addAction(self.act_show_labels)
+
+        self.act_show_letters = QAction("Center Letters", self, checkable=True)
+        self.act_show_letters.setChecked(self.show_letters)
+        self.act_show_letters.toggled.connect(self._on_toggle_letters)
+        view_menu.addAction(self.act_show_letters)
+
+        self.act_show_playback = QAction("Show Playback Controls", self, checkable=True)
+        self.act_show_playback.setChecked(self.show_playback)
+        self.act_show_playback.toggled.connect(self._on_toggle_playback_panel)
+        view_menu.addAction(self.act_show_playback)
+
+        # APPEARANCE
+        self.appearance_menu = mb.addMenu("Appearance")
+        self.appearance_menu.aboutToShow.connect(self._update_appearance_menu_state)
+        self.theme_action_group = QActionGroup(self)
+        self.theme_action_group.setExclusive(True)
+        self.theme_actions = {}
         for name in BUILTIN_SCHEMES:
-            self.appearance_menu.add_radiobutton(
-                label=name,
-                variable=self.theme_var,
-                value=name,
-                command=lambda n=name: self._set_theme(n),
-            )
-        self.appearance_menu.add_separator()
-        self.appearance_menu.add_command(label="Cube Skins...", command=self._open_skins)
-        self.appearance_menu.add_command(label="Load Skin Folder...", command=lambda: self.load_skin_folder_prompt(self.root))
-        self.appearance_menu.add_command(label="Save Custom Cube Skin...", command=lambda: self.save_custom_skin_prompt(self.root))
-        self.appearance_menu.add_command(label="Clear All Skins", command=self.clear_all_skins)
-        self.appearance_menu.add_separator()
-        self.appearance_menu.add_command(label="Reset Default Theme", command=self.reset_default_theme)
-        menubar.add_cascade(label="Appearance", menu=self.appearance_menu)
+            act = QAction(name, self, checkable=True)
+            act.setChecked(name == self.theme_name)
+            act.triggered.connect(lambda _chk=False, n=name: self._set_theme(n))
+            self.theme_action_group.addAction(act)
+            self.appearance_menu.addAction(act)
+            self.theme_actions[name] = act
+        self.appearance_menu.addSeparator()
+        self.appearance_menu.addAction("Cube Skins...", self._open_skins)
+        self.appearance_menu.addAction("Load Skin Folder...", lambda: self.load_skin_folder_prompt(self))
+        self.act_save_skin = self.appearance_menu.addAction("Save Custom Cube Skin...", lambda: self.save_custom_skin_prompt(self))
+        self.act_pause_skins = self.appearance_menu.addAction("Pause Animated Skins", self.toggle_skins_paused)
+        self.appearance_menu.addAction("Clear All Skins", self.clear_all_skins)
+        self.appearance_menu.addSeparator()
+        self.appearance_menu.addAction("Reset Default Theme", self.reset_default_theme)
 
         # HELP
-        help_menu = tk.Menu(menubar, tearoff=0)
-        help_menu.add_command(label="Controls & Cube View", command=lambda: HelpDialog(self.root, 0, self))
-        help_menu.add_command(label="Move Notation (2x2–7x7)", command=lambda: HelpDialog(self.root, 1, self))
-        help_menu.add_command(label="Translation, Library & csTimer", command=lambda: HelpDialog(self.root, 2, self))
-        help_menu.add_command(label="Appearance & Cube Skins", command=lambda: HelpDialog(self.root, 3, self))
-        help_menu.add_separator()
-        help_menu.add_command(label="About...", command=lambda: AboutDialog(self.root, self.get_active_scheme()))
-        menubar.add_cascade(label="Help", menu=help_menu)
+        help_menu = mb.addMenu("Help")
+        help_menu.addAction("Controls && Cube View", lambda: HelpDialog(self, 0, self).exec())
+        help_menu.addAction("Move Notation (2x2–7x7)", lambda: HelpDialog(self, 1, self).exec())
+        help_menu.addAction("Translation, Library && csTimer", lambda: HelpDialog(self, 2, self).exec())
+        help_menu.addAction("Appearance && Cube Skins", lambda: HelpDialog(self, 3, self).exec())
+        help_menu.addSeparator()
+        help_menu.addAction("About...", lambda: AboutDialog(self, self.get_active_scheme()).exec())
 
     def _update_appearance_menu_state(self):
-        state = tk.NORMAL if self.skins.has_any_skin() else tk.DISABLED
-        self.appearance_menu.entryconfig("Save Custom Cube Skin...", state=state)
+        self.act_save_skin.setEnabled(self.skins.has_any_skin())
+        has_anim = self.skins.has_any_animated_skin()
+        self.act_pause_skins.setEnabled(has_anim)
+        self.act_pause_skins.setText(
+            "Resume Animated Skins" if self.skins.user_paused else "Pause Animated Skins"
+        )
 
     # --------------------------------------------------------------------------
     # Main UI Layout (3-Column Workspace with Draggable Splitter)
     # --------------------------------------------------------------------------
 
     def _build_ui(self):
-        self.themed_labels = []
-        self.bg_labels = []
-        self.themed_panel_frames = []
+        central = QWidget()
+        self.setCentralWidget(central)
+        root_lay = QVBoxLayout(central)
+        root_lay.setContentsMargins(8, 8, 8, 8)
+        root_lay.setSpacing(0)
 
-        self.main_container = ttk.Frame(self.root, padding=8)
-        self.main_container.pack(fill=tk.BOTH, expand=True)
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter.setChildrenCollapsible(False)
+        root_lay.addWidget(self.main_splitter, 1)
 
-        self.main_paned = ttk.PanedWindow(self.main_container, orient=tk.HORIZONTAL)
-        self.main_paned.pack(fill=tk.BOTH, expand=True)
+        # --- VIEWPORT PANE (3D OpenGL Viewport + Playback Controls) ---
+        self.viewport_pane = QWidget()
+        vp_lay = QVBoxLayout(self.viewport_pane)
+        vp_lay.setContentsMargins(0, 0, 0, 0)
+        vp_lay.setSpacing(6)
 
-        # --- LEFT PANE: 3D VIEWPORT + PLAYBACK ---
-        self.viewport_pane = ttk.Frame(self.main_paned)
+        vp_frame = QFrame()
+        vp_frame.setObjectName("viewportFrame")
+        vpf_lay = QVBoxLayout(vp_frame)
+        vpf_lay.setContentsMargins(1, 1, 1, 1)
+        self.viewport = CubeGLViewport(vp_frame)
+        self.viewport.mouse_pressed.connect(self._on_left_press)
+        self.viewport.mouse_dragged.connect(self._on_mouse_drag)
+        self.viewport.mouse_released.connect(self._on_mouse_release)
+        vpf_lay.addWidget(self.viewport)
+        vp_lay.addWidget(vp_frame, 1)
 
-        self.viewport_frame = tk.Frame(self.viewport_pane, bd=1, relief=tk.SOLID)
-        self.viewport_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.main_canvas = tk.Canvas(self.viewport_frame, highlightthickness=0)
-        self.main_canvas.pack(fill=tk.BOTH, expand=True)
-        self.main_canvas.bind("<Configure>", lambda _e: self._schedule_render())
-        self.main_canvas.bind("<ButtonPress-1>", self._on_left_press)
-        self.main_canvas.bind("<B1-Motion>", self._on_mouse_drag)
-        self.main_canvas.bind("<ButtonRelease-1>", self._on_mouse_release)
-
-        drag_hint = ttk.Label(
-            self.viewport_pane,
-            text="Main Cube (1 axis, snaps on release): Left/Right = Y Spin  |  Left-Half Up/Down = X Tilt  |  Right-Half Up/Down = Z Roll",
-            font=("Segoe UI", 9),
+        drag_hint = QLabel(
+            "Main Cube (1 axis, snaps on release): Left/Right = Y Spin  |  "
+            "Left-Half Up/Down = X Tilt  |  Right-Half Up/Down = Z Roll"
         )
-        drag_hint.pack(anchor="w", pady=(4, 5))
-        self.bg_labels.append(drag_hint)
+        drag_hint.setFont(QFont("Segoe UI", 9))
+        vp_lay.addWidget(drag_hint)
 
         # Playback Box
-        self.play_box = ttk.LabelFrame(self.viewport_pane, text="Algorithm Playback & Step Controls", padding=7)
-        self.play_box.pack(fill=tk.X)
+        self.play_box = QGroupBox("Algorithm Playback && Step Controls")
+        pb_lay = QVBoxLayout(self.play_box)
+        pb_lay.setSpacing(6)
 
-        src_row = ttk.Frame(self.play_box)
-        src_row.pack(fill=tk.X, pady=(0, 4))
-        self.themed_panel_frames.append(src_row)
-        l_src = ttk.Label(src_row, text="Play Source:")
-        l_src.pack(side=tk.LEFT)
-        self.themed_labels.append(l_src)
+        src_row = QHBoxLayout()
+        src_row.setSpacing(6)
+        src_row.addWidget(QLabel("Play Source:"))
+        self.play_source_combo = QComboBox()
+        self.play_source_combo.addItems([lbl for lbl, _ in PLAY_SOURCES])
+        self.play_source_combo.setMinimumWidth(230)
+        self.play_source_combo.currentTextChanged.connect(self._on_play_source_changed)
+        src_row.addWidget(self.play_source_combo)
 
-        self.play_source_combo = ttk.Combobox(
-            src_row, textvariable=self.play_source_var,
-            values=[lbl for lbl, _ in PLAY_SOURCES], state="readonly", width=34,
-        )
-        self.play_source_combo.pack(side=tk.LEFT, padx=(6, 6))
-        self.play_source_combo.bind("<<ComboboxSelected>>", self._on_play_source_changed)
+        btn_load_pb = QPushButton("Load Playback File...")
+        btn_load_pb.clicked.connect(self._load_playback_file)
+        src_row.addWidget(btn_load_pb)
 
-        ttk.Button(src_row, text="Load Playback File...", command=self._load_playback_file).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Checkbutton(src_row, text="Real Pace", variable=self.real_pace_var).pack(side=tk.LEFT)
+        self.chk_real_pace = QCheckBox("Real Pace")
+        self.chk_real_pace.toggled.connect(lambda checked: setattr(self, "real_pace", checked))
+        src_row.addWidget(self.chk_real_pace)
+        src_row.addStretch()
 
-        l_st = ttk.Label(src_row, textvariable=self.step_status_var, font=("Consolas", 11, "bold"))
-        l_st.pack(side=tk.RIGHT)
-        self.themed_labels.append(l_st)
+        self.step_status_lbl = QLabel("Step 0 / 0")
+        self.step_status_lbl.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+        src_row.addWidget(self.step_status_lbl)
+        pb_lay.addLayout(src_row)
 
-        self.token_text = tk.Text(
-            self.play_box, height=2, wrap=tk.WORD, font=("Consolas", 11, "bold"),
-            relief=tk.SOLID, bd=1, padx=6, pady=4, cursor="arrow",
-        )
-        self.token_text.pack(fill=tk.X, pady=(0, 6))
-        self.token_text.config(state=tk.DISABLED)
+        self.token_text = QTextEdit()
+        self.token_text.setReadOnly(True)
+        self.token_text.setFixedHeight(56)
+        self.token_text.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+        pb_lay.addWidget(self.token_text)
 
-        ctrl_row = ttk.Frame(self.play_box)
-        ctrl_row.pack(fill=tk.X)
-        self.themed_panel_frames.append(ctrl_row)
-        ttk.Button(ctrl_row, text="|< Reset", width=8, command=self._reset_cube_playback).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(ctrl_row, text="< Step", width=7, command=self._step_backward).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="◀ Play Back", width=11, command=self._play_backward).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="⏸ Pause", width=8, command=self._pause_playback).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="Play Fwd ▶", width=11, command=self._play_forward).pack(side=tk.LEFT, padx=2)
-        ttk.Button(ctrl_row, text="Step >", width=7, command=self._step_forward).pack(side=tk.LEFT, padx=(2, 8))
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(4)
+        for text, cb in [
+            ("|< Reset", self._reset_cube_playback),
+            ("< Step", self._step_backward),
+            ("◀ Play Back", self._play_backward),
+            ("⏸ Pause", self._pause_playback),
+            ("Play Fwd ▶", self._play_forward),
+            ("Step >", self._step_forward),
+        ]:
+            b = QPushButton(text)
+            b.clicked.connect(cb)
+            ctrl_row.addWidget(b)
 
-        l_sp = ttk.Label(ctrl_row, text="Speed:")
-        l_sp.pack(side=tk.LEFT)
-        self.themed_labels.append(l_sp)
-        ttk.Scale(
-            ctrl_row, from_=0.2, to=4.0, variable=self.speed_var, orient=tk.HORIZONTAL, length=80,
-            command=lambda _v: self.speed_label_var.set(f"{self.speed_var.get():.1f}x"),
-        ).pack(side=tk.LEFT, padx=(4, 4))
-        l_spl = ttk.Label(ctrl_row, textvariable=self.speed_label_var, width=5, font=("Consolas", 10))
-        l_spl.pack(side=tk.LEFT)
-        self.themed_labels.append(l_spl)
+        ctrl_row.addSpacing(8)
+        ctrl_row.addWidget(QLabel("Speed:"))
+        self.speed_slider = QSlider(Qt.Orientation.Horizontal)
+        self.speed_slider.setRange(2, 40)
+        self.speed_slider.setValue(10)
+        self.speed_slider.setFixedWidth(86)
+        self.speed_slider.valueChanged.connect(self._on_speed_changed)
+        ctrl_row.addWidget(self.speed_slider)
 
-        # --- RIGHT WORKSPACE PANE (2 COLUMNS: SETUP + TRANSLATED ALGORITHMS) ---
-        self.workspace_pane = ttk.Frame(self.main_paned)
+        self.speed_lbl = QLabel("1.0x")
+        self.speed_lbl.setFont(QFont("Consolas", 10))
+        self.speed_lbl.setFixedWidth(38)
+        ctrl_row.addWidget(self.speed_lbl)
+        ctrl_row.addStretch()
+        pb_lay.addLayout(ctrl_row)
 
-        # COLUMN 1: Setup & Original Algorithm
-        self.setup_col_outer = ttk.Frame(self.workspace_pane, width=320)
-        self.setup_col_outer.pack_propagate(False)
-        self.setup_col_outer.pack(side=tk.LEFT, fill=tk.Y, padx=(6, 6))
+        vp_lay.addWidget(self.play_box)
 
-        self.setup_canvas = tk.Canvas(self.setup_col_outer, highlightthickness=0, bd=0)
-        setup_scroll = ttk.Scrollbar(self.setup_col_outer, orient=tk.VERTICAL, command=self.setup_canvas.yview)
-        self.setup_inner = ttk.Frame(self.setup_canvas)
-        setup = self.setup_inner
+        # --- WORKSPACE PANE (Column 1: Setup | Column 2: Translated Algorithms) ---
+        self.workspace_pane = QWidget()
+        ws_lay = QHBoxLayout(self.workspace_pane)
+        ws_lay.setContentsMargins(6, 0, 0, 0)
+        ws_lay.setSpacing(8)
 
-        setup.bind("<Configure>", lambda _e: self.setup_canvas.configure(scrollregion=self.setup_canvas.bbox("all")))
-        setup_win = self.setup_canvas.create_window((0, 0), window=setup, anchor="nw")
-        self.setup_canvas.bind("<Configure>", lambda e: self.setup_canvas.itemconfig(setup_win, width=e.width))
-        self.setup_canvas.configure(yscrollcommand=setup_scroll.set)
-
-        self.setup_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        setup_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        # COLUMN 1: Scrollable Setup & Original Algorithm
+        setup_scroll = QScrollArea()
+        setup_scroll.setWidgetResizable(True)
+        setup_scroll.setFixedWidth(332)
+        setup_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        setup_container = QWidget()
+        setup_lay = QVBoxLayout(setup_container)
+        setup_lay.setContentsMargins(0, 0, 4, 0)
+        setup_lay.setSpacing(8)
+        setup_scroll.setWidget(setup_container)
+        ws_lay.addWidget(setup_scroll)
 
         # Puzzle Box
-        puz_box = ttk.LabelFrame(setup, text="Puzzle", padding=6)
-        puz_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
+        puz_box = QGroupBox("Puzzle")
+        puz_lay = QVBoxLayout(puz_box)
+        puz_lay.setSpacing(6)
 
-        puz_row = ttk.Frame(puz_box)
-        puz_row.pack(fill=tk.X, pady=(0, 4))
-        self.themed_panel_frames.append(puz_row)
-        l_puz = ttk.Label(puz_row, text="Puzzle:")
-        l_puz.pack(side=tk.LEFT)
-        self.themed_labels.append(l_puz)
-        self.puzzle_combo = ttk.Combobox(puz_row, textvariable=self.puzzle_var, values=PUZZLES, state="readonly", width=9)
-        self.puzzle_combo.pack(side=tk.LEFT, padx=(6, 6))
-        self.puzzle_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_puzzle_changed())
-        ttk.Button(puz_row, text="Reset View", command=self._reset_view_only).pack(side=tk.RIGHT)
+        puz_row = QHBoxLayout()
+        puz_row.addWidget(QLabel("Puzzle:"))
+        self.puzzle_combo = QComboBox()
+        self.puzzle_combo.addItems(PUZZLES)
+        self.puzzle_combo.setCurrentText(self.puzzle)
+        self.puzzle_combo.currentTextChanged.connect(self._on_puzzle_combo_changed)
+        puz_row.addWidget(self.puzzle_combo)
+        puz_row.addStretch()
+        btn_reset_view = QPushButton("Reset View")
+        btn_reset_view.clicked.connect(self._reset_view_only)
+        puz_row.addWidget(btn_reset_view)
+        puz_lay.addLayout(puz_row)
 
-        chk_row = ttk.Frame(puz_box)
-        chk_row.pack(fill=tk.X)
-        self.themed_panel_frames.append(chk_row)
-        ttk.Checkbutton(chk_row, text="FRONT / TOP Labels", variable=self.show_labels_var, command=self._schedule_render).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Checkbutton(chk_row, text="Center Letters", variable=self.show_letters_var, command=self._schedule_render).pack(side=tk.LEFT)
+        chk_row = QHBoxLayout()
+        self.chk_labels = QCheckBox("FRONT / TOP Labels")
+        self.chk_labels.setChecked(self.show_labels)
+        self.chk_labels.toggled.connect(self._on_toggle_labels)
+        self.chk_letters = QCheckBox("Center Letters")
+        self.chk_letters.setChecked(self.show_letters)
+        self.chk_letters.toggled.connect(self._on_toggle_letters)
+        chk_row.addWidget(self.chk_labels)
+        chk_row.addWidget(self.chk_letters)
+        chk_row.addStretch()
+        puz_lay.addLayout(chk_row)
+        setup_lay.addWidget(puz_box)
 
-        # Original Position (compact side-by-side Front & Top)
-        orig_box = ttk.LabelFrame(setup, text="Original Position", padding=6)
-        orig_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
-
+        # Original Position
+        orig_box = QGroupBox("Original Position")
+        orig_grid = QGridLayout(orig_box)
+        orig_grid.setHorizontalSpacing(6)
         face_choices = [f"{k} — {FACE_DEFS[k]['label']}" for k in FACE_ORDER]
-        l_f = ttk.Label(orig_box, text="Front:")
-        l_f.grid(row=0, column=0, sticky="w")
-        self.themed_labels.append(l_f)
-        self.orig_front_combo = ttk.Combobox(orig_box, values=face_choices, state="readonly", width=10)
-        self.orig_front_combo.current(0)
-        self.orig_front_combo.grid(row=0, column=1, sticky="ew", padx=(4, 8))
-        self.orig_front_combo.bind("<<ComboboxSelected>>", self._on_orig_front_selected)
 
-        l_t = ttk.Label(orig_box, text="Top:")
-        l_t.grid(row=0, column=2, sticky="w")
-        self.themed_labels.append(l_t)
-        self.orig_top_combo = ttk.Combobox(orig_box, state="readonly", width=10)
-        self.orig_top_combo.grid(row=0, column=3, sticky="ew", padx=(4, 0))
-        self.orig_top_combo.bind("<<ComboboxSelected>>", self._on_orig_top_selected)
-        orig_box.columnconfigure(1, weight=1)
-        orig_box.columnconfigure(3, weight=1)
+        orig_grid.addWidget(QLabel("Front:"), 0, 0)
+        self.orig_front_combo = QComboBox()
+        self.orig_front_combo.addItems(face_choices)
+        self.orig_front_combo.currentTextChanged.connect(self._on_orig_front_selected)
+        orig_grid.addWidget(self.orig_front_combo, 0, 1)
+
+        orig_grid.addWidget(QLabel("Top:"), 0, 2)
+        self.orig_top_combo = QComboBox()
+        self.orig_top_combo.currentTextChanged.connect(self._on_orig_top_selected)
+        orig_grid.addWidget(self.orig_top_combo, 0, 3)
+        orig_grid.setColumnStretch(1, 1)
+        orig_grid.setColumnStretch(3, 1)
+        setup_lay.addWidget(orig_box)
 
         # Translated Position
-        trans_box = ttk.LabelFrame(setup, text="Translated Position", padding=6)
-        trans_box.pack(fill=tk.X, pady=(0, 6), padx=(0, 3))
+        trans_box = QGroupBox("Translated Position")
+        tgrid = QGridLayout(trans_box)
+        tgrid.setVerticalSpacing(4)
+        tgrid.addWidget(QLabel("Rotation:"), 0, 0, Qt.AlignmentFlag.AlignTop)
+        self.rot_seq_lbl = QLabel("")
+        self.rot_seq_lbl.setWordWrap(True)
+        tgrid.addWidget(self.rot_seq_lbl, 0, 1)
 
-        lr1 = ttk.Label(trans_box, text="Rotation:")
-        lr1.grid(row=0, column=0, sticky="w")
-        lr2 = ttk.Label(trans_box, textvariable=self.rot_seq_var)
-        lr2.grid(row=0, column=1, sticky="w", padx=(6, 0))
-        lr3 = ttk.Label(trans_box, text="Mapping:")
-        lr3.grid(row=1, column=0, sticky="w", pady=(3, 0))
-        lr4 = ttk.Label(trans_box, textvariable=self.face_map_var, wraplength=205)
-        lr4.grid(row=1, column=1, sticky="w", padx=(6, 0), pady=(3, 0))
+        tgrid.addWidget(QLabel("Mapping:"), 1, 0, Qt.AlignmentFlag.AlignTop)
+        self.face_map_lbl = QLabel("")
+        self.face_map_lbl.setWordWrap(True)
+        tgrid.addWidget(self.face_map_lbl, 1, 1)
 
-        l_cvf = ttk.Label(trans_box, text="Current View:")
-        l_cvf.grid(row=2, column=0, sticky="w", pady=(5, 0))
-        l_vfv = ttk.Label(trans_box, textvariable=self.view_facing_var, wraplength=205)
-        l_vfv.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=(5, 0))
-        self.themed_labels.extend([lr1, lr2, lr3, lr4, l_cvf, l_vfv])
-        trans_box.columnconfigure(1, weight=1)
+        tgrid.addWidget(QLabel("Current View:"), 2, 0, Qt.AlignmentFlag.AlignTop)
+        self.view_facing_lbl = QLabel("")
+        self.view_facing_lbl.setWordWrap(True)
+        tgrid.addWidget(self.view_facing_lbl, 2, 1)
+        tgrid.setColumnStretch(1, 1)
+        setup_lay.addWidget(trans_box)
 
         # Original Algorithm
-        self.alg_box = ttk.LabelFrame(setup, text="Original Algorithm", padding=6)
-        self.alg_box.pack(fill=tk.BOTH, expand=True, padx=(0, 3))
+        alg_box = QGroupBox("Original Algorithm")
+        alg_lay = QVBoxLayout(alg_box)
+        alg_lay.setSpacing(6)
 
-        self.alg_menubtn = ttk.Menubutton(self.alg_box, textvariable=self.alg_menu_btn_var)
-        self.alg_menubtn.pack(fill=tk.X, pady=(0, 4))
-        self.alg_menu = tk.Menu(self.alg_menubtn, tearoff=0)
-        self.alg_menubtn["menu"] = self.alg_menu
+        self.alg_menu_btn = QPushButton("Basics ▸ Sexy Move")
+        self.alg_menu_btn.setObjectName("algMenuBtn")
+        self.alg_menu = QMenu(self)
+        self.alg_menu_btn.setMenu(self.alg_menu)
         self._rebuild_alg_menu()
+        alg_lay.addWidget(self.alg_menu_btn)
 
-        btn_lib_row = ttk.Frame(self.alg_box)
-        btn_lib_row.pack(fill=tk.X, pady=(0, 4))
-        self.themed_panel_frames.append(btn_lib_row)
-        self.save_btn = ttk.Button(btn_lib_row, text="Save Copy to Custom", command=self._on_save_or_update_alg)
-        self.save_btn.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        self.del_btn = ttk.Button(btn_lib_row, text="Delete", width=7, command=self._on_delete_alg)
-        self.del_btn.pack(side=tk.RIGHT, padx=(2, 0))
+        btn_lib_row = QHBoxLayout()
+        btn_lib_row.setSpacing(4)
+        self.save_btn = QPushButton("Save Copy to Custom")
+        self.save_btn.clicked.connect(self._on_save_or_update_alg)
+        self.del_btn = QPushButton("Delete")
+        self.del_btn.setFixedWidth(68)
+        self.del_btn.clicked.connect(self._on_delete_alg)
+        btn_lib_row.addWidget(self.save_btn, 1)
+        btn_lib_row.addWidget(self.del_btn)
+        alg_lay.addLayout(btn_lib_row)
 
-        name_row = ttk.Frame(self.alg_box)
-        name_row.pack(fill=tk.X, pady=(0, 4))
-        self.themed_panel_frames.append(name_row)
-        ln = ttk.Label(name_row, text="Name:")
-        ln.pack(side=tk.LEFT)
-        self.themed_labels.append(ln)
-        self.name_entry = ttk.Entry(name_row, textvariable=self.alg_name_var)
-        self.name_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+        name_row = QHBoxLayout()
+        name_row.addWidget(QLabel("Name:"))
+        self.name_entry = QLineEdit()
+        self.name_entry.textEdited.connect(lambda _t: self._check_dirty_state())
+        name_row.addWidget(self.name_entry, 1)
+        alg_lay.addLayout(name_row)
 
-        la = ttk.Label(self.alg_box, text="Algorithm (auto-expands):")
-        la.pack(anchor="w")
-        self.themed_labels.append(la)
+        alg_lay.addWidget(QLabel("Algorithm (auto-expands):"))
+        self.alg_text_widget = QPlainTextEdit()
+        self.alg_text_widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.alg_text_widget.textChanged.connect(self._on_alg_widget_modified)
+        alg_lay.addWidget(self.alg_text_widget)
 
-        self.alg_text_widget = tk.Text(
-            self.alg_box, height=6, wrap=tk.WORD,
-            relief=tk.SOLID, bd=1, padx=6, pady=5, spacing1=2, spacing2=2,
-        )
-        self.alg_text_widget.pack(fill=tk.BOTH, expand=True, pady=(2, 0))
-        self.alg_text_widget.bind("<<Modified>>", self._on_alg_widget_modified)
-        self.alg_name_var.trace_add("write", lambda *_: self._check_dirty_state())
+        self.status_lbl = QLabel("")
+        self.status_lbl.setWordWrap(True)
+        self.status_lbl.setObjectName("panelLabel")
+        self.status_lbl.hide()
+        alg_lay.addWidget(self.status_lbl)
 
-        self.status_lbl = ttk.Label(self.alg_box, textvariable=self.save_status_var, wraplength=275)
-        self.warn_lbl = ttk.Label(self.alg_box, textvariable=self.parse_warn_var, foreground="#DC2626", wraplength=275)
-        self.themed_labels.append(self.status_lbl)
+        self.warn_lbl = QLabel("")
+        self.warn_lbl.setWordWrap(True)
+        self.warn_lbl.setObjectName("warnLabel")
+        self.warn_lbl.hide()
+        alg_lay.addWidget(self.warn_lbl)
+
+        setup_lay.addWidget(alg_box)
+        setup_lay.addStretch()
 
         # COLUMN 2: Dedicated Translated Algorithms Column
-        self.trans_col_outer = ttk.Frame(self.workspace_pane)
-        self.trans_col_outer.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        self.trans_col_border = tk.Frame(self.trans_col_outer, bd=0, padx=1, pady=1)
-        self.trans_col_border.pack(fill=tk.BOTH, expand=True)
-        self.trans_col_inner_shell = tk.Frame(self.trans_col_border, bd=0)
-        self.trans_col_inner_shell.pack(fill=tk.BOTH, expand=True)
+        trans_shell = QFrame()
+        trans_shell.setObjectName("transShell")
+        ts_lay = QVBoxLayout(trans_shell)
+        ts_lay.setContentsMargins(0, 0, 0, 0)
+        ts_lay.setSpacing(0)
 
         # Pinned Header Bar with A- / A+ font sizing
-        trans_hdr_row = ttk.Frame(self.trans_col_inner_shell, padding=(8, 6, 8, 4))
-        trans_hdr_row.pack(fill=tk.X)
-        self.trans_algs_heading = ttk.Label(trans_hdr_row, text="Translated Algorithms")
-        self.trans_algs_heading.pack(side=tk.LEFT)
+        hdr_widget = QWidget()
+        hdr_row = QHBoxLayout(hdr_widget)
+        hdr_row.setContentsMargins(10, 8, 10, 6)
+        trans_heading = QLabel("Translated Algorithms")
+        trans_heading.setObjectName("transHeading")
+        hdr_row.addWidget(trans_heading)
+        hdr_row.addStretch()
 
-        font_ctrl = ttk.Frame(trans_hdr_row)
-        font_ctrl.pack(side=tk.RIGHT)
-        ttk.Button(font_ctrl, text="A-", width=3, style="Compact.TButton", command=lambda: self._change_alg_font_size(-1)).pack(side=tk.LEFT, padx=(0, 2))
-        l_fsz = ttk.Label(font_ctrl, textvariable=self.alg_font_lbl_var, width=4, anchor="center", font=("Consolas", 9))
-        l_fsz.pack(side=tk.LEFT, padx=2)
-        self.bg_labels.append(l_fsz)
-        ttk.Button(font_ctrl, text="A+", width=3, style="Compact.TButton", command=lambda: self._change_alg_font_size(+1)).pack(side=tk.LEFT, padx=(2, 0))
+        btn_f_minus = QPushButton("A-")
+        btn_f_minus.setObjectName("compactBtn")
+        btn_f_minus.setFixedWidth(30)
+        btn_f_minus.clicked.connect(lambda: self._change_alg_font_size(-1))
+        self.alg_font_lbl = QLabel(f"{self.alg_font_size}pt")
+        self.alg_font_lbl.setFont(QFont("Consolas", 9))
+        self.alg_font_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.alg_font_lbl.setFixedWidth(36)
+        btn_f_plus = QPushButton("A+")
+        btn_f_plus.setObjectName("compactBtn")
+        btn_f_plus.setFixedWidth(30)
+        btn_f_plus.clicked.connect(lambda: self._change_alg_font_size(+1))
+        hdr_row.addWidget(btn_f_minus)
+        hdr_row.addWidget(self.alg_font_lbl)
+        hdr_row.addWidget(btn_f_plus)
+        ts_lay.addWidget(hdr_widget)
 
-        # Scrollable Translated Algorithms Body
-        trans_body_wrap = ttk.Frame(self.trans_col_inner_shell)
-        trans_body_wrap.pack(fill=tk.BOTH, expand=True)
-
-        self.trans_canvas = tk.Canvas(trans_body_wrap, highlightthickness=0, bd=0)
-        trans_scroll = ttk.Scrollbar(trans_body_wrap, orient=tk.VERTICAL, command=self.trans_canvas.yview)
-        self.trans_inner = ttk.Frame(self.trans_canvas, padding=(8, 2, 6, 8))
-
-        self.trans_inner.bind("<Configure>", lambda _e: self.trans_canvas.configure(scrollregion=self.trans_canvas.bbox("all")))
-        trans_win = self.trans_canvas.create_window((0, 0), window=self.trans_inner, anchor="nw")
-        self.trans_canvas.bind("<Configure>", lambda e: self.trans_canvas.itemconfig(trans_win, width=e.width))
-        self.trans_canvas.configure(yscrollcommand=trans_scroll.set)
-
-        self.trans_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        trans_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        trans_scroll = QScrollArea()
+        trans_scroll.setWidgetResizable(True)
+        trans_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        trans_inner = QWidget()
+        ti_lay = QVBoxLayout(trans_inner)
+        ti_lay.setContentsMargins(10, 2, 8, 10)
+        ti_lay.setSpacing(8)
+        trans_scroll.setWidget(trans_inner)
+        ts_lay.addWidget(trans_scroll, 1)
 
         for grp_idx, (grp_title, grp_items) in enumerate(OUTPUT_GROUPS):
-            g_frame = ttk.Frame(self.trans_inner)
-            g_lbl = ttk.Label(g_frame, text=grp_title)
-            g_lbl.pack(anchor="w", pady=(8 if grp_idx > 0 else 2, 4))
+            g_frame = QWidget()
+            g_lay = QVBoxLayout(g_frame)
+            g_lay.setContentsMargins(0, 6 if grp_idx > 0 else 0, 0, 0)
+            g_lay.setSpacing(7)
+
+            g_lbl = QLabel(grp_title)
+            g_lbl.setObjectName("groupHeading")
+            g_lay.addWidget(g_lbl)
             self.group_frames[grp_title] = g_frame
             self.group_headings[grp_title] = g_lbl
 
             for key, label in grp_items:
-                self._build_collapsible_output(g_frame, key, label)
+                card = self._build_collapsible_output(key, label)
+                g_lay.addWidget(card)
+            ti_lay.addWidget(g_frame)
 
-        self._bind_scroll_wheel(self.setup_canvas, self.setup_inner, skip_widget=self.alg_text_widget)
-        self._bind_scroll_wheel(self.trans_canvas, self.trans_inner)
+        ti_lay.addStretch()
+        ws_lay.addWidget(trans_shell, 1)
 
         self._refresh_output_visibility()
-        self._apply_workspace_side()
+        self._apply_workspace_side(save=False)
 
-    def _bind_scroll_wheel(self, canvas, root_widget, skip_widget=None):
-        def _scroll(event):
-            if skip_widget is not None and event.widget is skip_widget:
-                return
-            if getattr(event, "num", None) == 4:
-                canvas.yview_scroll(-1, "units")
-            elif getattr(event, "num", None) == 5:
-                canvas.yview_scroll(1, "units")
-            elif event.delta:
-                step = -1 if event.delta > 0 else 1
-                canvas.yview_scroll(step, "units")
-            return "break"
+    def _build_collapsible_output(self, key, label):
+        is_feat = (key == "reoriented")
+        card = QFrame()
+        card.setObjectName("outputCardFeatured" if is_feat else "outputCard")
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(8, 6, 8, 8)
+        c_lay.setSpacing(5)
 
-        def _walk(w):
-            if w is not skip_widget:
-                w.bind("<MouseWheel>", _scroll, add="+")
-                w.bind("<Button-4>", _scroll, add="+")
-                w.bind("<Button-5>", _scroll, add="+")
-            for child in w.winfo_children():
-                _walk(child)
-
-        _walk(root_widget)
-        canvas.bind("<MouseWheel>", _scroll, add="+")
-        canvas.bind("<Button-4>", _scroll, add="+")
-        canvas.bind("<Button-5>", _scroll, add="+")
-
-    def _apply_default_sash(self):
-        try:
-            self.main_paned.update_idletasks()
-            w = self.main_paned.winfo_width()
-            if w < 600:
-                return
-            if self.controls_on_left_var.get():
-                sash_x = max(620, int(w * 0.48))
-            else:
-                sash_x = min(w - 640, int(w * 0.51))
-                sash_x = max(420, sash_x)
-            self.main_paned.sashpos(0, sash_x)
-        except Exception:
-            pass
-
-    def _apply_workspace_side(self):
-        for pane in list(self.main_paned.panes()):
-            self.main_paned.forget(pane)
-        if self.controls_on_left_var.get():
-            self.main_paned.add(self.workspace_pane, weight=2)
-            self.main_paned.add(self.viewport_pane, weight=3)
-        else:
-            self.main_paned.add(self.viewport_pane, weight=3)
-            self.main_paned.add(self.workspace_pane, weight=2)
-        self.save_settings()
-        self.root.after(40, self._apply_default_sash)
-        self.root.after(70, self._schedule_render)
-
-    def _on_toggle_ref_cube(self):
-        self.save_settings()
-        self.renderer.invalidate_cache()
-        self._render_cubes()
-
-    def _build_collapsible_output(self, parent, key, label):
-        card = tk.Frame(parent, bd=0, padx=7, pady=6, highlightthickness=1)
-
-        hdr = ttk.Frame(card)
-        hdr.pack(fill=tk.X, pady=(0, 4))
-        self.themed_panel_frames.append(hdr)
-
-        lbl = ttk.Label(hdr, text=f"▾ {label}", cursor="hand2")
-        lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        lbl.bind("<Button-1>", lambda _e, k=key: self._toggle_output_collapse(k))
+        hdr = QHBoxLayout()
+        hdr.setSpacing(4)
+        lbl = QLabel(f"▾ {label}")
+        lbl.setObjectName("cardHeaderFeatured" if is_feat else "cardHeader")
+        lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+        lbl.mousePressEvent = lambda _e, k=key: self._toggle_output_collapse(k)
         self.output_headers[key] = lbl
+        hdr.addWidget(lbl, 1)
 
-        ttk.Button(hdr, text="Copy", width=5, style="Compact.TButton", command=lambda k=key: self._copy_output(k)).pack(side=tk.RIGHT, padx=(3, 0))
-        ttk.Button(hdr, text="▶", width=3, style="Compact.TButton", command=lambda k=key: self._play_specific_output(k)).pack(side=tk.RIGHT)
+        btn_play = QPushButton("▶")
+        btn_play.setObjectName("compactBtn")
+        btn_play.setFixedWidth(28)
+        btn_play.setToolTip("Play this algorithm")
+        btn_play.clicked.connect(lambda _chk=False, k=key: self._play_specific_output(k))
+        hdr.addWidget(btn_play)
 
-        txt = tk.Text(
-            card, height=2, wrap=tk.WORD,
-            relief=tk.SOLID, bd=1, padx=8, pady=6,
-            spacing1=2, spacing2=3, spacing3=2,
-            state=tk.DISABLED,
-        )
-        txt.pack(fill=tk.X)
+        btn_copy = QPushButton("Copy")
+        btn_copy.setObjectName("compactBtn")
+        btn_copy.setFixedWidth(48)
+        btn_copy.clicked.connect(lambda _chk=False, k=key: self._copy_output(k))
+        hdr.addWidget(btn_copy)
+        c_lay.addLayout(hdr)
+
+        txt = QPlainTextEdit()
+        txt.setReadOnly(True)
+        txt.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        c_lay.addWidget(txt)
 
         self.output_cards[key] = card
-        self.output_bodies[key] = txt
         self.output_widgets[key] = txt
+        return card
 
     def _toggle_output_collapse(self, key):
         self.output_collapsed[key] = not self.output_collapsed[key]
         base_lbl = dict(OUTPUT_META)[key]
-        if self.output_collapsed[key]:
-            self.output_bodies[key].pack_forget()
-            self.output_headers[key].config(text=f"▸ {base_lbl}")
-        else:
-            self.output_bodies[key].pack(fill=tk.X)
-            self.output_headers[key].config(text=f"▾ {base_lbl}")
+        collapsed = self.output_collapsed[key]
+        self.output_widgets[key].setVisible(not collapsed)
+        self.output_headers[key].setText(f"{'▸' if collapsed else '▾'} {base_lbl}")
+
+    def _on_toggle_output_vis(self, key, checked):
+        self.output_visible[key] = bool(checked)
+        self._refresh_output_visibility()
 
     def _refresh_output_visibility(self):
         for grp_title, grp_items in OUTPUT_GROUPS:
-            g_frame = self.group_frames[grp_title]
             any_visible = False
             for key, _ in grp_items:
-                card = self.output_cards[key]
-                if self.output_visible_vars[key].get():
-                    card.pack(fill=tk.X, pady=(0, 7))
+                vis = self.output_visible[key]
+                self.output_cards[key].setVisible(vis)
+                if vis:
                     any_visible = True
-                else:
-                    card.pack_forget()
-            if any_visible:
-                g_frame.pack(fill=tk.X)
-            else:
-                g_frame.pack_forget()
+            self.group_frames[grp_title].setVisible(any_visible)
         self.save_settings()
 
     def _show_all_outputs(self):
-        for var in self.output_visible_vars.values():
-            var.set(True)
+        for key, act in self.output_vis_actions.items():
+            act.blockSignals(True)
+            act.setChecked(True)
+            act.blockSignals(False)
+            self.output_visible[key] = True
         self._refresh_output_visibility()
 
-    def _toggle_playback_panel(self):
-        if self.show_playback_var.get():
-            self.play_box.pack(fill=tk.X)
+    def _apply_default_splitter_sizes(self):
+        w = self.main_splitter.width()
+        if w < 600:
+            return
+        if self.controls_on_left:
+            left_w = max(620, int(w * 0.48))
+            self.main_splitter.setSizes([left_w, max(420, w - left_w)])
         else:
-            self.play_box.pack_forget()
+            left_w = max(420, min(w - 640, int(w * 0.51)))
+            self.main_splitter.setSizes([left_w, max(620, w - left_w)])
 
-    def _update_dynamic_status_labels(self):
-        want_status = bool(self.save_status_var.get().strip())
-        if want_status != self._status_packed:
-            if want_status:
-                self.status_lbl.pack(anchor="w", pady=(3, 0))
-            else:
-                self.status_lbl.pack_forget()
-            self._status_packed = want_status
+    def _on_toggle_controls_left(self, checked):
+        self.controls_on_left = bool(checked)
+        self._apply_workspace_side(save=True)
 
-        want_warn = bool(self.parse_warn_var.get().strip())
-        if want_warn != self._warn_packed:
-            if want_warn:
-                self.warn_lbl.pack(anchor="w", pady=(2, 0))
-            else:
-                self.warn_lbl.pack_forget()
-            self._warn_packed = want_warn
+    def _apply_workspace_side(self, save=True):
+        # Detach without destroying, then re-insert in desired order
+        self.viewport_pane.setParent(None)
+        self.workspace_pane.setParent(None)
+        if self.controls_on_left:
+            self.main_splitter.addWidget(self.workspace_pane)
+            self.main_splitter.addWidget(self.viewport_pane)
+            self.main_splitter.setStretchFactor(0, 2)
+            self.main_splitter.setStretchFactor(1, 3)
+        else:
+            self.main_splitter.addWidget(self.viewport_pane)
+            self.main_splitter.addWidget(self.workspace_pane)
+            self.main_splitter.setStretchFactor(0, 3)
+            self.main_splitter.setStretchFactor(1, 2)
+        if save:
+            self.save_settings()
+        QTimer.singleShot(30, self._apply_default_splitter_sizes)
+        QTimer.singleShot(60, self._schedule_render)
 
+    def _on_toggle_ref_cube(self, checked):
+        self.show_ref_cube = bool(checked)
+        self.save_settings()
+        self._render_cubes()
+
+    def _on_toggle_labels(self, checked):
+        self.show_labels = bool(checked)
+        if hasattr(self, "chk_labels") and self.chk_labels.isChecked() != checked:
+            self.chk_labels.blockSignals(True)
+            self.chk_labels.setChecked(checked)
+            self.chk_labels.blockSignals(False)
+        if self.act_show_labels.isChecked() != checked:
+            self.act_show_labels.blockSignals(True)
+            self.act_show_labels.setChecked(checked)
+            self.act_show_labels.blockSignals(False)
+        self._schedule_render()
+
+    def _on_toggle_letters(self, checked):
+        self.show_letters = bool(checked)
+        if hasattr(self, "chk_letters") and self.chk_letters.isChecked() != checked:
+            self.chk_letters.blockSignals(True)
+            self.chk_letters.setChecked(checked)
+            self.chk_letters.blockSignals(False)
+        if self.act_show_letters.isChecked() != checked:
+            self.act_show_letters.blockSignals(True)
+            self.act_show_letters.setChecked(checked)
+            self.act_show_letters.blockSignals(False)
+        self._schedule_render()
+
+    def _on_toggle_playback_panel(self, checked):
+        self.show_playback = bool(checked)
+        self.play_box.setVisible(self.show_playback)
+
+    def _set_status_text(self, msg):
+        self.status_lbl.setText(msg)
+        self.status_lbl.setVisible(bool(msg.strip()))
+
+    def _set_warn_text(self, msg):
+        self.warn_lbl.setText(msg)
+        self.warn_lbl.setVisible(bool(msg.strip()))
+
+    # --- Keyboard Shortcuts ---
     def _bind_shortcuts(self):
-        self.root.bind("<space>", self._shortcut_play_pause)
-        self.root.bind("<Left>", self._shortcut_step_back)
-        self.root.bind("<Right>", self._shortcut_step_fwd)
-        self.root.bind("<r>", self._shortcut_reset)
-        self.root.bind("<R>", self._shortcut_reset)
-        self.root.bind("<FocusOut>", lambda _e: setattr(self, "is_dragging", False))
+        for seq, cb in [
+            (Qt.Key.Key_Space, self._shortcut_play_pause),
+            (Qt.Key.Key_Left, self._shortcut_step_back),
+            (Qt.Key.Key_Right, self._shortcut_step_fwd),
+            ("R", self._shortcut_reset),
+        ]:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
+            sc.activated.connect(cb)
 
-    def _safe_focus(self):
-        try:
-            return self.root.focus_get()
-        except KeyError:
-            return None
+    @staticmethod
+    def _focus_in_text_input():
+        fw = QApplication.focusWidget()
+        return isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QComboBox))
 
-    def _focus_in_text_input(self):
-        return isinstance(self._safe_focus(), (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox))
-
-    def _focus_in_interactive_control(self):
+    @staticmethod
+    def _focus_in_interactive_control():
+        fw = QApplication.focusWidget()
         return isinstance(
-            self._safe_focus(),
-            (
-                tk.Entry, ttk.Entry, tk.Text, ttk.Combobox,
-                tk.Button, ttk.Button, tk.Checkbutton, ttk.Checkbutton,
-                tk.Radiobutton, ttk.Radiobutton,
-            ),
+            fw,
+            (QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QPushButton, QCheckBox, QRadioButton, QSlider),
         )
 
-    def _shortcut_play_pause(self, _e):
+    def _shortcut_play_pause(self):
         if not self._focus_in_interactive_control():
             self._pause_playback() if self.is_playing else self._play_forward()
 
-    def _shortcut_step_back(self, _e):
+    def _shortcut_step_back(self):
         if not self._focus_in_text_input():
             self._step_backward()
 
-    def _shortcut_step_fwd(self, _e):
+    def _shortcut_step_fwd(self):
         if not self._focus_in_text_input():
             self._step_forward()
 
-    def _shortcut_reset(self, _e):
+    def _shortcut_reset(self):
         if not self._focus_in_text_input():
             self._reset_cube_playback()
 
@@ -3625,71 +4449,63 @@ class RubiksCubeApp:
     # --------------------------------------------------------------------------
 
     def _rebuild_alg_menu(self):
-        self.alg_menu.delete(0, tk.END)
+        self.alg_menu.clear()
 
-        custom_sub = tk.Menu(self.alg_menu, tearoff=0)
-        custom_sub.add_command(label="+ Add Custom Algorithm...", command=lambda: self._start_add_mode("Custom"))
+        custom_sub = self.alg_menu.addMenu("Custom")
+        custom_sub.addAction("+ Add Custom Algorithm...", lambda: self._start_add_mode("Custom"))
         if self.custom_algs:
-            custom_sub.add_separator()
+            custom_sub.addSeparator()
             for idx, item in enumerate(self.custom_algs):
-                custom_sub.add_command(label=item["name"], command=lambda i=idx: self._select_alg_entry("custom", i))
-        self.alg_menu.add_cascade(label="Custom", menu=custom_sub)
+                custom_sub.addAction(item["name"], lambda i=idx: self._select_alg_entry("custom", i))
 
-        basics_sub = tk.Menu(self.alg_menu, tearoff=0)
-        basics_sub.add_command(label="+ Add Basic Algorithm...", command=lambda: self._start_add_mode("Basics"))
-        basics_sub.add_separator()
+        basics_sub = self.alg_menu.addMenu("Basics")
+        basics_sub.addAction("+ Add Basic Algorithm...", lambda: self._start_add_mode("Basics"))
+        basics_sub.addSeparator()
         for item in BUILTIN_BASICS:
-            basics_sub.add_command(
-                label=f"{item['name']}  [locked]",
-                command=lambda it=item: self._select_alg_entry("locked", "Basics", it["name"], it["alg"]),
+            basics_sub.addAction(
+                f"{item['name']}  [locked]",
+                lambda it=item: self._select_alg_entry("locked", "Basics", it["name"], it["alg"]),
             )
         if self.user_basics:
-            basics_sub.add_separator()
+            basics_sub.addSeparator()
             for idx, item in enumerate(self.user_basics):
-                basics_sub.add_command(label=item["name"], command=lambda i=idx: self._select_alg_entry("user_basic", i))
-        self.alg_menu.add_cascade(label="Basics", menu=basics_sub)
+                basics_sub.addAction(item["name"], lambda i=idx: self._select_alg_entry("user_basic", i))
 
-        oll_sub = tk.Menu(self.alg_menu, tearoff=0)
-        twolook_sub = tk.Menu(oll_sub, tearoff=0)
+        oll_sub = self.alg_menu.addMenu("OLL (57)")
+        twolook_sub = oll_sub.addMenu("2-Look OLL (First 10 Cases)")
         for item in TWOLOOK_OLL:
-            twolook_sub.add_command(
-                label=item["name"],
-                command=lambda it=item: self._select_alg_entry("locked", "OLL", it["name"], it["alg"]),
+            twolook_sub.addAction(
+                item["name"],
+                lambda it=item: self._select_alg_entry("locked", "OLL", it["name"], it["alg"]),
             )
-        oll_sub.add_cascade(label="2-Look OLL (First 10 Cases)", menu=twolook_sub)
-        oll_sub.add_separator()
+        oll_sub.addSeparator()
         for grp_name, cases in OLL_GROUPS:
-            grp_sub = tk.Menu(oll_sub, tearoff=0)
+            grp_sub = oll_sub.addMenu(grp_name)
             for cname, calg in cases:
-                grp_sub.add_command(label=cname, command=lambda n=cname, a=calg: self._select_alg_entry("locked", "OLL", n, a))
-            oll_sub.add_cascade(label=grp_name, menu=grp_sub)
-        self.alg_menu.add_cascade(label="OLL (57)", menu=oll_sub)
+                grp_sub.addAction(cname, lambda n=cname, a=calg: self._select_alg_entry("locked", "OLL", n, a))
 
-        pll_sub = tk.Menu(self.alg_menu, tearoff=0)
+        pll_sub = self.alg_menu.addMenu("PLL (21)")
         for set_name, alg_list in PLL_SETS.items():
-            cubist_sub = tk.Menu(pll_sub, tearoff=0)
+            cubist_sub = pll_sub.addMenu(set_name)
             for idx, (pname, palg) in enumerate(alg_list):
                 if idx == 6:
-                    cubist_sub.add_separator()
-                cubist_sub.add_command(
-                    label=pname,
-                    command=lambda s=set_name, n=pname, a=palg: self._select_alg_entry("locked", f"PLL ({s})", n, a),
+                    cubist_sub.addSeparator()
+                cubist_sub.addAction(
+                    pname,
+                    lambda s=set_name, n=pname, a=palg: self._select_alg_entry("locked", f"PLL ({s})", n, a),
                 )
-            pll_sub.add_cascade(label=set_name, menu=cubist_sub)
-        self.alg_menu.add_cascade(label="PLL (21)", menu=pll_sub)
 
     def _start_add_mode(self, target_cat):
         self.play_timestamps = []
         self.active_alg_ref = ("add", target_cat)
-        self.alg_menu_btn_var.set(f"{target_cat} ▸ + New Algorithm")
-        self.alg_name_var.set("")
+        self.alg_menu_btn.setText(f"{target_cat} ▸ + New Algorithm")
+        self.name_entry.setText("")
         self._set_alg_input_text("")
-        self.save_btn.config(text=f"Add to {target_cat}")
-        self.del_btn.config(state=tk.DISABLED)
-        self.save_status_var.set(f"Enter Name & Algorithm, then click 'Add to {target_cat}'.")
-        self._update_dynamic_status_labels()
+        self.save_btn.setText(f"Add to {target_cat}")
+        self.del_btn.setEnabled(False)
+        self._set_status_text(f"Enter Name & Algorithm, then click 'Add to {target_cat}'.")
         self._update_outputs()
-        self.name_entry.focus_set()
+        self.name_entry.setFocus()
 
     def _select_alg_entry(self, kind, *args):
         self.play_timestamps = []
@@ -3697,82 +4513,79 @@ class RubiksCubeApp:
             idx = args[0]
             item = self.custom_algs[idx]
             self.active_alg_ref = ("custom", idx)
-            self.alg_menu_btn_var.set(f"Custom ▸ {item['name']}")
-            self.alg_name_var.set(item["name"])
+            self.alg_menu_btn.setText(f"Custom ▸ {item['name']}")
+            self.name_entry.setText(item["name"])
             self._set_alg_input_text(item["alg"])
-            self.save_btn.config(text="Update Alg")
-            self.del_btn.config(state=tk.NORMAL)
-            self.save_status_var.set("")
+            self.save_btn.setText("Update Alg")
+            self.del_btn.setEnabled(True)
+            self._set_status_text("")
         elif kind == "user_basic":
             idx = args[0]
             item = self.user_basics[idx]
             self.active_alg_ref = ("user_basic", idx)
-            self.alg_menu_btn_var.set(f"Basics ▸ {item['name']}")
-            self.alg_name_var.set(item["name"])
+            self.alg_menu_btn.setText(f"Basics ▸ {item['name']}")
+            self.name_entry.setText(item["name"])
             self._set_alg_input_text(item["alg"])
-            self.save_btn.config(text="Update Alg")
-            self.del_btn.config(state=tk.NORMAL)
-            self.save_status_var.set("")
+            self.save_btn.setText("Update Alg")
+            self.del_btn.setEnabled(True)
+            self._set_status_text("")
         else:
             cat, name, alg = args
             self.active_alg_ref = ("locked", cat, name, alg)
-            self.alg_menu_btn_var.set(f"{cat} ▸ {name}")
-            self.alg_name_var.set(name)
+            self.alg_menu_btn.setText(f"{cat} ▸ {name}")
+            self.name_entry.setText(name)
             self._set_alg_input_text(alg)
-            self.save_btn.config(text="Save Copy to Custom")
-            self.del_btn.config(state=tk.DISABLED)
-            self.save_status_var.set("Built-in (locked). Edit freely or save a copy to Custom.")
+            self.save_btn.setText("Save Copy to Custom")
+            self.del_btn.setEnabled(False)
+            self._set_status_text("Built-in (locked). Edit freely or save a copy to Custom.")
 
-        self._update_dynamic_status_labels()
         self._update_outputs()
 
     def _get_alg_input_text(self):
-        return self.alg_text_widget.get("1.0", "end-1c")
+        return self.alg_text_widget.toPlainText()
 
     def _set_alg_input_text(self, val):
         self._updating_alg_widget = True
-        self.alg_text_widget.delete("1.0", tk.END)
-        self.alg_text_widget.insert("1.0", val)
-        self.alg_text_widget.edit_modified(False)
+        self.alg_text_widget.setPlainText(val)
         self._updating_alg_widget = False
         self._auto_size_text_widget(self.alg_text_widget, val, min_h=5, max_h=10)
 
-    def _auto_size_text_widget(self, widget, text, min_h=2, max_h=8):
+    @staticmethod
+    def _auto_size_text_widget(widget, text, min_h=2, max_h=8):
         lines = text.splitlines() if text else [""]
         est_lines = sum(max(1, (len(ln) // 34) + 1) for ln in lines)
-        new_h = max(min_h, min(max_h, est_lines))
-        if int(widget.cget("height")) != new_h:
-            widget.config(height=new_h)
+        rows = max(min_h, min(max_h, est_lines))
+        line_px = QFontMetrics(widget.font()).lineSpacing()
+        target_px = rows * line_px + 18
+        if widget.height() != target_px:
+            widget.setFixedHeight(target_px)
 
-    def _on_alg_widget_modified(self, _event=None):
-        if self.alg_text_widget.edit_modified():
-            self.alg_text_widget.edit_modified(False)
-            if not self._updating_alg_widget:
-                self.play_timestamps = []
-                txt = self._get_alg_input_text()
-                self._auto_size_text_widget(self.alg_text_widget, txt, min_h=5, max_h=10)
-                self._check_dirty_state()
-                self._update_outputs()
+    def _on_alg_widget_modified(self):
+        if self._updating_alg_widget:
+            return
+        self.play_timestamps = []
+        txt = self._get_alg_input_text()
+        self._auto_size_text_widget(self.alg_text_widget, txt, min_h=5, max_h=10)
+        self._check_dirty_state()
+        self._update_outputs()
 
     def _check_dirty_state(self):
         ref = self.active_alg_ref
         if ref[0] == "custom" and 0 <= ref[1] < len(self.custom_algs):
             item = self.custom_algs[ref[1]]
-            dirty = (self.alg_name_var.get() != item["name"]) or (self._get_alg_input_text() != item["alg"])
-            self.save_status_var.set("* Unsaved edits — click 'Update Alg'" if dirty else "")
+            dirty = (self.name_entry.text() != item["name"]) or (self._get_alg_input_text() != item["alg"])
+            self._set_status_text("* Unsaved edits — click 'Update Alg'" if dirty else "")
         elif ref[0] == "user_basic" and 0 <= ref[1] < len(self.user_basics):
             item = self.user_basics[ref[1]]
-            dirty = (self.alg_name_var.get() != item["name"]) or (self._get_alg_input_text() != item["alg"])
-            self.save_status_var.set("* Unsaved edits — click 'Update Alg'" if dirty else "")
-        self._update_dynamic_status_labels()
+            dirty = (self.name_entry.text() != item["name"]) or (self._get_alg_input_text() != item["alg"])
+            self._set_status_text("* Unsaved edits — click 'Update Alg'" if dirty else "")
 
     def _on_save_or_update_alg(self):
-        name = self.alg_name_var.get().strip()
+        name = self.name_entry.text().strip()
         alg = self._get_alg_input_text().strip()
         if not name:
-            self.save_status_var.set("Please enter an algorithm name.")
-            self._update_dynamic_status_labels()
-            self.name_entry.focus_set()
+            self._set_status_text("Please enter an algorithm name.")
+            self.name_entry.setFocus()
             return
 
         ref = self.active_alg_ref
@@ -3784,27 +4597,26 @@ class RubiksCubeApp:
             self._rebuild_alg_menu()
             kind = "user_basic" if cat == "Basics" else "custom"
             self._select_alg_entry(kind, len(target_list) - 1)
-            self.save_status_var.set(f"Added '{name}' to {cat}.")
+            self._set_status_text(f"Added '{name}' to {cat}.")
         elif ref[0] == "custom" and 0 <= ref[1] < len(self.custom_algs):
             self.custom_algs[ref[1]] = {"name": name, "alg": alg}
             self.save_custom_library()
             self._rebuild_alg_menu()
             self._select_alg_entry("custom", ref[1])
-            self.save_status_var.set(f"Updated '{name}'.")
+            self._set_status_text(f"Updated '{name}'.")
         elif ref[0] == "user_basic" and 0 <= ref[1] < len(self.user_basics):
             self.user_basics[ref[1]] = {"name": name, "alg": alg}
             self.save_custom_library()
             self._rebuild_alg_menu()
             self._select_alg_entry("user_basic", ref[1])
-            self.save_status_var.set(f"Updated '{name}'.")
+            self._set_status_text(f"Updated '{name}'.")
         elif ref[0] == "locked":
             copy_name = name if name != ref[2] else f"{name} (Custom)"
             self.custom_algs.append({"name": copy_name, "alg": alg})
             self.save_custom_library()
             self._rebuild_alg_menu()
             self._select_alg_entry("custom", len(self.custom_algs) - 1)
-            self.save_status_var.set(f"Saved copy '{copy_name}' to Custom.")
-        self._update_dynamic_status_labels()
+            self._set_status_text(f"Saved copy '{copy_name}' to Custom.")
 
     def _on_delete_alg(self):
         ref = self.active_alg_ref
@@ -3816,47 +4628,53 @@ class RubiksCubeApp:
             return
 
         item_name = target_list[idx]["name"]
-        if not messagebox.askyesno(
+        ans = QMessageBox.question(
+            self,
             "Confirm Delete",
             f"Are you sure you want to delete '{item_name}' from {cat}?",
-            parent=self.root,
-        ):
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
             return
 
         removed = target_list.pop(idx)
         self.save_custom_library()
         self._rebuild_alg_menu()
         self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
-        self.save_status_var.set(f"Deleted '{removed['name']}'.")
-        self._update_dynamic_status_labels()
+        self._set_status_text(f"Deleted '{removed['name']}'.")
 
     # --------------------------------------------------------------------------
-    # Dialog Launchers, Skins & File Loaders
+    # Dialog Launchers, Media Skins & File Loaders
     # --------------------------------------------------------------------------
 
     def _open_preferences(self):
-        PreferencesDialog(self.root, self)
+        PreferencesDialog(self, self).exec()
 
     def _open_cube_view_dialog(self):
-        CubeViewDialog(self.root, self)
+        CubeViewDialog(self, self).exec()
 
     def _open_skins(self):
-        SkinsDialog(self.root, self)
+        SkinsDialog(self, self).exec()
+
+    def toggle_skins_paused(self):
+        self.skins.set_user_paused(not self.skins.user_paused)
+        self.save_settings()
+        self._render_cubes()
+
+    def _on_skin_frame_updated(self, _fkey):
+        self._schedule_render()
 
     def load_skin_folder_prompt(self, parent_win):
-        if not HAS_PILLOW:
-            messagebox.showwarning("Pillow Required", "Pillow is needed to load image skins.\nInstall with: py -m pip install pillow", parent=parent_win)
-            return
-        exts_text = ", ".join(SKIN_IMAGE_EXTS)
-        messagebox.showinfo(
+        exts_text = ", ".join(SKIN_MEDIA_EXTS)
+        QMessageBox.information(
+            parent_win,
             "Skin Folder Naming Guide",
-            "Select a folder containing image files named:\n"
+            "Select a folder containing media files named:\n"
             "White, Yellow, Green, Blue, Orange, Red\n\n"
-            f"Supported static file types (can be mixed, e.g. White.jpg + Yellow.png):\n{exts_text} (case-insensitive).\n\n"
+            f"Supported file types (images, animated GIFs & videos can be mixed freely):\n{exts_text}\n\n"
             "Any missing faces will keep their solid color.",
-            parent=parent_win,
         )
-        folder = filedialog.askdirectory(parent=parent_win, title="Select Skin Folder")
+        folder = QFileDialog.getExistingDirectory(parent_win, "Select Skin Folder")
         if not folder:
             return
         loaded, missing = self.skins.load_from_folder(folder)
@@ -3864,69 +4682,70 @@ class RubiksCubeApp:
         msg = f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"
         if missing:
             msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
-        messagebox.showinfo("Skin Folder Loaded", msg, parent=parent_win)
+        QMessageBox.information(parent_win, "Skin Folder Loaded", msg)
 
     def save_custom_skin_prompt(self, parent_win):
         if not self.skins.has_any_skin():
-            messagebox.showinfo("No Skin Loaded", "Apply an image to at least one cube face first.", parent=parent_win)
+            QMessageBox.information(parent_win, "No Skin Loaded", "Apply an image, GIF, or video to at least one cube face first.")
             return
 
-        folder = filedialog.askdirectory(parent=parent_win, title="Select Folder to Save Custom Cube Skin")
+        folder = QFileDialog.getExistingDirectory(parent_win, "Select Folder to Save Custom Cube Skin")
         if not folder:
             return
 
         ok, saved_faces, err = self.skins.save_to_folder(folder)
         if ok:
-            messagebox.showinfo(
+            QMessageBox.information(
+                parent_win,
                 "Custom Skin Saved",
-                f"Saved {len(saved_faces)} face image(s) ({', '.join(saved_faces)}) and skin_config.json to:\n{folder}\n\n"
+                f"Saved {len(saved_faces)} face skin file(s) ({', '.join(saved_faces)}) and skin_config.json to:\n{folder}\n\n"
                 "Use 'Load Skin Folder...' anytime to reload this skin.",
-                parent=parent_win,
             )
         else:
-            messagebox.showerror("Save Skin Error", f"Could not save custom skin:\n{err}", parent=parent_win)
+            QMessageBox.critical(parent_win, "Save Skin Error", f"Could not save custom skin:\n{err}")
 
     def clear_all_skins(self):
-        for fkey in SKIN_FACE_ORDER:
-            self.skins.clear_face(fkey)
+        self.skins.clear_all()
         self.on_skins_updated()
 
     def on_skins_updated(self):
         self.save_skin_settings()
-        self.renderer.invalidate_cache()
         self._render_cubes()
 
     def _import_algs_dialog(self):
-        path = filedialog.askopenfilename(
-            parent=self.root,
-            title="Import Algorithms",
-            filetypes=[("Supported files", "*.json *.txt *.csv *.md"), ("All files", "*.*")],
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Algorithms",
+            "",
+            "Supported files (*.json *.txt *.csv *.md);;All files (*.*)",
         )
         if not path:
             return
         self._import_library_from_path(path, replace=False)
         self.save_custom_library()
         self._rebuild_alg_menu()
-        messagebox.showinfo("Import Complete", f"Imported algorithms from {os.path.basename(path)}.", parent=self.root)
+        QMessageBox.information(self, "Import Complete", f"Imported algorithms from {os.path.basename(path)}.")
 
     def _export_algs_dialog(self):
         ext = self.settings.get("alg_format", "json")
-        path = filedialog.asksaveasfilename(
-            parent=self.root,
-            title="Export Custom Algorithms",
-            defaultextension=f".{ext}",
-            filetypes=[("JSON", "*.json"), ("Plain Text", "*.txt"), ("CSV", "*.csv"), ("Markdown", "*.md")],
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Custom Algorithms",
+            os.path.join(self.settings.get("alg_dir", APP_DIR), f"rubiks_algorithms.{ext}"),
+            "JSON (*.json);;Plain Text (*.txt);;CSV (*.csv);;Markdown (*.md)",
         )
         if path:
             self._export_library_to_path(path)
-            messagebox.showinfo("Export Complete", f"Exported to {os.path.basename(path)}.", parent=self.root)
+            QMessageBox.information(self, "Export Complete", f"Exported to {os.path.basename(path)}.")
 
     def _reset_custom_library(self):
-        if messagebox.askyesno(
+        ans = QMessageBox.question(
+            self,
             "Set Algorithms to Default",
             "Reset your Custom & user-added Basic algorithms back to default?",
-            parent=self.root,
-        ):
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if ans == QMessageBox.StandardButton.Yes:
             self.custom_algs = [{"name": "My Example Alg", "alg": "R U R' U'\nR' F R F'"}]
             self.user_basics = []
             self.save_custom_library()
@@ -3934,10 +4753,11 @@ class RubiksCubeApp:
             self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
 
     def _load_playback_file(self):
-        path = filedialog.askopenfilename(
-            parent=self.root,
-            title="Load Playback File (csTimer JSON / Alg File)",
-            filetypes=[("Supported files", "*.json *.txt *.csv *.md"), ("All files", "*.*")],
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Load Playback File (csTimer JSON / Alg File)",
+            "",
+            "Supported files (*.json *.txt *.csv *.md);;All files (*.*)",
         )
         if not path:
             return
@@ -3949,17 +4769,18 @@ class RubiksCubeApp:
                 if isinstance(data, dict) and any(k.startswith("session") for k in data.keys()):
                     solves = extract_cstimer_solves(data)
                     if not solves:
-                        messagebox.showinfo("csTimer JSON", "No solves found in this csTimer file.", parent=self.root)
+                        QMessageBox.information(self, "csTimer JSON", "No solves found in this csTimer file.")
                         return
-                    dlg = CsTimerSolveDialog(self.root, solves, self)
-                    self.root.wait_window(dlg)
-                    if dlg.result:
+                    dlg = CsTimerSolveDialog(self, solves, self)
+                    if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result:
                         self._load_cstimer_solve_into_playback(dlg.result)
                     return
                 elif isinstance(data, dict) and ("scramble" in data or "moves" in data or "solution" in data):
                     scr = data.get("scramble", "")
                     sol = data.get("solution") or data.get("moves", "")
-                    self._load_cstimer_solve_into_playback({"scramble": scr, "solution": sol, "timestamps": [], "load_mode": "solve"})
+                    self._load_cstimer_solve_into_playback({
+                        "scramble": scr, "solution": sol, "timestamps": [], "load_mode": "solve",
+                    })
                     return
                 else:
                     tmp_items = []
@@ -3986,7 +4807,7 @@ class RubiksCubeApp:
                 self._set_alg_input_text(raw)
                 self._update_outputs()
         except Exception as exc:
-            messagebox.showerror("Load Error", f"Failed to load playback file:\n{exc}", parent=self.root)
+            QMessageBox.critical(self, "Load Error", f"Failed to load playback file:\n{exc}")
 
     def _load_cstimer_solve_into_playback(self, solve_info):
         self._pause_playback(snap_anim=True)
@@ -3997,36 +4818,45 @@ class RubiksCubeApp:
         mode = solve_info.get("load_mode", "solve")
 
         if mode == "solve" and solution_str:
-            scr_lines, _ = parse_algorithm_multiline(scramble_str, puzzle=self.puzzle_var.get())
+            scr_lines, _ = parse_algorithm_multiline(scramble_str, puzzle=self.puzzle)
             scr_toks = [t for ln in scr_lines for t in ln]
             for b, m in scr_toks:
                 axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, "F", "U")
                 self.nxn_cube.apply_move(axis, pred, cw_q)
             self._set_alg_input_text(solution_str)
-            self.play_source_var.set(PLAY_SOURCES[0][0])
+            self._set_play_source_label(PLAY_SOURCES[0][0])
             self.play_step = 0
             self._update_outputs(reset_cube=False)
             self.play_timestamps = solve_info.get("timestamps", [])
-            self.save_status_var.set(f"Loaded csTimer solve (scrambled + {len(self.play_tokens)} moves).")
+            self._set_status_text(f"Loaded csTimer solve (scrambled + {len(self.play_tokens)} moves).")
         else:
             self._set_alg_input_text(scramble_str)
-            self.play_source_var.set(PLAY_SOURCES[0][0])
+            self._set_play_source_label(PLAY_SOURCES[0][0])
             self._update_outputs(reset_cube=True)
             self.play_timestamps = []
-            self.save_status_var.set("Loaded csTimer scramble into Playback.")
-        self._update_dynamic_status_labels()
+            self._set_status_text("Loaded csTimer scramble into Playback.")
         self._render_cubes()
 
     # --------------------------------------------------------------------------
     # Puzzle Switching & Inverse Setup
     # --------------------------------------------------------------------------
 
-    def _on_puzzle_changed(self):
+    def _on_puzzle_combo_changed(self, text):
+        if text in PUZZLES and text != self.puzzle:
+            self._set_puzzle(text)
+
+    def _set_puzzle(self, puzzle_str):
         self._pause_playback(snap_anim=True)
-        n = int(self.puzzle_var.get()[0])
+        self.puzzle = puzzle_str
+        if puzzle_str in self.puzzle_actions:
+            self.puzzle_actions[puzzle_str].setChecked(True)
+        if self.puzzle_combo.currentText() != puzzle_str:
+            self.puzzle_combo.blockSignals(True)
+            self.puzzle_combo.setCurrentText(puzzle_str)
+            self.puzzle_combo.blockSignals(False)
+        n = int(puzzle_str[0])
         self.nxn_cube.set_size(n)
         self.ref_cube.set_size(n)
-        self.renderer.invalidate_cache()
         self._update_outputs(reset_cube=True)
         self._render_cubes()
         self.save_settings()
@@ -4036,7 +4866,9 @@ class RubiksCubeApp:
         self.play_timestamps = []
         self.nxn_cube.reset()
         for b, m in reversed(self.play_tokens):
-            axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, invert_modifier(m), self.play_frame[0], self.play_frame[1])
+            axis, pred, cw_q, _ = self.nxn_cube.move_spec(
+                b, invert_modifier(m), self.play_frame[0], self.play_frame[1]
+            )
             self.nxn_cube.apply_move(axis, pred, cw_q)
         self.play_step = 0
         self._update_token_display()
@@ -4069,31 +4901,36 @@ class RubiksCubeApp:
             self.save_settings()
 
     def _update_orig_top_options(self):
-        front = self.orig_front_var.get()
+        self._updating_combos = True
+        front = self.orig_front
         v_F = FACE_DEFS[front]["normal"]
         valid_tops = [f for f in FACE_ORDER if vec_dot(FACE_DEFS[f]["normal"], v_F) == 0]
         choices = [f"{f} — {FACE_DEFS[f]['label']}" for f in valid_tops]
-        self.orig_top_combo["values"] = choices
-        cur = self.orig_top_var.get()
-        if cur not in valid_tops:
-            cur = valid_tops[0]
-            self.orig_top_var.set(cur)
-        self.orig_top_combo.current(valid_tops.index(cur))
+        self.orig_top_combo.clear()
+        self.orig_top_combo.addItems(choices)
+        if self.orig_top not in valid_tops:
+            self.orig_top = valid_tops[0]
+        self.orig_top_combo.setCurrentIndex(valid_tops.index(self.orig_top))
+        self._updating_combos = False
 
-    def _on_orig_front_selected(self, _e=None):
-        self.orig_front_var.set(self.orig_front_combo.get()[0])
+    def _on_orig_front_selected(self, text):
+        if self._updating_combos or not text:
+            return
+        self.orig_front = text[0]
         self._update_orig_top_options()
         self._update_outputs(reset_cube=False)
         self._render_cubes()
 
-    def _on_orig_top_selected(self, _e=None):
-        self.orig_top_var.set(self.orig_top_combo.get()[0])
+    def _on_orig_top_selected(self, text):
+        if self._updating_combos or not text:
+            return
+        self.orig_top = text[0]
         self._update_outputs(reset_cube=False)
         self._render_cubes()
 
     def _reset_view_only(self):
         self._cancel_cube_snap_anim()
-        self.cube_orient_mat = flat_matrix_for(self.orig_front_var.get(), self.orig_top_var.get())
+        self.cube_orient_mat = flat_matrix_for(self.orig_front, self.orig_top)
         self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
         self._update_outputs(reset_cube=False)
         self._render_cubes()
@@ -4112,25 +4949,23 @@ class RubiksCubeApp:
         return best_front, best_top
 
     def _update_outputs(self, reset_cube=True, refresh_render=True):
-        orig_f = self.orig_front_var.get()
-        orig_t = self.orig_top_var.get()
+        orig_f = self.orig_front
+        orig_t = self.orig_top
         trans_f, trans_t = self._detect_view_faces()
         self._last_trans_face = (trans_f, trans_t)
-        puzzle = self.puzzle_var.get()
 
         rot_seq = relative_orientation_seq(orig_f, orig_t, trans_f, trans_t)
-        self.rot_seq_var.set(" ".join(rot_seq) if rot_seq else "Start (0°)")
+        self.rot_seq_lbl.setText(" ".join(rot_seq) if rot_seq else "Start (0°)")
 
         orig_slots = orientation_basis(orig_f, orig_t)
         trans_slots = orientation_basis(trans_f, trans_t)
         vec_to_trans = {nv: nf for nf, nv in trans_slots.items()}
         mappings = [f"{of}→{vec_to_trans[orig_slots[of]]}" for of in FACE_ORDER]
-        self.face_map_var.set("  ".join(mappings))
-        self.view_facing_var.set(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
+        self.face_map_lbl.setText("  ".join(mappings))
+        self.view_facing_lbl.setText(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
 
-        lines_tokens, invalid = parse_algorithm_multiline(self._get_alg_input_text(), puzzle=puzzle)
-        self.parse_warn_var.set(f"Ignored ({puzzle}): {' '.join(invalid)}" if invalid else "")
-        self._update_dynamic_status_labels()
+        lines_tokens, invalid = parse_algorithm_multiline(self._get_alg_input_text(), puzzle=self.puzzle)
+        self._set_warn_text(f"Ignored ({self.puzzle}): {' '.join(invalid)}" if invalid else "")
 
         mirror_orig_lines = [mirror_left_right_tokens(toks) for toks in lines_tokens]
         undo_orig_lines = reverse_inverse_lines(lines_tokens)
@@ -4139,7 +4974,6 @@ class RubiksCubeApp:
         undo_sel_lines = reverse_inverse_lines(reoriented_lines)
 
         flatten = lambda lns: [tok for toks in lns for tok in toks]
-
         self._computed_tokens = {
             "orig":        (flatten(lines_tokens),      (orig_f, orig_t)),
             "mirror_orig": (flatten(mirror_orig_lines), (orig_f, orig_t)),
@@ -4158,24 +4992,26 @@ class RubiksCubeApp:
         }
         for k, val in outputs_text.items():
             w = self.output_widgets[k]
-            w.config(state=tk.NORMAL)
-            w.delete("1.0", tk.END)
-            w.insert("1.0", val)
-            w.config(state=tk.DISABLED)
+            w.setPlainText(val)
             self._auto_size_text_widget(w, val, min_h=2, max_h=7)
 
         self._sync_playback_sequence(reset_cube=reset_cube, refresh_render=refresh_render)
 
     def _copy_output(self, key):
-        text = self.output_widgets[key].get("1.0", "end-1c")
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
+        text = self.output_widgets[key].toPlainText()
+        QApplication.clipboard().setText(text)
+
+    def _set_play_source_label(self, label):
+        self.play_source_label = label
+        self.play_source_combo.blockSignals(True)
+        self.play_source_combo.setCurrentText(label)
+        self.play_source_combo.blockSignals(False)
 
     def _play_specific_output(self, key):
         lbl = KEY_TO_PLAY_LABEL.get(key)
         if not lbl:
             return
-        self.play_source_var.set(lbl)
+        self._set_play_source_label(lbl)
         self.play_timestamps = []
         self._sync_playback_sequence(reset_cube=True, refresh_render=False)
         self._play_forward()
@@ -4184,15 +5020,19 @@ class RubiksCubeApp:
     # Playback & Step Animation Engine
     # --------------------------------------------------------------------------
 
-    def _on_play_source_changed(self, _e=None):
-        if self.play_source_var.get() != PLAY_SOURCES[0][0]:
+    def _on_speed_changed(self, val):
+        self.play_speed = val / 10.0
+        self.speed_lbl.setText(f"{self.play_speed:.1f}x")
+
+    def _on_play_source_changed(self, text):
+        self.play_source_label = text
+        if text != PLAY_SOURCES[0][0]:
             self.play_timestamps = []
         self._sync_playback_sequence(reset_cube=True)
 
     def _sync_playback_sequence(self, reset_cube=False, refresh_render=True):
         self._pause_playback(snap_anim=True)
-        label = self.play_source_var.get()
-        key = next(k for lbl, k in PLAY_SOURCES if lbl == label)
+        key = next((k for lbl, k in PLAY_SOURCES if lbl == self.play_source_label), "orig")
         tokens, frame = self._computed_tokens[key]
         self.play_tokens = list(tokens)
         self.play_frame = frame
@@ -4207,19 +5047,35 @@ class RubiksCubeApp:
 
     def _update_token_display(self):
         n = len(self.play_tokens)
-        self.step_status_var.set(f"Step {self.play_step} / {n}")
-        self.token_text.config(state=tk.NORMAL)
-        self.token_text.delete("1.0", tk.END)
+        self.step_status_lbl.setText(f"Step {self.play_step} / {n}")
+
+        sc = self.get_active_scheme()
+        dark_in = is_color_dark(sc["input_bg"])
+        done_color = QColor("#4ADE80" if dark_in else "#15803D")
+        cur_bg = QColor(sc["accent"])
+        cur_fg = QColor(contrast_fg(sc["accent"]))
+        todo_fg = QColor(sc["input_fg"])
+
+        fmt_done = QTextCharFormat()
+        fmt_done.setForeground(done_color)
+        fmt_cur = QTextCharFormat()
+        fmt_cur.setBackground(cur_bg)
+        fmt_cur.setForeground(cur_fg)
+        fmt_todo = QTextCharFormat()
+        fmt_todo.setForeground(todo_fg)
+
+        self.token_text.clear()
+        cursor = self.token_text.textCursor()
         if n == 0:
-            self.token_text.insert(tk.END, "(no moves)", "todo")
+            cursor.insertText("(no moves)", fmt_todo)
         else:
             for idx, (b, m) in enumerate(self.play_tokens):
                 tok = f"{b}{m}"
-                tag = "done" if idx < self.play_step else ("current" if idx == self.play_step else "todo")
-                self.token_text.insert(tk.END, tok, tag)
+                fmt = fmt_done if idx < self.play_step else (fmt_cur if idx == self.play_step else fmt_todo)
+                cursor.insertText(tok, fmt)
                 if idx < n - 1:
-                    self.token_text.insert(tk.END, " ", "todo")
-        self.token_text.config(state=tk.DISABLED)
+                    cursor.insertText(" ", fmt_todo)
+        self.token_text.moveCursor(QTextCursor.MoveOperation.Start)
 
     def _reset_cube_playback(self):
         self._pause_playback(snap_anim=True)
@@ -4230,10 +5086,9 @@ class RubiksCubeApp:
 
     def _pause_playback(self, snap_anim=False):
         self.is_playing = False
+        self.instant_autoplay_timer.stop()
         if snap_anim and self.anim_state is not None:
-            if self.anim_after_id is not None:
-                self.root.after_cancel(self.anim_after_id)
-                self.anim_after_id = None
+            self.anim_timer.stop()
             self._finish_current_anim()
 
     def _step_forward(self):
@@ -4278,9 +5133,7 @@ class RubiksCubeApp:
 
     def _finish_if_animating(self):
         if self.anim_state is not None:
-            if self.anim_after_id is not None:
-                self.root.after_cancel(self.anim_after_id)
-                self.anim_after_id = None
+            self.anim_timer.stop()
             self._finish_current_anim()
 
     def _enqueue_step(self, direction):
@@ -4294,7 +5147,9 @@ class RubiksCubeApp:
             mod = invert_modifier(mod)
             new_step = idx
 
-        axis, pred, cw_q, target_angle = self.nxn_cube.move_spec(base, mod, self.play_frame[0], self.play_frame[1])
+        axis, pred, cw_q, target_angle = self.nxn_cube.move_spec(
+            base, mod, self.play_frame[0], self.play_frame[1]
+        )
         anim_mode = self.settings.get("anim_mode", "smooth")
 
         if anim_mode == "instant":
@@ -4303,12 +5158,12 @@ class RubiksCubeApp:
             self._update_token_display()
             self._render_cubes()
             if self.is_playing:
-                delay_ms = max(40, int(220 / max(0.2, self.speed_var.get())))
-                self.anim_after_id = self.root.after(delay_ms, self._advance_autoplay)
+                delay_ms = max(40, int(220 / max(0.2, self.play_speed)))
+                self.instant_autoplay_timer.start(delay_ms)
             return
 
-        duration = 0.34 / max(0.2, self.speed_var.get())
-        if self.real_pace_var.get() and self.play_timestamps and 0 < idx < len(self.play_timestamps):
+        duration = 0.34 / max(0.2, self.play_speed)
+        if self.real_pace and self.play_timestamps and 0 < idx < len(self.play_timestamps):
             dt = max(60, min(1500, self.play_timestamps[idx] - self.play_timestamps[idx - 1]))
             duration = dt / 1000.0
 
@@ -4332,9 +5187,8 @@ class RubiksCubeApp:
         self._render_cubes()
 
         if t < 1.0:
-            self.anim_after_id = self.root.after(self.anim_state["tick_ms"], self._tick_animation)
+            self.anim_timer.start(self.anim_state["tick_ms"])
         else:
-            self.anim_after_id = None
             self._finish_current_anim()
             if self.is_playing:
                 self._advance_autoplay()
@@ -4353,34 +5207,35 @@ class RubiksCubeApp:
     # Continuous 1-Axis Mouse Drag + Smooth Snap-on-Release
     # --------------------------------------------------------------------------
 
-    def _on_left_press(self, event):
+    def _on_left_press(self, x, y, width):
         self._cancel_cube_snap_anim()
-        self.drag_start = (event.x, event.y)
-        self.last_mouse = (event.x, event.y)
+        self.drag_start = (x, y)
+        self.last_mouse = (x, y)
         self.drag_axis = None
         self.drag_angle = 0.0
         self.is_dragging = True
-        w = max(1, event.widget.winfo_width())
-        main_cx = self.renderer.main_center_x(w, self.show_ref_cube_var.get())
-        self.drag_side = "left" if event.x < main_cx else "right"
+        main_cx = self.viewport.main_center_x(width, self.show_ref_cube)
+        self.drag_side = "left" if x < main_cx else "right"
 
-    def _on_mouse_drag(self, event):
-        tot_dx = event.x - self.drag_start[0]
-        tot_dy = event.y - self.drag_start[1]
+    def _on_mouse_drag(self, x, y):
+        if not self.is_dragging:
+            return
+        tot_dx = x - self.drag_start[0]
+        tot_dy = y - self.drag_start[1]
 
         if self.drag_axis is None:
-            if abs(tot_dx) < 5 and abs(tot_dy) < 5:
+            if abs(tot_dx) < 5.0 and abs(tot_dy) < 5.0:
                 return
             if abs(tot_dx) >= abs(tot_dy):
                 self.drag_axis = "Y"
             else:
                 self.drag_axis = "X" if self.drag_side == "left" else "Z"
-            self.last_mouse = (event.x, event.y)
+            self.last_mouse = (x, y)
             return
 
-        dx = event.x - self.last_mouse[0]
-        dy = event.y - self.last_mouse[1]
-        self.last_mouse = (event.x, event.y)
+        dx = x - self.last_mouse[0]
+        dy = y - self.last_mouse[1]
+        self.last_mouse = (x, y)
         sens = 0.0085 * self.settings.get("mouse_sens", 1.0)
 
         if self.drag_axis == "Y":
@@ -4396,7 +5251,7 @@ class RubiksCubeApp:
         )
         self._render_cubes()
 
-    def _on_mouse_release(self, _event):
+    def _on_mouse_release(self):
         self.is_dragging = False
         if self.drag_axis is None:
             return
@@ -4408,9 +5263,7 @@ class RubiksCubeApp:
         self._start_snap_release_anim(axis, cur_angle, target_angle)
 
     def _cancel_cube_snap_anim(self):
-        if self.cube_anim_after_id is not None:
-            self.root.after_cancel(self.cube_anim_after_id)
-            self.cube_anim_after_id = None
+        self.snap_timer.stop()
         if self.cube_anim_state is not None:
             st = self.cube_anim_state
             self.cube_anim_state = None
@@ -4448,66 +5301,73 @@ class RubiksCubeApp:
         eased = t * t * (3.0 - 2.0 * t)
         ang = st["start_angle"] + (st["target"] - st["start_angle"]) * eased
         rot_fn = {"X": rot_x, "Y": rot_y, "Z": rot_z}[st["axis"]]
-        self.rot_matrix = orthonormalize_matrix(mat_mul(self.view_base_mat, mat_mul(rot_fn(ang), st["start_mat"])))
+        self.rot_matrix = orthonormalize_matrix(
+            mat_mul(self.view_base_mat, mat_mul(rot_fn(ang), st["start_mat"]))
+        )
         self._render_cubes()
 
         if t < 1.0:
-            self.cube_anim_after_id = self.root.after(st["tick_ms"], self._tick_snap_release)
+            self.snap_timer.start(st["tick_ms"])
         else:
-            self.cube_anim_after_id = None
             self.cube_anim_state = None
             self.cube_orient_mat = orthonormalize_matrix(mat_mul(rot_fn(st["target"]), st["start_mat"]))
             self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
             self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # Viewport Render Trigger (Delegated to CubeRenderer)
+    # Viewport Render Trigger (Delegated to CubeGLViewport)
     # --------------------------------------------------------------------------
 
     def _schedule_render(self):
-        if not self._render_pending:
-            self._render_pending = True
-            self.root.after_idle(self._flush_scheduled_render)
-
-    def _flush_scheduled_render(self):
-        self._render_pending = False
-        self._render_cubes()
+        if not self._render_timer.isActive():
+            self._render_timer.start(0)
 
     def _render_cubes(self):
-        self._render_pending = False
         trans_f, trans_t = self._detect_view_faces()
         if (trans_f, trans_t) != self._last_trans_face:
             self._last_trans_face = (trans_f, trans_t)
             self._update_outputs(reset_cube=False, refresh_render=False)
         else:
-            self.view_facing_var.set(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
+            self.view_facing_lbl.setText(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
 
         sc = self.get_active_scheme()
-        self.renderer.render(
-            canvas=self.main_canvas,
+        self.viewport.set_render_state(
             main_cube=self.nxn_cube,
             ref_cube=self.ref_cube,
             rot_matrix=self.rot_matrix,
             view_base_mat=self.view_base_mat,
-            orig_f=self.orig_front_var.get(),
-            orig_t=self.orig_top_var.get(),
+            orig_f=self.orig_front,
+            orig_t=self.orig_top,
             trans_f=trans_f,
             trans_t=trans_t,
             projection=self.projection,
-            show_labels=self.show_labels_var.get(),
-            show_letters=self.show_letters_var.get(),
+            show_labels=self.show_labels,
+            show_letters=self.show_letters,
             anim_state=self.anim_state,
             skins=self.skins,
+            bg_hex=sc["panel"],
             fg_hex=sc["fg"],
-            pref_backend=self.settings.get("render_backend", "auto"),
-            show_ref_cube=self.show_ref_cube_var.get(),
             pip_bg_hex=sc["bg"],
             border_hex=sc["border"],
+            pref_backend=self.settings.get("render_backend", "auto"),
+            show_ref_cube=self.show_ref_cube,
         )
 
 
+def main():
+    fmt = QSurfaceFormat()
+    fmt.setDepthBufferSize(24)
+    fmt.setSamples(4)
+    QSurfaceFormat.setDefaultFormat(fmt)
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
+
+    win = RubiksCubeApp()
+    win.show()
+    sys.exit(app.exec())
+
+
 if __name__ == "__main__":
-    root = tk.Tk()
-    app = RubiksCubeApp(root)
-    root.mainloop()
-    
+    main()
