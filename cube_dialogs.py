@@ -1,5 +1,5 @@
-# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.2)
-# Section 6: Secondary Dialogs (Algorithm Browser, Cube Skin, Preferences, Cube View, csTimer, Help, About)
+# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.0)
+# Section 6: Secondary Dialogs (Algorithm Browser, Cube Skin, Preferences + Keybinds, Cube View, csTimer, Welcome, Help, About)
 # and Platform Window Helpers.
 
 import ctypes
@@ -9,8 +9,8 @@ import re
 import sys
 
 import PySide6
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtGui import QFont, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSlider,
     QTabWidget,
     QTextEdit,
@@ -51,6 +52,7 @@ from cube_data import (
     APP_NAME,
     APP_VERSION,
     BUILTIN_BASICS,
+    DEFAULT_KEYBINDS,
     DEFAULT_PROJECTION,
     DEFAULT_VIEW_ELEV,
     DEFAULT_VIEW_YAW,
@@ -61,6 +63,8 @@ from cube_data import (
     HELP_SHORTCUTS,
     HELP_SKINS,
     HELP_TRANSLATION,
+    KEYBIND_DEFS,
+    KEYBIND_SCOPE_LABELS,
     OLL_GROUPS,
     PLL_SETS,
     ROUX_CMLL_SETS,
@@ -75,6 +79,7 @@ from cube_data import (
     ZZ_EPLL,
     ZZ_OCLL,
     ZZ_ZBLL_STARTER,
+    build_shortcuts_help_text,
 )
 from cube_io import count_alg_moves, is_color_dark, parse_cstimer_bt_moves
 from cube_renderer import HAS_PYOPENGL, HAS_QT_OPENGL, PYOPENGL_VERSION
@@ -288,12 +293,16 @@ class CubeViewDialog(QDialog):
         btns = QHBoxLayout()
         btn_def = QPushButton("Reset to Default")
         btn_def.clicked.connect(self._on_default)
+        btn_split = QPushButton("Reset Workspace Split")
+        btn_split.setToolTip("Re-center the main splitter divider to default proportions")
+        btn_split.clicked.connect(lambda: app._reset_workspace_layout() if hasattr(app, "_reset_workspace_layout") else None)
         btn_ok = QPushButton("OK")
         btn_ok.setMinimumWidth(88)
         btn_ok.clicked.connect(self._on_ok)
         btn_cancel = QPushButton("Cancel")
         btn_cancel.clicked.connect(self.reject)
         btns.addWidget(btn_def)
+        btns.addWidget(btn_split)
         btns.addStretch()
         btns.addWidget(btn_ok)
         btns.addWidget(btn_cancel)
@@ -693,11 +702,108 @@ class SkinsDialog(QDialog):
             self._refresh_all_rows()
 
 
+def keybinds_conflict(scope_a, scope_b):
+    """Return True if two keybind scopes overlap (global overlaps everything; playback & timer are disjoint)."""
+    if scope_a == "global" or scope_b == "global":
+        return True
+    return scope_a == scope_b
+
+
+class KeyCaptureButton(QPushButton):
+    """Click-to-record keyboard shortcut button supporting single keys and modifier combos."""
+
+    key_captured = Signal(str)
+
+    _MODIFIER_KEYS = {
+        Qt.Key.Key_Control,
+        Qt.Key.Key_Shift,
+        Qt.Key.Key_Alt,
+        Qt.Key.Key_Meta,
+        Qt.Key.Key_AltGr,
+        Qt.Key.Key_CapsLock,
+        Qt.Key.Key_NumLock,
+        Qt.Key.Key_ScrollLock,
+    }
+
+    def __init__(self, seq_str="", parent=None):
+        super().__init__(parent)
+        self._seq = seq_str or ""
+        self._capturing = False
+        self.setMinimumWidth(148)
+        self.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._refresh_text()
+        self.clicked.connect(self._start_capture)
+
+    def sequence(self):
+        return self._seq
+
+    def set_sequence(self, seq_str):
+        self._seq = (seq_str or "").strip()
+        self._capturing = False
+        self._refresh_text()
+
+    def _refresh_text(self):
+        if self._capturing:
+            self.setText("Press key... (Esc)")
+        else:
+            self.setText(self._seq if self._seq else "(Unbound)")
+
+    def _start_capture(self):
+        self._capturing = True
+        self._refresh_text()
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def focusOutEvent(self, event):
+        if self._capturing:
+            self._capturing = False
+            self._refresh_text()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if not self._capturing:
+            super().keyPressEvent(event)
+            return
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            self._capturing = False
+            self._refresh_text()
+            event.accept()
+            return
+        if key in self._MODIFIER_KEYS or key == Qt.Key.Key_unknown:
+            event.accept()
+            return
+        mods = event.modifiers() & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.ShiftModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        )
+        # Strip Shift for shifted punctuation like '[' / ']' unless paired with Space/arrows/letters
+        if mods == Qt.KeyboardModifier.ShiftModifier and key not in (
+            Qt.Key.Key_Space, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down,
+            Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter,
+        ) and not (Qt.Key.Key_A <= key <= Qt.Key.Key_Z) and not (Qt.Key.Key_F1 <= key <= Qt.Key.Key_F12):
+            mods = Qt.KeyboardModifier.NoModifier
+
+        comb = QKeySequence(int(mods.value) | int(key))
+        seq_str = comb.toString(QKeySequence.SequenceFormat.PortableText).strip()
+        self._capturing = False
+        if seq_str:
+            self._seq = seq_str
+            self._refresh_text()
+            self.key_captured.emit(seq_str)
+        else:
+            self._refresh_text()
+        event.accept()
+
+
 class PreferencesDialog(QDialog):
-    def __init__(self, parent, app):
+    def __init__(self, parent, app, initial_tab=0):
         super().__init__(parent)
         self.setWindowTitle("Preferences")
         self.app = app
+        self._kb_buttons = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
@@ -706,12 +812,16 @@ class PreferencesDialog(QDialog):
         tabs = QTabWidget()
         self.tab_files = QWidget()
         self.tab_perf = QWidget()
-        tabs.addTab(self.tab_files, "Files && Storage")
+        self.tab_keys = QWidget()
+        tabs.addTab(self.tab_files, "Files && Startup")
         tabs.addTab(self.tab_perf, "Animation && Performance")
-        layout.addWidget(tabs)
+        tabs.addTab(self.tab_keys, "Keybinds")
+        tabs.setCurrentIndex(max(0, min(2, int(initial_tab))))
+        layout.addWidget(tabs, 1)
 
         self._build_files_tab()
         self._build_perf_tab()
+        self._build_keybinds_tab()
 
         foot = QHBoxLayout()
         foot.addStretch()
@@ -720,7 +830,7 @@ class PreferencesDialog(QDialog):
         foot.addWidget(btn_close)
         layout.addLayout(foot)
 
-        center_window_on_parent(self, app, 660, None, is_color_dark(app.get_active_scheme()["bg"]))
+        center_window_on_parent(self, app, 720, 560, is_color_dark(app.get_active_scheme()["bg"]))
 
     def _build_files_tab(self):
         lay = QVBoxLayout(self.tab_files)
@@ -773,6 +883,13 @@ class PreferencesDialog(QDialog):
         self.chk_show_welcome.setChecked(bool(self.app.settings.get("show_welcome", True)))
         self.chk_show_welcome.toggled.connect(self._on_toggle_show_welcome)
         lay.addWidget(self.chk_show_welcome)
+
+        self.chk_ctrl_left = QCheckBox("Place Workspace Controls on Left Side of 3D Cube")
+        self.chk_ctrl_left.setChecked(bool(self.app.settings.get("controls_on_left", False)))
+        self.chk_ctrl_left.toggled.connect(
+            lambda checked: self.app._on_toggle_controls_left(checked) if hasattr(self.app, "_on_toggle_controls_left") else None
+        )
+        lay.addWidget(self.chk_ctrl_left)
         lay.addStretch()
 
     def _on_toggle_show_welcome(self, checked):
@@ -939,6 +1056,124 @@ class PreferencesDialog(QDialog):
         self.app.save_settings()
         self.app._render_cubes()
         self._refresh_backend_status()
+
+    def _build_keybinds_tab(self):
+        lay = QVBoxLayout(self.tab_keys)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+
+        info = QLabel(
+            "Click any shortcut button, then press your desired key or combo (e.g. Space, R, Ctrl+K). "
+            "Playback and Timer modes are separate scopes, so Space can safely control both."
+        )
+        info.setWordWrap(True)
+        lay.addWidget(info)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner_lay = QVBoxLayout(inner)
+        inner_lay.setContentsMargins(4, 4, 8, 4)
+        inner_lay.setSpacing(10)
+
+        kb_map = self.app.settings.get("keybinds", dict(DEFAULT_KEYBINDS))
+        self._kb_buttons = {}
+
+        for scope_key in ("global", "playback", "timer"):
+            grp = QGroupBox(KEYBIND_SCOPE_LABELS[scope_key])
+            grid = QGridLayout(grp)
+            grid.setHorizontalSpacing(8)
+            grid.setVerticalSpacing(5)
+            row_i = 0
+            for aid, label, scope, default_seq in KEYBIND_DEFS:
+                if scope != scope_key:
+                    continue
+                lbl = QLabel(label)
+                lbl.setObjectName("panelLabel")
+                grid.addWidget(lbl, row_i, 0)
+
+                cap_btn = KeyCaptureButton(kb_map.get(aid, default_seq))
+                cap_btn.key_captured.connect(lambda seq, a=aid, s=scope: self._on_keybind_changed(a, s, seq))
+                self._kb_buttons[aid] = cap_btn
+                grid.addWidget(cap_btn, row_i, 1)
+
+                btn_clr = QPushButton("Clear")
+                btn_clr.setObjectName("compactBtn")
+                btn_clr.setFixedWidth(54)
+                btn_clr.clicked.connect(lambda _c=False, a=aid: self._set_keybind_value(a, ""))
+                grid.addWidget(btn_clr, row_i, 2)
+
+                btn_rst = QPushButton("Default")
+                btn_rst.setObjectName("compactBtn")
+                btn_rst.setFixedWidth(62)
+                btn_rst.setToolTip(f"Reset to default ({default_seq})")
+                btn_rst.clicked.connect(lambda _c=False, a=aid, s=scope, d=default_seq: self._on_keybind_changed(a, s, d))
+                grid.addWidget(btn_rst, row_i, 3)
+                row_i += 1
+            grid.setColumnStretch(0, 1)
+            inner_lay.addWidget(grp)
+
+        inner_lay.addStretch()
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+
+        kb_foot = QHBoxLayout()
+        btn_reset_all = QPushButton("Reset All Keybinds to Default")
+        btn_reset_all.clicked.connect(self._reset_all_keybinds)
+        kb_foot.addWidget(btn_reset_all)
+        kb_foot.addStretch()
+        lay.addLayout(kb_foot)
+
+    def _on_keybind_changed(self, action_id, scope, new_seq):
+        new_seq = (new_seq or "").strip()
+        kb_map = self.app.settings.setdefault("keybinds", dict(DEFAULT_KEYBINDS))
+        old_seq = kb_map.get(action_id, "")
+
+        if new_seq:
+            norm_new = new_seq.lower()
+            conflicts = []
+            for other_id, other_lbl, other_scope, _ in KEYBIND_DEFS:
+                if other_id == action_id:
+                    continue
+                if keybinds_conflict(scope, other_scope) and kb_map.get(other_id, "").strip().lower() == norm_new:
+                    conflicts.append((other_id, other_lbl))
+            if conflicts:
+                names = ", ".join(lbl for _, lbl in conflicts)
+                ans = QMessageBox.question(
+                    self,
+                    "Keybind Conflict",
+                    f"'{new_seq}' is already bound to:\n  • {names}\n\n"
+                    f"Reassign '{new_seq}' to this action and clear the conflicting binding?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if ans != QMessageBox.StandardButton.Yes:
+                    self._kb_buttons[action_id].set_sequence(old_seq)
+                    return
+                for other_id, _ in conflicts:
+                    kb_map[other_id] = ""
+                    if other_id in self._kb_buttons:
+                        self._kb_buttons[other_id].set_sequence("")
+
+        self._set_keybind_value(action_id, new_seq)
+
+    def _set_keybind_value(self, action_id, new_seq):
+        kb_map = self.app.settings.setdefault("keybinds", dict(DEFAULT_KEYBINDS))
+        kb_map[action_id] = (new_seq or "").strip()
+        if action_id in self._kb_buttons:
+            self._kb_buttons[action_id].set_sequence(kb_map[action_id])
+        self.app.save_settings()
+        if hasattr(self.app, "apply_keybinds"):
+            self.app.apply_keybinds()
+
+    def _reset_all_keybinds(self):
+        kb_map = dict(DEFAULT_KEYBINDS)
+        self.app.settings["keybinds"] = kb_map
+        for aid, btn in self._kb_buttons.items():
+            btn.set_sequence(kb_map.get(aid, ""))
+        self.app.save_settings()
+        if hasattr(self.app, "apply_keybinds"):
+            self.app.apply_keybinds()
 
 
 
@@ -1637,14 +1872,15 @@ class WelcomeDialog(QDialog):
         feat_lay = QVBoxLayout(feat_box)
         feat_lay.setSpacing(6)
         feats = [
-            "• 629+ Built-In Algorithms (Ctrl+K): Searchable Popup Browser covering Basics, "
-            "2-Look & 57 OLL, 5 PLL sets, Roux CMLL/LSE, ZZ COLL & ZBLL Starter, plus Custom algs and ★ Favorites.",
-            "• 2x2x2 to 7x7x7 3D Playback & File Import: Step, animate, loop, Setup Case (Apply Inverse), "
-            "generate random scrambles, and load solves or move files in csTimer JSON, TXT, CSV, and Markdown formats.",
-            "• 15 Built-In UI Themes: Switch colour schemes instantly from the UI Themes menu "
-            "(with automatic high-contrast text and Reset to Default -> Classic Dark).",
-            "• Custom Cube Skins & Snapshots: Apply static images, animated GIFs/WebPs, and looping muted "
-            "videos per face via the Cube Skin menu or drag-and-drop, and export timestamped PNG snapshots.",
+            "• 3 Dedicated Working Modes (Mode Menu): Switch cleanly between Translation Mode, "
+            "Playback Mode (large 3D cube + timeline scrubber, clickable moves, TPS presets & csTimer solve player), "
+            "and Timer / Stopwatch Mode (WCA hold-to-ready timer, 15s inspection, live 3D scramble preview, Ao5/Ao12 stats).",
+            "• 629+ Built-In Algorithms & 5-Field Search (Ctrl+K): Combine Case/Name, Category, Cuber Set, "
+            "Moves (14, <=12, 10-14), and Algorithm simultaneously across Basics, OLL, PLL, Roux, ZZ, Custom & ★ Favorites.",
+            "• Stepped TPS Speed (0.25–20.0 TPS) & Custom Keybinds: Dial in exact Turns Per Second, "
+            "or remap any keyboard shortcut in File -> Preferences -> Keybinds.",
+            "• 15 UI Themes, Custom Cube Skins & Snapshots: Apply static images, animated GIFs/WebPs, "
+            "and looping muted videos per face via Cube Skin or drag-and-drop, and export timestamped PNG snapshots.",
         ]
         for line in feats:
             lbl = QLabel(line)
@@ -1669,7 +1905,7 @@ class WelcomeDialog(QDialog):
         layout.addLayout(foot)
 
         self.finished.connect(self._persist_choice)
-        center_window_on_parent(self, parent, 620, None, is_color_dark(sc["bg"]))
+        center_window_on_parent(self, parent, 640, None, is_color_dark(sc["bg"]))
 
     def _persist_choice(self, _res=0):
         want_show = not self.chk_dont_show.isChecked()
@@ -1690,13 +1926,18 @@ class HelpDialog(QDialog):
 
         self.nb = QTabWidget()
         self.nb.setUsesScrollButtons(False)
+        shortcuts_text = (
+            build_shortcuts_help_text(app.settings.get("keybinds"))
+            if app is not None
+            else HELP_SHORTCUTS
+        )
         tabs = [
             ("Cube Control and View", HELP_CONTROLS),
             ("Move Notation (2x2–7x7)", HELP_NOTATION),
             ("Translation Explanation", HELP_TRANSLATION),
             ("Custom Algorithms and Playback", HELP_LIBRARY_PLAYBACK),
             ("Cube Skin", HELP_SKINS),
-            ("Keyboard Shortcuts", HELP_SHORTCUTS),
+            ("Keyboard Shortcuts", shortcuts_text),
         ]
         for title, body in tabs:
             txt = QTextEdit()

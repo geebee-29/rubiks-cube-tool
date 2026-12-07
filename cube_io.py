@@ -1,5 +1,5 @@
-# cube_io.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.1)
-# Section 3: Settings Persistence, Algorithm Libraries, csTimer Parser, Scrambles & Colour Helpers.
+# cube_io.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.0)
+# Section 3: Settings Persistence, Algorithm Libraries, csTimer Parser, Timer Stats, Scrambles & Colour Helpers.
 # Pure Python — zero Qt imports.
 
 import csv
@@ -7,14 +7,19 @@ import json
 import os
 import random
 import re
+import time
 
 from cube_data import (
     APP_DIR,
+    APP_MODES,
     APP_VERSION,
     BUILTIN_SCHEMES,
     DEFAULT_ALG_FONT,
+    DEFAULT_KEYBINDS,
+    DEFAULT_MODE,
     DEFAULT_PROJECTION,
     DEFAULT_THEME,
+    DEFAULT_TPS,
     DEFAULT_VIEW_ELEV,
     DEFAULT_VIEW_YAW,
     FACE_DEFS,
@@ -25,6 +30,7 @@ from cube_data import (
     OUTPUT_META,
     SETTINGS_FILE,
     SKIN_FACE_ORDER,
+    TPS_STEPS,
 )
 from cube_engine import parse_algorithm_multiline, vec_dot
 
@@ -144,6 +150,13 @@ def default_settings_dict():
         "orig_top": "U",
         "loop_playback": False,
         "show_welcome": True,
+        "app_mode": DEFAULT_MODE,
+        "play_tps": DEFAULT_TPS,
+        "keybinds": dict(DEFAULT_KEYBINDS),
+        "timer_solves": [],
+        "timer_inspection": False,
+        "timer_auto_scramble": True,
+        "timer_decimals": 2,
         "output_visible": {k: True for k, _ in OUTPUT_META},
         "skins": {
             "global_gaps": "gapped",
@@ -200,6 +213,25 @@ def load_settings_file(path=SETTINGS_FILE):
                 fsize = DEFAULT_ALG_FONT
             d["settings_version"] = APP_VERSION
             d["alg_font_size"] = max(MIN_ALG_FONT, min(MAX_ALG_FONT, fsize))
+            valid_modes = {m for m, _ in APP_MODES}
+            if d.get("app_mode") not in valid_modes:
+                d["app_mode"] = DEFAULT_MODE
+            try:
+                tps_val = float(d.get("play_tps", DEFAULT_TPS))
+            except Exception:
+                tps_val = DEFAULT_TPS
+            d["play_tps"] = max(TPS_STEPS[0], min(TPS_STEPS[-1], tps_val))
+            merged_kb = dict(DEFAULT_KEYBINDS)
+            if isinstance(loaded.get("keybinds"), dict):
+                for k_id in DEFAULT_KEYBINDS:
+                    if k_id in loaded["keybinds"] and isinstance(loaded["keybinds"][k_id], str):
+                        merged_kb[k_id] = loaded["keybinds"][k_id].strip()
+            d["keybinds"] = merged_kb
+            if not isinstance(d.get("timer_solves"), list):
+                d["timer_solves"] = []
+            d["timer_inspection"] = bool(d.get("timer_inspection", False))
+            d["timer_auto_scramble"] = bool(d.get("timer_auto_scramble", True))
+            d["timer_decimals"] = 3 if d.get("timer_decimals") == 3 else 2
             if not isinstance(d.get("favorites"), list):
                 d["favorites"] = []
             else:
@@ -364,5 +396,122 @@ def extract_cstimer_solves(data):
                 "solution": bt_moves, "timestamps": bt_times,
             })
     return solves
+
+
+# ==============================================================================
+# Timer / Stopwatch WCA Formatting, Statistics & Session Export
+# ==============================================================================
+
+def format_timer_ms(ms, decimals=2, penalty=0):
+    """Format a solve duration in ms with optional +2 (2000) or DNF (-1) penalty."""
+    if penalty == -1:
+        return "DNF"
+    total_ms = max(0, int(round(ms))) + (2000 if penalty == 2000 else 0)
+    sec = total_ms / 1000.0
+    if sec >= 60.0:
+        mins = int(sec // 60)
+        rem = sec - mins * 60.0
+        if decimals == 3:
+            body = f"{mins}:{rem:06.3f}"
+        else:
+            body = f"{mins}:{rem:05.2f}"
+    else:
+        body = f"{sec:.3f}" if decimals == 3 else f"{sec:.2f}"
+    return body + ("+" if penalty == 2000 else "")
+
+
+def _effective_solve_ms(solve):
+    pen = int(solve.get("penalty", 0))
+    if pen == -1:
+        return None  # DNF
+    return max(0, int(solve.get("time_ms", 0))) + (2000 if pen == 2000 else 0)
+
+
+def _wca_trimmed_average(window):
+    """Compute WCA trimmed average (drops best 1 and worst 1 for Ao5/Ao12). Returns ms or None (DNF)."""
+    n = len(window)
+    if n < 3:
+        return None
+    eff = [_effective_solve_ms(s) for s in window]
+    dnf_count = sum(1 for v in eff if v is None)
+    trim = max(1, int(round(n * 0.05)))
+    if dnf_count > trim:
+        return None  # DNF average
+    # Replace DNFs with +inf so they sort to the high end and get trimmed
+    sortable = [float("inf") if v is None else float(v) for v in eff]
+    sortable.sort()
+    middle = sortable[trim: n - trim]
+    if not middle or any(v == float("inf") for v in middle):
+        return None
+    return sum(middle) / len(middle)
+
+
+def compute_timer_stats(solves):
+    """Return dict with count, valid_count, best, worst, mean, ao5, ao12 (ms floats or None/'DNF')."""
+    n = len(solves)
+    valid = [v for v in (_effective_solve_ms(s) for s in solves) if v is not None]
+    best = min(valid) if valid else None
+    worst = max(valid) if valid else None
+    mean = (sum(valid) / len(valid)) if valid else None
+
+    ao5 = "N/A"
+    if n >= 5:
+        avg = _wca_trimmed_average(solves[-5:])
+        ao5 = "DNF" if avg is None else avg
+
+    ao12 = "N/A"
+    if n >= 12:
+        avg = _wca_trimmed_average(solves[-12:])
+        ao12 = "DNF" if avg is None else avg
+
+    return {
+        "count": n,
+        "valid_count": len(valid),
+        "best": best,
+        "worst": worst,
+        "mean": mean,
+        "ao5": ao5,
+        "ao12": ao12,
+    }
+
+
+def export_timer_session(path, solves, fmt="json"):
+    """Export Timer Mode session to csTimer-compatible JSON or CSV."""
+    fmt = (fmt or "json").lower()
+    if fmt == "csv":
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["#", "Time", "Time_ms", "Penalty", "Puzzle", "Scramble", "Comment", "Timestamp"])
+            for i, s in enumerate(solves, start=1):
+                pen = int(s.get("penalty", 0))
+                pen_lbl = "DNF" if pen == -1 else ("+2" if pen == 2000 else "")
+                writer.writerow([
+                    i,
+                    format_timer_ms(s.get("time_ms", 0), decimals=3, penalty=pen),
+                    int(s.get("time_ms", 0)),
+                    pen_lbl,
+                    s.get("puzzle", "3x3x3"),
+                    str(s.get("scramble", "")).replace("\n", " "),
+                    s.get("comment", ""),
+                    s.get("timestamp", ""),
+                ])
+        return
+
+    # csTimer-compatible JSON format: {"session1": [ [[penalty, ms], scramble, comment, unix_sec], ... ]}
+    sess = []
+    for s in solves:
+        pen = int(s.get("penalty", 0))
+        ms = max(0, int(s.get("time_ms", 0)))
+        scr = str(s.get("scramble", "")).replace("\n", " ").strip()
+        comment = str(s.get("comment", "")).strip()
+        ts = int(s.get("unix_ts", time.time()))
+        sess.append([[pen, ms], scr, comment, ts])
+    payload = {
+        "session1": sess,
+        "properties": {"exportedBy": f"RubiksCubeTool v{APP_VERSION}"},
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
 
 

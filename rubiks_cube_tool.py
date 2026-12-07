@@ -1,14 +1,15 @@
-# rubiks_cube_tool_v82.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v8.2 — Modular PySide6 + OpenGL)
+# rubiks_cube_tool_v90.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.0 — Modular PySide6 + OpenGL)
 #
-# Launch this file with all 7 sibling modules in the same directory:
-#   rubiks_cube_tool_v82.py  (this launcher)
+# Launch this file with all 8 sibling modules in the same directory:
+#   rubiks_cube_tool_v90.py  (this launcher)
 #   cube_data.py
 #   cube_engine.py
 #   cube_io.py
 #   cube_skins.py
 #   cube_renderer.py
 #   cube_dialogs.py
+#   cube_modes.py
 #
 # Dependencies:
 #   Required:  pip install PySide6
@@ -36,7 +37,6 @@ try:
         QFont,
         QFontMetrics,
         QKeySequence,
-        QShortcut,
         QSurfaceFormat,
         QTextCharFormat,
         QTextCursor,
@@ -62,28 +62,34 @@ try:
         QScrollArea,
         QSlider,
         QSplitter,
+        QStackedWidget,
         QTextEdit,
         QVBoxLayout,
         QWidget,
     )
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 8.2.\n"
+        "PySide6 is required to run Version 9.0.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
 from cube_data import (
     APP_DIR,
+    APP_MODES,
     APP_NAME,
     APP_VERSION,
     BUILTIN_SCHEMES,
     DEFAULT_ALG_FONT,
+    DEFAULT_KEYBINDS,
+    DEFAULT_MODE,
     DEFAULT_PROJECTION,
     DEFAULT_THEME,
+    DEFAULT_TPS,
     DEFAULT_VIEW_ELEV,
     DEFAULT_VIEW_YAW,
     FACE_DEFS,
     FACE_ORDER,
+    KEYBIND_DEFS,
     KEY_TO_PLAY_LABEL,
     MAX_ALG_FONT,
     MIN_ALG_FONT,
@@ -93,6 +99,9 @@ from cube_data import (
     PUZZLES,
     SKIN_FACE_ORDER,
     SKIN_MEDIA_EXTS,
+    TPS_STEPS,
+    format_tps_label,
+    nearest_tps_index,
 )
 from cube_engine import (
     NxNCubeState,
@@ -138,6 +147,7 @@ from cube_dialogs import (
     WelcomeDialog,
     set_windows_titlebar_dark,
 )
+from cube_modes import ClickableTokenView, PlaybackStudioPanel, TimerStudioPanel
 
 # ==============================================================================
 # SECTION 7: main (PySide6 Main Application Window & Event Coordinator)
@@ -179,13 +189,17 @@ class RubiksCubeApp(QMainWindow):
         self.puzzle = self.settings.get("puzzle", "3x3x3")
         if self.puzzle not in PUZZLES:
             self.puzzle = "3x3x3"
+        valid_modes = {k for k, _ in APP_MODES}
+        self.app_mode = self.settings.get("app_mode", DEFAULT_MODE)
+        if self.app_mode not in valid_modes:
+            self.app_mode = DEFAULT_MODE
+
         self.orig_front = self.settings.get("orig_front", "F")
         self.orig_top = self.settings.get("orig_top", "U")
         self.show_labels = True
         self.show_letters = True
         self.show_ref_cube = bool(self.settings.get("show_ref_cube", True))
         self.controls_on_left = bool(self.settings.get("controls_on_left", False))
-        self.show_playback = True
 
         self.alg_font_size = int(self.settings.get("alg_font_size", DEFAULT_ALG_FONT))
         self.projection = self.settings.get("projection", DEFAULT_PROJECTION)
@@ -210,16 +224,21 @@ class RubiksCubeApp(QMainWindow):
         self.ref_cube = NxNCubeState(int(self.puzzle[0]))
 
         self.play_source_label = PLAY_SOURCES[0][0]
-        self.play_speed = 1.0
+        self.play_tps = TPS_STEPS[nearest_tps_index(self.settings.get("play_tps", DEFAULT_TPS))]
         self.play_tokens = []
         self.play_frame = ("F", "U")
         self.play_step = 0
         self.play_timestamps = []
+        self._playback_start_scramble_tokens = []
+        self._last_cstimer_solves = []
         self.real_pace = False
         self.loop_playback = bool(self.settings.get("loop_playback", False))
         self.is_playing = False
         self.play_dir = 1
         self.anim_state = None
+        self._active_keybinds = {}
+        self._timer_trigger_key_code = None
+        self._event_filter_installed = False
 
         self.cube_orient_mat = flat_matrix_for("F", "U")
         self.rot_matrix = mat_mul(self.view_base_mat, self.cube_orient_mat)
@@ -268,6 +287,7 @@ class RubiksCubeApp(QMainWindow):
         self._sync_orig_position_combos()
         self._update_outputs()
         self.apply_active_theme()
+        self._set_mode(self.app_mode, save=False)
 
         QTimer.singleShot(60, self._restore_or_default_splitter_sizes)
         QTimer.singleShot(100, self._render_cubes)
@@ -290,6 +310,12 @@ class RubiksCubeApp(QMainWindow):
         self.instant_autoplay_timer.stop()
         self.snap_timer.stop()
         self._loop_timer.stop()
+        if hasattr(self, "timer_studio"):
+            self.timer_studio.cancel_active_timer()
+        app_inst = QApplication.instance()
+        if self._event_filter_installed and app_inst is not None:
+            app_inst.removeEventFilter(self)
+            self._event_filter_installed = False
         self.save_settings()
         self.skins.shutdown()
         self.viewport.cleanup_gl()
@@ -357,6 +383,8 @@ class RubiksCubeApp(QMainWindow):
     def save_settings(self):
         self.settings["settings_version"] = APP_VERSION
         self.settings["puzzle"] = self.puzzle
+        self.settings["app_mode"] = self.app_mode
+        self.settings["play_tps"] = round(float(self.play_tps), 2)
         self.settings["controls_on_left"] = self.controls_on_left
         self.settings["show_ref_cube"] = self.show_ref_cube
         self.settings["alg_font_size"] = self.alg_font_size
@@ -367,7 +395,7 @@ class RubiksCubeApp(QMainWindow):
         self.settings["orig_front"] = self.orig_front
         self.settings["orig_top"] = self.orig_top
         self.settings["loop_playback"] = self.loop_playback
-        if hasattr(self, "main_splitter"):
+        if hasattr(self, "main_splitter") and self.app_mode == "translation":
             sz = self.main_splitter.sizes()
             if len(sz) == 2 and sz[0] > 100 and sz[1] > 100:
                 self.settings["splitter_sizes"] = sz
@@ -801,21 +829,23 @@ class RubiksCubeApp(QMainWindow):
         set_windows_titlebar_dark(self, dark_bg)
         self._apply_fixed_fonts()
         self._update_token_display()
+        if hasattr(self, "playback_studio"):
+            self.playback_studio.sync_from_app()
         self._schedule_render()
 
     # --------------------------------------------------------------------------
-    # Menu Bar (File, Puzzle, View, UI Themes, Cube Skin, Help)
+    # Menu Bar (File, Mode, Puzzle, UI Themes, Cube Skin, Help)
     # --------------------------------------------------------------------------
 
     def _build_menu_bar(self):
         mb = self.menuBar()
 
-        # FILE
+        # 1. FILE
         file_menu = mb.addMenu("File")
         file_menu.addAction("Preferences...", self._open_preferences)
         file_menu.addSeparator()
         file_menu.addAction("Load Playback File (csTimer / Alg)...", self._load_playback_file)
-        file_menu.addAction("Save Cube Snapshot (PNG)...", self._save_cube_snapshot)
+        self.act_snapshot = file_menu.addAction("Save Cube Snapshot (PNG)...", self._save_cube_snapshot)
         file_menu.addSeparator()
         file_menu.addAction("Import Algorithms...", self._import_algs_dialog)
         file_menu.addAction("Export Algorithms...", self._export_algs_dialog)
@@ -823,7 +853,22 @@ class RubiksCubeApp(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
 
-        # PUZZLE
+        # 2. MODE
+        mode_menu = mb.addMenu("Mode")
+        self.mode_action_group = QActionGroup(self)
+        self.mode_action_group.setExclusive(True)
+        self.mode_actions = {}
+        for mkey, mlabel in APP_MODES:
+            act = QAction(mlabel, self, checkable=True)
+            act.setChecked(mkey == self.app_mode)
+            act.triggered.connect(lambda _chk=False, mk=mkey: self._set_mode(mk))
+            self.mode_action_group.addAction(act)
+            mode_menu.addAction(act)
+            self.mode_actions[mkey] = act
+        mode_menu.addSeparator()
+        self.act_fullscreen = mode_menu.addAction("Toggle Full Screen", self._toggle_fullscreen)
+
+        # 3. PUZZLE
         puzzle_menu = mb.addMenu("Puzzle")
         self.puzzle_action_group = QActionGroup(self)
         self.puzzle_action_group.setExclusive(True)
@@ -836,56 +881,11 @@ class RubiksCubeApp(QMainWindow):
             puzzle_menu.addAction(act)
             self.puzzle_actions[p] = act
         puzzle_menu.addSeparator()
-        puzzle_menu.addAction("Generate Random Scramble", self._generate_random_scramble)
-        puzzle_menu.addAction("Apply Inverse Setup (Play Solves Cube)", self._apply_inverse_setup)
-        puzzle_menu.addAction("Reset Cube to Solved (R)", self._reset_cube_playback)
+        self.act_scramble = puzzle_menu.addAction("Generate Random Scramble", self._trigger_scramble_action)
+        self.act_setup_case = puzzle_menu.addAction("Apply Inverse Setup (Play Solves Cube)", self._apply_inverse_setup)
+        self.act_reset_cube = puzzle_menu.addAction("Reset Cube to Solved", self._reset_cube_playback)
 
-        # VIEW
-        view_menu = mb.addMenu("View")
-        outputs_sub = view_menu.addMenu("Show Outputs")
-        self.output_vis_actions = {}
-        for key, label in OUTPUT_META:
-            act = QAction(label, self, checkable=True)
-            act.setChecked(self.output_visible[key])
-            act.toggled.connect(lambda checked, k=key: self._on_toggle_output_vis(k, checked))
-            outputs_sub.addAction(act)
-            self.output_vis_actions[key] = act
-        outputs_sub.addSeparator()
-        outputs_sub.addAction("Show All Outputs", self._show_all_outputs)
-
-        view_menu.addAction("Cube View...", self._open_cube_view_dialog)
-
-        self.act_show_ref = QAction("Show Original Position Cube", self, checkable=True)
-        self.act_show_ref.setChecked(self.show_ref_cube)
-        self.act_show_ref.toggled.connect(self._on_toggle_ref_cube)
-        view_menu.addAction(self.act_show_ref)
-
-        self.act_ctrl_left = QAction("Controls on Left Side", self, checkable=True)
-        self.act_ctrl_left.setChecked(self.controls_on_left)
-        self.act_ctrl_left.toggled.connect(self._on_toggle_controls_left)
-        view_menu.addAction(self.act_ctrl_left)
-
-        view_menu.addSeparator()
-        view_menu.addAction("Toggle Full Screen (F11)", self._toggle_fullscreen)
-        view_menu.addAction("Reset View (Match Original Position)", self._reset_view_only)
-        view_menu.addSeparator()
-
-        self.act_show_labels = QAction("FRONT / TOP Labels", self, checkable=True)
-        self.act_show_labels.setChecked(self.show_labels)
-        self.act_show_labels.toggled.connect(self._on_toggle_labels)
-        view_menu.addAction(self.act_show_labels)
-
-        self.act_show_letters = QAction("Center Letters", self, checkable=True)
-        self.act_show_letters.setChecked(self.show_letters)
-        self.act_show_letters.toggled.connect(self._on_toggle_letters)
-        view_menu.addAction(self.act_show_letters)
-
-        self.act_show_playback = QAction("Show Playback Controls", self, checkable=True)
-        self.act_show_playback.setChecked(self.show_playback)
-        self.act_show_playback.toggled.connect(self._on_toggle_playback_panel)
-        view_menu.addAction(self.act_show_playback)
-
-        # UI THEMES (Reset to Default first -> Classic Dark, then all 15 themes)
+        # 4. UI THEMES (Reset to Default first -> Classic Dark, then all 15 themes)
         self.themes_menu = mb.addMenu("UI Themes")
         self.themes_menu.addAction("Reset to Default", self.reset_default_theme)
         self.themes_menu.addSeparator()
@@ -900,7 +900,7 @@ class RubiksCubeApp(QMainWindow):
             self.themes_menu.addAction(act)
             self.theme_actions[name] = act
 
-        # CUBE SKIN (Select Cube Skin... first, then all skin actions)
+        # 5. CUBE SKIN (Select Cube Skin... first, then all skin actions)
         self.cube_skin_menu = mb.addMenu("Cube Skin")
         self.cube_skin_menu.aboutToShow.connect(self._update_cube_skin_menu_state)
         self.cube_skin_menu.addAction("Select Cube Skin...", self._open_skins)
@@ -909,7 +909,7 @@ class RubiksCubeApp(QMainWindow):
         self.act_pause_skins = self.cube_skin_menu.addAction("Pause Animated Skins", self.toggle_skins_paused)
         self.cube_skin_menu.addAction("Clear All Skins", self.clear_all_skins)
 
-        # HELP (All Help + About only)
+        # 6. HELP (All Help + About only)
         help_menu = mb.addMenu("Help")
         help_menu.addAction("All Help", self._open_all_help)
         help_menu.addAction("About...", lambda: AboutDialog(self, self.get_active_scheme()).exec())
@@ -991,7 +991,7 @@ class RubiksCubeApp(QMainWindow):
         src_row.addWidget(self.chk_loop_playback)
 
         self.chk_real_pace = QCheckBox("Real Pace")
-        self.chk_real_pace.toggled.connect(lambda checked: setattr(self, "real_pace", checked))
+        self.chk_real_pace.toggled.connect(self._on_toggle_real_pace)
         src_row.addWidget(self.chk_real_pace)
         src_row.addStretch()
 
@@ -1000,10 +1000,10 @@ class RubiksCubeApp(QMainWindow):
         src_row.addWidget(self.step_status_lbl)
         pb_lay.addLayout(src_row)
 
-        self.token_text = QTextEdit()
-        self.token_text.setReadOnly(True)
+        self.token_text = ClickableTokenView()
         self.token_text.setFixedHeight(56)
         self.token_text.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+        self.token_text.token_clicked.connect(self._seek_playback_step)
         pb_lay.addWidget(self.token_text)
 
         ctrl_row = QHBoxLayout()
@@ -1023,22 +1023,27 @@ class RubiksCubeApp(QMainWindow):
         ctrl_row.addSpacing(8)
         ctrl_row.addWidget(QLabel("Speed:"))
         self.speed_slider = QSlider(Qt.Orientation.Horizontal)
-        self.speed_slider.setRange(2, 40)
-        self.speed_slider.setValue(10)
-        self.speed_slider.setFixedWidth(86)
+        self.speed_slider.setRange(0, len(TPS_STEPS) - 1)
+        self.speed_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.speed_slider.setTickInterval(2)
+        self.speed_slider.setMinimumWidth(210)
+        self.speed_slider.setMaximumWidth(300)
+        self.speed_slider.setValue(nearest_tps_index(self.play_tps))
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
-        ctrl_row.addWidget(self.speed_slider)
+        ctrl_row.addWidget(self.speed_slider, 1)
 
-        self.speed_lbl = QLabel("1.0x")
-        self.speed_lbl.setFont(QFont("Consolas", 10))
-        self.speed_lbl.setFixedWidth(38)
+        self.speed_lbl = QLabel(format_tps_label(self.play_tps))
+        self.speed_lbl.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
+        self.speed_lbl.setMinimumWidth(72)
         ctrl_row.addWidget(self.speed_lbl)
-        ctrl_row.addStretch()
         pb_lay.addLayout(ctrl_row)
 
         vp_lay.addWidget(self.play_box)
 
-        # --- WORKSPACE PANE (Column 1: Setup | Column 2: Translated Algorithms) ---
+        # --- RIGHT STACKED WORKSPACE (Mode 1: Translation | Mode 2: Playback | Mode 3: Timer) ---
+        self.right_stack = QStackedWidget()
+
+        # MODE 1: WORKSPACE PANE (Column 1: Setup | Column 2: Translated Algorithms)
         self.workspace_pane = QWidget()
         ws_lay = QHBoxLayout(self.workspace_pane)
         ws_lay.setContentsMargins(6, 0, 0, 0)
@@ -1047,7 +1052,7 @@ class RubiksCubeApp(QMainWindow):
         # COLUMN 1: Scrollable Setup & Original Algorithm
         setup_scroll = QScrollArea()
         setup_scroll.setWidgetResizable(True)
-        setup_scroll.setFixedWidth(332)
+        setup_scroll.setFixedWidth(336)
         setup_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         setup_container = QWidget()
         setup_lay = QVBoxLayout(setup_container)
@@ -1056,12 +1061,13 @@ class RubiksCubeApp(QMainWindow):
         setup_scroll.setWidget(setup_container)
         ws_lay.addWidget(setup_scroll)
 
-        # Puzzle Box
-        puz_box = QGroupBox("Puzzle")
+        # Puzzle & Cube View Box
+        puz_box = QGroupBox("Puzzle && View")
         puz_lay = QVBoxLayout(puz_box)
         puz_lay.setSpacing(6)
 
         puz_row = QHBoxLayout()
+        puz_row.setSpacing(4)
         puz_row.addWidget(QLabel("Puzzle:"))
         self.puzzle_combo = QComboBox()
         self.puzzle_combo.addItems(PUZZLES)
@@ -1069,11 +1075,12 @@ class RubiksCubeApp(QMainWindow):
         self.puzzle_combo.currentTextChanged.connect(self._on_puzzle_combo_changed)
         puz_row.addWidget(self.puzzle_combo)
         puz_row.addStretch()
-        btn_scramble = QPushButton("Scramble")
-        btn_scramble.setToolTip("Generate a random scramble for the active puzzle size")
-        btn_scramble.clicked.connect(self._generate_random_scramble)
-        puz_row.addWidget(btn_scramble)
+        btn_cube_view = QPushButton("Cube View...")
+        btn_cube_view.setToolTip("Adjust projection (Perspective / Isometric) and 3D viewing angles")
+        btn_cube_view.clicked.connect(self._open_cube_view_dialog)
+        puz_row.addWidget(btn_cube_view)
         btn_reset_view = QPushButton("Reset View")
+        btn_reset_view.setToolTip("Reset Main Cube rotation to match Original Position")
         btn_reset_view.clicked.connect(self._reset_view_only)
         puz_row.addWidget(btn_reset_view)
         puz_lay.addLayout(puz_row)
@@ -1089,6 +1096,11 @@ class RubiksCubeApp(QMainWindow):
         chk_row.addWidget(self.chk_letters)
         chk_row.addStretch()
         puz_lay.addLayout(chk_row)
+
+        self.chk_ref_cube = QCheckBox("Show Original Position Cube")
+        self.chk_ref_cube.setChecked(self.show_ref_cube)
+        self.chk_ref_cube.toggled.connect(self._on_toggle_ref_cube)
+        puz_lay.addWidget(self.chk_ref_cube)
         setup_lay.addWidget(puz_box)
 
         # Original Position
@@ -1141,7 +1153,7 @@ class RubiksCubeApp(QMainWindow):
         alg_pick_row.setSpacing(4)
         self.alg_menu_btn = QPushButton("Basics ▸ Sexy Move  ▾")
         self.alg_menu_btn.setObjectName("algMenuBtn")
-        self.alg_menu_btn.setToolTip("Open Popup Algorithm Browser (Ctrl+K)")
+        self.alg_menu_btn.setToolTip("Open Popup Algorithm Browser")
         self.alg_menu_btn.clicked.connect(self._open_alg_browser)
         alg_pick_row.addWidget(self.alg_menu_btn, 1)
 
@@ -1158,11 +1170,16 @@ class RubiksCubeApp(QMainWindow):
         self.save_btn = QPushButton("Save Copy to Custom")
         self.save_btn.clicked.connect(self._on_save_or_update_alg)
         self.del_btn = QPushButton("Delete")
-        self.del_btn.setFixedWidth(68)
+        self.del_btn.setFixedWidth(64)
         self.del_btn.clicked.connect(self._on_delete_alg)
         btn_lib_row.addWidget(self.save_btn, 1)
         btn_lib_row.addWidget(self.del_btn)
         alg_lay.addLayout(btn_lib_row)
+
+        btn_rand_scr = QPushButton("Generate Random Scramble")
+        btn_rand_scr.setToolTip("Generate a fresh WCA-style random scramble for the active puzzle")
+        btn_rand_scr.clicked.connect(self._generate_random_scramble)
+        alg_lay.addWidget(btn_rand_scr)
 
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("Name:"))
@@ -1261,6 +1278,13 @@ class RubiksCubeApp(QMainWindow):
         ti_lay.addStretch()
         ws_lay.addWidget(trans_shell, 1)
 
+        # Add all 3 working modes into right_stack
+        self.playback_studio = PlaybackStudioPanel(self)
+        self.timer_studio = TimerStudioPanel(self)
+        self.right_stack.addWidget(self.workspace_pane)   # index 0: Translation Mode
+        self.right_stack.addWidget(self.playback_studio)  # index 1: Playback Mode
+        self.right_stack.addWidget(self.timer_studio)     # index 2: Timer / Stopwatch Mode
+
         self._refresh_output_visibility()
         self._apply_workspace_side(save=False)
 
@@ -1312,30 +1336,67 @@ class RubiksCubeApp(QMainWindow):
         cnt = len(self._computed_tokens[key][0]) if hasattr(self, "_computed_tokens") and key in self._computed_tokens else 0
         self.output_headers[key].setText(f"{'▸' if collapsed else '▾'} {base_lbl}  ({cnt})")
 
-    def _on_toggle_output_vis(self, key, checked):
-        self.output_visible[key] = bool(checked)
-        self._refresh_output_visibility()
-
     def _refresh_output_visibility(self):
         for grp_title, grp_items in OUTPUT_GROUPS:
             any_visible = False
             for key, _ in grp_items:
-                vis = self.output_visible[key]
+                vis = self.output_visible.get(key, True)
                 self.output_cards[key].setVisible(vis)
                 if vis:
                     any_visible = True
             self.group_frames[grp_title].setVisible(any_visible)
-        self.save_settings()
 
-    def _show_all_outputs(self):
-        for key, act in self.output_vis_actions.items():
-            act.blockSignals(True)
-            act.setChecked(True)
-            act.blockSignals(False)
-            self.output_visible[key] = True
-        self._refresh_output_visibility()
+    def _set_mode(self, mode_key, save=True):
+        if mode_key not in ("translation", "playback", "timer"):
+            mode_key = DEFAULT_MODE
+        self._pause_playback(snap_anim=True)
+        if hasattr(self, "timer_studio"):
+            self.timer_studio.cancel_active_timer()
+
+        self.app_mode = mode_key
+        if mode_key in self.mode_actions:
+            self.mode_actions[mode_key].setChecked(True)
+
+        idx_map = {"translation": 0, "playback": 1, "timer": 2}
+        self.right_stack.setCurrentIndex(idx_map[mode_key])
+        self.play_box.setVisible(mode_key == "translation")
+
+        if mode_key == "playback":
+            self.playback_studio.sync_from_app()
+        elif mode_key == "timer":
+            self.timer_studio.sync_from_app()
+            self.timer_studio.ensure_scramble_ready()
+        else:
+            self._update_token_display()
+
+        QTimer.singleShot(25, self._apply_mode_splitter_sizes)
+        self._render_cubes()
+        if save:
+            self.save_settings()
+
+    def _apply_mode_splitter_sizes(self):
+        w = self.main_splitter.width()
+        if w < 600:
+            return
+        if self.app_mode == "translation":
+            sz = self.settings.get("splitter_sizes", [])
+            if len(sz) == 2 and sz[0] > 200 and sz[1] > 200:
+                self.main_splitter.setSizes(sz)
+                return
+            self._apply_default_splitter_sizes()
+            return
+        # Dedicated Playback & Timer modes give the 3D cube a generous viewport share
+        cube_w = max(520, int(w * 0.56))
+        side_w = max(440, w - cube_w)
+        if self.controls_on_left:
+            self.main_splitter.setSizes([side_w, cube_w])
+        else:
+            self.main_splitter.setSizes([cube_w, side_w])
 
     def _restore_or_default_splitter_sizes(self):
+        if self.app_mode != "translation":
+            self._apply_mode_splitter_sizes()
+            return
         sz = getattr(self, "_saved_splitter_sizes", [])
         if len(sz) == 2 and sz[0] > 200 and sz[1] > 200:
             self.main_splitter.setSizes(sz)
@@ -1347,12 +1408,21 @@ class RubiksCubeApp(QMainWindow):
         w = self.main_splitter.width()
         if w < 600:
             return
+        if self.app_mode != "translation":
+            self._apply_mode_splitter_sizes()
+            return
         if self.controls_on_left:
             left_w = max(620, int(w * 0.48))
             self.main_splitter.setSizes([left_w, max(420, w - left_w)])
         else:
             left_w = max(420, min(w - 640, int(w * 0.51)))
             self.main_splitter.setSizes([left_w, max(620, w - left_w)])
+
+    def _reset_workspace_layout(self):
+        self._saved_splitter_sizes = []
+        self.settings["splitter_sizes"] = []
+        self._apply_default_splitter_sizes()
+        self.save_settings()
 
     def _on_toggle_controls_left(self, checked):
         self.controls_on_left = bool(checked)
@@ -1361,54 +1431,58 @@ class RubiksCubeApp(QMainWindow):
     def _apply_workspace_side(self, save=True):
         # Detach without destroying, then re-insert in desired order
         self.viewport_pane.setParent(None)
-        self.workspace_pane.setParent(None)
+        self.right_stack.setParent(None)
         if self.controls_on_left:
-            self.main_splitter.addWidget(self.workspace_pane)
+            self.main_splitter.addWidget(self.right_stack)
             self.main_splitter.addWidget(self.viewport_pane)
             self.main_splitter.setStretchFactor(0, 2)
             self.main_splitter.setStretchFactor(1, 3)
         else:
             self.main_splitter.addWidget(self.viewport_pane)
-            self.main_splitter.addWidget(self.workspace_pane)
+            self.main_splitter.addWidget(self.right_stack)
             self.main_splitter.setStretchFactor(0, 3)
             self.main_splitter.setStretchFactor(1, 2)
         if save:
             self.save_settings()
-        QTimer.singleShot(30, self._apply_default_splitter_sizes)
+        QTimer.singleShot(30, self._apply_mode_splitter_sizes)
         QTimer.singleShot(60, self._schedule_render)
 
     def _on_toggle_ref_cube(self, checked):
         self.show_ref_cube = bool(checked)
+        if hasattr(self, "chk_ref_cube") and self.chk_ref_cube.isChecked() != self.show_ref_cube:
+            self.chk_ref_cube.blockSignals(True)
+            self.chk_ref_cube.setChecked(self.show_ref_cube)
+            self.chk_ref_cube.blockSignals(False)
+        if hasattr(self, "playback_studio") and self.playback_studio.chk_ref.isChecked() != self.show_ref_cube:
+            self.playback_studio.chk_ref.blockSignals(True)
+            self.playback_studio.chk_ref.setChecked(self.show_ref_cube)
+            self.playback_studio.chk_ref.blockSignals(False)
         self.save_settings()
         self._render_cubes()
 
     def _on_toggle_labels(self, checked):
         self.show_labels = bool(checked)
-        if hasattr(self, "chk_labels") and self.chk_labels.isChecked() != checked:
+        if hasattr(self, "chk_labels") and self.chk_labels.isChecked() != self.show_labels:
             self.chk_labels.blockSignals(True)
-            self.chk_labels.setChecked(checked)
+            self.chk_labels.setChecked(self.show_labels)
             self.chk_labels.blockSignals(False)
-        if self.act_show_labels.isChecked() != checked:
-            self.act_show_labels.blockSignals(True)
-            self.act_show_labels.setChecked(checked)
-            self.act_show_labels.blockSignals(False)
+        if hasattr(self, "playback_studio") and self.playback_studio.chk_labels.isChecked() != self.show_labels:
+            self.playback_studio.chk_labels.blockSignals(True)
+            self.playback_studio.chk_labels.setChecked(self.show_labels)
+            self.playback_studio.chk_labels.blockSignals(False)
         self._schedule_render()
 
     def _on_toggle_letters(self, checked):
         self.show_letters = bool(checked)
-        if hasattr(self, "chk_letters") and self.chk_letters.isChecked() != checked:
+        if hasattr(self, "chk_letters") and self.chk_letters.isChecked() != self.show_letters:
             self.chk_letters.blockSignals(True)
-            self.chk_letters.setChecked(checked)
+            self.chk_letters.setChecked(self.show_letters)
             self.chk_letters.blockSignals(False)
-        if self.act_show_letters.isChecked() != checked:
-            self.act_show_letters.blockSignals(True)
-            self.act_show_letters.setChecked(checked)
-            self.act_show_letters.blockSignals(False)
+        if hasattr(self, "playback_studio") and self.playback_studio.chk_letters.isChecked() != self.show_letters:
+            self.playback_studio.chk_letters.blockSignals(True)
+            self.playback_studio.chk_letters.setChecked(self.show_letters)
+            self.playback_studio.chk_letters.blockSignals(False)
         self._schedule_render()
-
-    def _on_toggle_playback_panel(self, checked):
-        self.show_playback = bool(checked)
-        self.play_box.setVisible(self.show_playback)
 
     def _set_status_text(self, msg):
         self.status_lbl.setText(msg)
@@ -1418,23 +1492,217 @@ class RubiksCubeApp(QMainWindow):
         self.warn_lbl.setText(msg)
         self.warn_lbl.setVisible(bool(msg.strip()))
 
-    # --- Keyboard Shortcuts ---
+    # --- Custom Keybinds & Event Filter ---
     def _bind_shortcuts(self):
-        for seq, cb in [
-            (Qt.Key.Key_Space, self._shortcut_play_pause),
-            (Qt.Key.Key_Left, self._shortcut_step_back),
-            (Qt.Key.Key_Right, self._shortcut_step_fwd),
-            ("R", self._shortcut_reset),
-            ("Ctrl+K", self._open_alg_browser),
-            ("Ctrl+Z", self._shortcut_undo),
-            ("Ctrl+Y", self._shortcut_redo),
-            ("Ctrl+Shift+Z", self._shortcut_redo),
-            (Qt.Key.Key_F11, self._toggle_fullscreen),
-            (Qt.Key.Key_Escape, self._exit_fullscreen_if_active),
-        ]:
-            sc = QShortcut(QKeySequence(seq), self)
-            sc.setContext(Qt.ShortcutContext.WindowShortcut)
-            sc.activated.connect(cb)
+        app_inst = QApplication.instance()
+        if app_inst is not None and not self._event_filter_installed:
+            app_inst.installEventFilter(self)
+            self._event_filter_installed = True
+        self.apply_keybinds()
+
+    def apply_keybinds(self):
+        raw_kb = self.settings.get("keybinds", {})
+        self._active_keybinds = {}
+        for aid, _lbl, _scope, default_seq in KEYBIND_DEFS:
+            seq = str(raw_kb.get(aid, default_seq) or "").strip()
+            if seq:
+                norm = QKeySequence(seq).toString(QKeySequence.SequenceFormat.PortableText).strip()
+                self._active_keybinds[aid] = norm
+            else:
+                self._active_keybinds[aid] = ""
+
+        # Refresh menu labels with active shortcut hints (display only; eventFilter handles dispatch)
+        def _hint(aid):
+            s = self._active_keybinds.get(aid, "")
+            return f" ({s})" if s else ""
+
+        for mkey, mlabel in APP_MODES:
+            aid = f"mode_{mkey}"
+            if mkey in self.mode_actions:
+                self.mode_actions[mkey].setText(f"{mlabel}{_hint(aid)}")
+        if hasattr(self, "act_fullscreen"):
+            self.act_fullscreen.setText(f"Toggle Full Screen{_hint('fullscreen')}")
+        if hasattr(self, "act_snapshot"):
+            self.act_snapshot.setText(f"Save Cube Snapshot (PNG)...{_hint('snapshot')}")
+        if hasattr(self, "act_scramble"):
+            self.act_scramble.setText(f"Generate Random Scramble{_hint('scramble')}")
+        if hasattr(self, "act_setup_case"):
+            self.act_setup_case.setText(f"Apply Inverse Setup (Play Solves Cube){_hint('setup_case')}")
+        if hasattr(self, "act_reset_cube"):
+            self.act_reset_cube.setText(f"Reset Cube to Solved{_hint('reset_cube')}")
+        if hasattr(self, "alg_menu_btn"):
+            self.alg_menu_btn.setToolTip(f"Open Popup Algorithm Browser{_hint('alg_browser')}")
+        if hasattr(self, "timer_studio"):
+            self.timer_studio.refresh_hint()
+
+    @staticmethod
+    def _event_to_keyseq_str(event):
+        key = event.key()
+        mod_keys = {
+            Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt,
+            Qt.Key.Key_Meta, Qt.Key.Key_AltGr, Qt.Key.Key_unknown,
+        }
+        if key in mod_keys:
+            return ""
+        mods = event.modifiers() & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.ShiftModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        )
+        if mods == Qt.KeyboardModifier.ShiftModifier and key not in (
+            Qt.Key.Key_Space, Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down,
+            Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter,
+        ) and not (Qt.Key.Key_A <= key <= Qt.Key.Key_Z) and not (Qt.Key.Key_F1 <= key <= Qt.Key.Key_F12):
+            mods = Qt.KeyboardModifier.NoModifier
+        return QKeySequence(int(mods.value) | int(key)).toString(QKeySequence.SequenceFormat.PortableText).strip()
+
+    def eventFilter(self, obj, event):
+        etype = event.type()
+        if etype not in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            return super().eventFilter(obj, event)
+
+        # Do not intercept keys while a modal dialog or another top-level window is active
+        if not self.isActiveWindow() or QApplication.activeModalWidget() is not None:
+            return super().eventFilter(obj, event)
+
+        key = event.key()
+        is_repeat = event.isAutoRepeat()
+
+        # Timer Mode: Stop on ANY non-modifier key press when timer is running
+        if self.app_mode == "timer" and self.timer_studio.is_running():
+            if etype == QEvent.Type.KeyPress and not is_repeat and key not in (
+                Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta, Qt.Key.Key_AltGr
+            ):
+                self.timer_studio.stop_if_running()
+                return True
+            return True
+
+        # Timer Mode: Trigger key release (matches tracked key code so hold-to-ready always completes)
+        if etype == QEvent.Type.KeyRelease:
+            if (
+                self.app_mode == "timer"
+                and self._timer_trigger_key_code is not None
+                and key == self._timer_trigger_key_code
+            ):
+                if not is_repeat:
+                    self._timer_trigger_key_code = None
+                    self.timer_studio.handle_trigger_release(False)
+                return True
+            return super().eventFilter(obj, event)
+
+        # KeyPress handling below
+        if key == Qt.Key.Key_Escape:
+            if self.app_mode == "timer" and self.timer_studio.state != "idle":
+                self.timer_studio.cancel_active_timer()
+                self._timer_trigger_key_code = None
+                return True
+            if self.isFullScreen():
+                self._exit_fullscreen_if_active()
+                return True
+            return super().eventFilter(obj, event)
+
+        seq = self._event_to_keyseq_str(event)
+        if not seq:
+            return super().eventFilter(obj, event)
+
+        # Timer trigger key press (hold-to-ready / start inspection)
+        if self.app_mode == "timer":
+            trig_seq = self._active_keybinds.get("timer_trigger", "")
+            if trig_seq and seq == trig_seq and not self._focus_in_text_input():
+                # Avoid hijacking Space if focus is on a button/checkbox unless user already started holding
+                if seq == "Space" and self._focus_in_interactive_control() and self.timer_studio.state == "idle":
+                    self.setFocus()
+                if not is_repeat:
+                    self._timer_trigger_key_code = key
+                    self.timer_studio.handle_trigger_press(False)
+                return True
+
+        # Ignore auto-repeat for discrete shortcut triggers (except stepping & TPS adjustment)
+        active_scopes = {"global", "timer" if self.app_mode == "timer" else "playback"}
+        in_text = self._focus_in_text_input()
+        in_ctrl = self._focus_in_interactive_control()
+        has_ctrl_or_alt = bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier))
+
+        # Check matching action in active scopes
+        matched_aid = None
+        for aid, _lbl, scope, _def in KEYBIND_DEFS:
+            if scope not in active_scopes or aid == "timer_trigger":
+                continue
+            bound = self._active_keybinds.get(aid, "")
+            if bound and bound == seq:
+                matched_aid = aid
+                break
+
+        # Also keep Ctrl+Shift+Z as an alias for redo when redo is default Ctrl+Y
+        if matched_aid is None and seq == "Ctrl+Shift+Z" and not in_text:
+            matched_aid = "redo"
+
+        if not matched_aid:
+            return super().eventFilter(obj, event)
+
+        # Respect text inputs for non-modifier shortcuts and standard undo/redo
+        if in_text:
+            if matched_aid in ("undo", "redo") or not has_ctrl_or_alt:
+                return super().eventFilter(obj, event)
+        if seq == "Space" and in_ctrl and matched_aid in ("play_pause", "play_back"):
+            return super().eventFilter(obj, event)
+        if is_repeat and matched_aid not in ("step_back", "step_fwd", "tps_up", "tps_down"):
+            return True
+
+        self._dispatch_keybind_action(matched_aid)
+        return True
+
+    def _dispatch_keybind_action(self, aid):
+        if aid == "alg_browser":
+            self._open_alg_browser()
+        elif aid == "mode_translation":
+            self._set_mode("translation")
+        elif aid == "mode_playback":
+            self._set_mode("playback")
+        elif aid == "mode_timer":
+            self._set_mode("timer")
+        elif aid == "scramble":
+            self._trigger_scramble_action()
+        elif aid == "snapshot":
+            self._save_cube_snapshot()
+        elif aid == "fullscreen":
+            self._toggle_fullscreen()
+        elif aid == "undo":
+            self._undo_cube_action()
+        elif aid == "redo":
+            self._redo_cube_action()
+        elif aid == "play_pause":
+            self._pause_playback() if self.is_playing else self._play_forward()
+        elif aid == "play_back":
+            self._pause_playback() if self.is_playing else self._play_backward()
+        elif aid == "step_back":
+            self._step_backward()
+        elif aid == "step_fwd":
+            self._step_forward()
+        elif aid == "reset_cube":
+            self._reset_cube_playback()
+        elif aid == "setup_case":
+            self._apply_inverse_setup()
+        elif aid == "tps_up":
+            self._step_tps(+1)
+        elif aid == "tps_down":
+            self._step_tps(-1)
+        elif aid == "timer_next_scramble":
+            if self.app_mode == "timer":
+                self.timer_studio.generate_new_scramble()
+        elif aid == "timer_plus2":
+            if self.app_mode == "timer":
+                self.timer_studio.toggle_last_penalty(2000)
+        elif aid == "timer_dnf":
+            if self.app_mode == "timer":
+                self.timer_studio.toggle_last_penalty(-1)
+
+    def _trigger_scramble_action(self):
+        if self.app_mode == "timer":
+            self.timer_studio.generate_new_scramble()
+        else:
+            self._generate_random_scramble()
 
     @staticmethod
     def _focus_in_text_input():
@@ -1448,30 +1716,6 @@ class RubiksCubeApp(QMainWindow):
             fw,
             (QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QPushButton, QCheckBox, QRadioButton, QSlider),
         )
-
-    def _shortcut_play_pause(self):
-        if not self._focus_in_interactive_control():
-            self._pause_playback() if self.is_playing else self._play_forward()
-
-    def _shortcut_step_back(self):
-        if not self._focus_in_text_input():
-            self._step_backward()
-
-    def _shortcut_step_fwd(self):
-        if not self._focus_in_text_input():
-            self._step_forward()
-
-    def _shortcut_reset(self):
-        if not self._focus_in_text_input():
-            self._reset_cube_playback()
-
-    def _shortcut_undo(self):
-        if not self._focus_in_text_input():
-            self._undo_cube_action()
-
-    def _shortcut_redo(self):
-        if not self._focus_in_text_input():
-            self._redo_cube_action()
 
     def _toggle_fullscreen(self):
         if self.isFullScreen():
@@ -1580,6 +1824,8 @@ class RubiksCubeApp(QMainWindow):
         fk = self._current_alg_favorite_key()
         is_fav = bool(fk and fk in self.favorites)
         self.fav_btn.setText("★" if is_fav else "☆")
+        if hasattr(self, "playback_studio"):
+            self.playback_studio.fav_btn.setText("★" if is_fav else "☆")
 
     def _open_alg_browser(self):
         dlg = AlgorithmBrowserDialog(self, self)
@@ -1617,6 +1863,7 @@ class RubiksCubeApp(QMainWindow):
 
     def _start_add_mode(self, target_cat):
         self.play_timestamps = []
+        self._playback_start_scramble_tokens = []
         self.active_alg_ref = ("add", target_cat)
         self.alg_menu_btn.setText(f"{target_cat} ▸ + New Algorithm  ▾")
         self._update_fav_btn_ui()
@@ -1630,6 +1877,7 @@ class RubiksCubeApp(QMainWindow):
 
     def _select_alg_entry(self, kind, *args):
         self.play_timestamps = []
+        self._playback_start_scramble_tokens = []
         if kind == "custom":
             idx = args[0]
             item = self.custom_algs[idx]
@@ -1929,6 +2177,14 @@ class RubiksCubeApp(QMainWindow):
                         return
                     dlg = CsTimerSolveDialog(self, solves, self)
                     if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result:
+                        self._last_cstimer_solves = solves
+                        sel_idx = next(
+                            (i for i, s in enumerate(solves)
+                             if s.get("session") == dlg.result.get("session") and s.get("num") == dlg.result.get("num")),
+                            0,
+                        )
+                        if hasattr(self, "playback_studio"):
+                            self.playback_studio.set_session_solves(solves, sel_idx)
                         self._load_cstimer_solve_into_playback(dlg.result)
                     return
                 elif isinstance(data, dict) and ("scramble" in data or "moves" in data or "solution" in data):
@@ -1946,6 +2202,7 @@ class RubiksCubeApp(QMainWindow):
                         tmp_items = data
                     if tmp_items and "alg" in tmp_items[0]:
                         self.play_timestamps = []
+                        self._playback_start_scramble_tokens = []
                         self._set_alg_input_text(tmp_items[0]["alg"])
                         self._update_outputs()
                         return
@@ -1960,6 +2217,7 @@ class RubiksCubeApp(QMainWindow):
                     lines = [ln for ln in raw.splitlines() if not ln.strip().startswith("#") and ln.strip() != "---"]
                     raw = "\n".join(lines)
                 self.play_timestamps = []
+                self._playback_start_scramble_tokens = []
                 self._set_alg_input_text(raw)
                 self._update_outputs()
         except Exception as exc:
@@ -1968,33 +2226,46 @@ class RubiksCubeApp(QMainWindow):
     def _load_cstimer_solve_into_playback(self, solve_info):
         self._pause_playback(snap_anim=True)
         self.nxn_cube.reset()
+        self._last_setup_was_inverse = False
 
         scramble_str = solve_info.get("scramble", "")
         solution_str = solve_info.get("solution", "")
         mode = solve_info.get("load_mode", "solve")
+        label_name = (
+            f"csTimer {solve_info.get('session', '')} #{solve_info.get('num', '')} ({solve_info.get('time_str', '')})".strip()
+            if solve_info.get("session")
+            else "Loaded Solve"
+        )
 
         if mode == "solve" and solution_str:
             scr_lines, _ = parse_algorithm_multiline(scramble_str, puzzle=self.puzzle)
             scr_toks = [t for ln in scr_lines for t in ln]
+            self._playback_start_scramble_tokens = list(scr_toks)
             for b, m in scr_toks:
                 axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, "F", "U")
                 self.nxn_cube.apply_move(axis, pred, cw_q)
+            self.name_entry.setText(label_name)
+            self.alg_menu_btn.setText(f"Solve ▸ {label_name}  ▾")
             self._set_alg_input_text(solution_str)
             self._set_play_source_label(PLAY_SOURCES[0][0])
             self.play_step = 0
-            self._update_outputs(reset_cube=False)
             self.play_timestamps = solve_info.get("timestamps", [])
+            self._update_outputs(reset_cube=False)
             self._set_status_text(f"Loaded csTimer solve (scrambled + {len(self.play_tokens)} moves).")
         else:
+            self._playback_start_scramble_tokens = []
+            self.name_entry.setText(f"{label_name} (Scramble)")
+            self.alg_menu_btn.setText(f"Scramble ▸ {label_name}  ▾")
             self._set_alg_input_text(scramble_str)
             self._set_play_source_label(PLAY_SOURCES[0][0])
-            self._update_outputs(reset_cube=True)
             self.play_timestamps = []
+            self._update_outputs(reset_cube=True)
             self._set_status_text("Loaded csTimer scramble into Playback.")
+        self._refresh_speed_ui()
         self._render_cubes()
 
     # --------------------------------------------------------------------------
-    # Puzzle Switching & Inverse Setup
+    # Puzzle Switching, Scramble Preview & Inverse Setup
     # --------------------------------------------------------------------------
 
     def _on_puzzle_combo_changed(self, text):
@@ -2013,14 +2284,49 @@ class RubiksCubeApp(QMainWindow):
         n = int(puzzle_str[0])
         self.nxn_cube.set_size(n)
         self.ref_cube.set_size(n)
+        self._playback_start_scramble_tokens = []
         self._update_outputs(reset_cube=True)
+        if hasattr(self, "playback_studio"):
+            self.playback_studio.sync_from_app()
+        if hasattr(self, "timer_studio"):
+            self.timer_studio.sync_from_app()
+            if self.app_mode == "timer":
+                self.timer_studio.generate_new_scramble()
         self._render_cubes()
         self.save_settings()
+
+    def preview_scramble_on_cube(self, scramble_str):
+        """Apply a scramble string immediately onto the 3D cube (used by Timer Mode preview)."""
+        self._pause_playback(snap_anim=True)
+        self.nxn_cube.reset()
+        scr_lines, _ = parse_algorithm_multiline(scramble_str or "", puzzle=self.puzzle)
+        for ln in scr_lines:
+            for b, m in ln:
+                axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, "F", "U")
+                self.nxn_cube.apply_move(axis, pred, cw_q)
+        self._render_cubes()
+
+    def load_sequence_in_playback_mode(self, title, alg_str):
+        """Load any scramble or sequence into Playback Mode and switch straight to it."""
+        self.play_timestamps = []
+        self._playback_start_scramble_tokens = []
+        self._last_setup_was_inverse = False
+        self.active_alg_ref = ("add", "Custom")
+        self.alg_menu_btn.setText(f"Playback ▸ {title}  ▾")
+        self.name_entry.setText(title)
+        self._set_alg_input_text(alg_str)
+        self.save_btn.setText("Add to Custom")
+        self.del_btn.setEnabled(False)
+        self._update_fav_btn_ui()
+        self._set_play_source_label(PLAY_SOURCES[0][0])
+        self._update_outputs(reset_cube=True)
+        self._set_mode("playback")
 
     def _generate_random_scramble(self):
         self._push_cube_undo()
         scr = generate_random_scramble(self.puzzle)
         self.play_timestamps = []
+        self._playback_start_scramble_tokens = []
         self._last_setup_was_inverse = False
         self.active_alg_ref = ("add", "Custom")
         self.alg_menu_btn.setText(f"Scramble ▸ Random ({self.puzzle})  ▾")
@@ -2038,6 +2344,7 @@ class RubiksCubeApp(QMainWindow):
             self._push_cube_undo()
         self._pause_playback(snap_anim=True)
         self.play_timestamps = []
+        self._playback_start_scramble_tokens = []
         self._last_setup_was_inverse = True
         self.nxn_cube.reset()
         for b, m in reversed(self.play_tokens):
@@ -2201,17 +2508,52 @@ class RubiksCubeApp(QMainWindow):
         self._play_forward()
 
     # --------------------------------------------------------------------------
-    # Playback & Step Animation Engine
+    # Playback & Step Animation Engine (Stepped TPS: 0.25–20.0 TPS)
     # --------------------------------------------------------------------------
 
-    def _on_speed_changed(self, val):
-        self.play_speed = val / 10.0
-        self.speed_lbl.setText(f"{self.play_speed:.1f}x")
+    def _refresh_speed_ui(self):
+        idx = nearest_tps_index(self.play_tps)
+        is_rp = bool(self.real_pace and self.play_timestamps)
+        if hasattr(self, "speed_slider"):
+            self.speed_slider.blockSignals(True)
+            self.speed_slider.setValue(idx)
+            self.speed_slider.setEnabled(not is_rp)
+            self.speed_slider.blockSignals(False)
+        if hasattr(self, "speed_lbl"):
+            self.speed_lbl.setText("Real Pace" if is_rp else format_tps_label(self.play_tps))
+        if hasattr(self, "playback_studio"):
+            self.playback_studio.sync_from_app()
+
+    def set_playback_tps(self, tps_val):
+        idx = nearest_tps_index(tps_val)
+        self.play_tps = TPS_STEPS[idx]
+        self.settings["play_tps"] = self.play_tps
+        self._refresh_speed_ui()
+        self.save_settings()
+
+    def _step_tps(self, delta):
+        idx = nearest_tps_index(self.play_tps)
+        new_idx = max(0, min(len(TPS_STEPS) - 1, idx + delta))
+        if new_idx != idx:
+            self.set_playback_tps(TPS_STEPS[new_idx])
+
+    def _on_speed_changed(self, idx):
+        if 0 <= idx < len(TPS_STEPS):
+            self.set_playback_tps(TPS_STEPS[idx])
+
+    def _on_toggle_real_pace(self, checked):
+        self.real_pace = bool(checked)
+        if hasattr(self, "chk_real_pace") and self.chk_real_pace.isChecked() != self.real_pace:
+            self.chk_real_pace.blockSignals(True)
+            self.chk_real_pace.setChecked(self.real_pace)
+            self.chk_real_pace.blockSignals(False)
+        self._refresh_speed_ui()
 
     def _on_play_source_changed(self, text):
         self.play_source_label = text
         if text != PLAY_SOURCES[0][0]:
             self.play_timestamps = []
+            self._playback_start_scramble_tokens = []
         self._sync_playback_sequence(reset_cube=True)
 
     def _sync_playback_sequence(self, reset_cube=False, refresh_render=True):
@@ -2229,57 +2571,63 @@ class RubiksCubeApp(QMainWindow):
         if refresh_render:
             self._schedule_render()
 
+    def _apply_playback_start_state(self):
+        """Reset cube to step-0 starting state (inverse setup, csTimer scramble, or solved)."""
+        self.nxn_cube.reset()
+        if self._last_setup_was_inverse:
+            for b, m in reversed(self.play_tokens):
+                axis, pred, cw_q, _ = self.nxn_cube.move_spec(
+                    b, invert_modifier(m), self.play_frame[0], self.play_frame[1]
+                )
+                self.nxn_cube.apply_move(axis, pred, cw_q)
+        elif self._playback_start_scramble_tokens:
+            for b, m in self._playback_start_scramble_tokens:
+                axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, "F", "U")
+                self.nxn_cube.apply_move(axis, pred, cw_q)
+
+    def _seek_playback_step(self, target_step):
+        self._pause_playback(snap_anim=True)
+        n = len(self.play_tokens)
+        step = max(0, min(n, int(target_step)))
+        self._apply_playback_start_state()
+        for b, m in self.play_tokens[:step]:
+            axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, self.play_frame[0], self.play_frame[1])
+            self.nxn_cube.apply_move(axis, pred, cw_q)
+        self.play_step = step
+        self._update_token_display()
+        self._render_cubes()
+
     def _update_token_display(self):
         n = len(self.play_tokens)
         self.step_status_lbl.setText(f"Step {self.play_step} / {n}")
-
-        sc = self.get_active_scheme()
-        dark_in = is_color_dark(sc["input_bg"])
-        done_color = QColor("#4ADE80" if dark_in else "#15803D")
-        cur_bg = QColor(sc["accent"])
-        cur_fg = QColor(contrast_fg(sc["accent"]))
-        todo_fg = QColor(sc["input_fg"])
-
-        fmt_done = QTextCharFormat()
-        fmt_done.setForeground(done_color)
-        fmt_cur = QTextCharFormat()
-        fmt_cur.setBackground(cur_bg)
-        fmt_cur.setForeground(cur_fg)
-        fmt_todo = QTextCharFormat()
-        fmt_todo.setForeground(todo_fg)
-
-        self.token_text.clear()
-        cursor = self.token_text.textCursor()
-        if n == 0:
-            cursor.insertText("(no moves)", fmt_todo)
-        else:
-            for idx, (b, m) in enumerate(self.play_tokens):
-                tok = f"{b}{m}"
-                fmt = fmt_done if idx < self.play_step else (fmt_cur if idx == self.play_step else fmt_todo)
-                cursor.insertText(tok, fmt)
-                if idx < n - 1:
-                    cursor.insertText(" ", fmt_todo)
-        self.token_text.moveCursor(QTextCursor.MoveOperation.Start)
+        self.token_text.set_tokens(self.play_tokens, self.play_step, self.get_active_scheme())
+        if hasattr(self, "playback_studio"):
+            self.playback_studio.sync_from_app()
 
     def _on_toggle_loop_playback(self, checked):
         self.loop_playback = bool(checked)
+        if hasattr(self, "chk_loop_playback") and self.chk_loop_playback.isChecked() != self.loop_playback:
+            self.chk_loop_playback.blockSignals(True)
+            self.chk_loop_playback.setChecked(self.loop_playback)
+            self.chk_loop_playback.blockSignals(False)
+        if hasattr(self, "playback_studio") and self.playback_studio.chk_loop.isChecked() != self.loop_playback:
+            self.playback_studio.chk_loop.blockSignals(True)
+            self.playback_studio.chk_loop.setChecked(self.loop_playback)
+            self.playback_studio.chk_loop.blockSignals(False)
         self.save_settings()
 
     def _restart_loop_playback(self):
         if not self.is_playing or not self.loop_playback or not self.play_tokens:
             return
         if self.play_dir == 1:
-            if self._last_setup_was_inverse:
-                self._apply_inverse_setup(record_undo=False)
-            else:
-                self.nxn_cube.reset()
-                self.play_step = 0
-                self._update_token_display()
-                self._render_cubes()
+            self._apply_playback_start_state()
+            self.play_step = 0
+            self._update_token_display()
+            self._render_cubes()
             self.is_playing = True
             self._advance_autoplay()
         else:
-            self.nxn_cube.reset()
+            self._apply_playback_start_state()
             for b, m in self.play_tokens:
                 axis, pred, cw_q, _ = self.nxn_cube.move_spec(b, m, self.play_frame[0], self.play_frame[1])
                 self.nxn_cube.apply_move(axis, pred, cw_q)
@@ -2294,6 +2642,7 @@ class RubiksCubeApp(QMainWindow):
             self._push_cube_undo()
         self._pause_playback(snap_anim=True)
         self._last_setup_was_inverse = False
+        self._playback_start_scramble_tokens = []
         self.nxn_cube.reset()
         self.play_step = 0
         self._update_token_display()
@@ -2327,10 +2676,10 @@ class RubiksCubeApp(QMainWindow):
         if not self.play_tokens:
             return
         if self.play_step >= len(self.play_tokens):
-            if self._last_setup_was_inverse:
-                self._apply_inverse_setup(record_undo=False)
-            else:
-                self._reset_cube_playback(record_undo=False)
+            self._apply_playback_start_state()
+            self.play_step = 0
+            self._update_token_display()
+            self._render_cubes()
         self.is_playing = True
         self.play_dir = 1
         if self.anim_state is None:
@@ -2377,6 +2726,7 @@ class RubiksCubeApp(QMainWindow):
             base, mod, self.play_frame[0], self.play_frame[1]
         )
         anim_mode = self.settings.get("anim_mode", "smooth")
+        eff_tps = max(0.25, float(self.play_tps))
 
         if anim_mode == "instant":
             self.nxn_cube.apply_move(axis, pred, cw_q)
@@ -2384,11 +2734,14 @@ class RubiksCubeApp(QMainWindow):
             self._update_token_display()
             self._render_cubes()
             if self.is_playing:
-                delay_ms = max(40, int(220 / max(0.2, self.play_speed)))
+                if self.real_pace and self.play_timestamps and 0 < idx < len(self.play_timestamps):
+                    delay_ms = max(40, min(1500, int(self.play_timestamps[idx] - self.play_timestamps[idx - 1])))
+                else:
+                    delay_ms = max(25, int(round(1000.0 / eff_tps)))
                 self.instant_autoplay_timer.start(delay_ms)
             return
 
-        duration = 0.34 / max(0.2, self.play_speed)
+        duration = 1.0 / eff_tps
         if self.real_pace and self.play_timestamps and 0 < idx < len(self.play_timestamps):
             dt = max(60, min(1500, self.play_timestamps[idx] - self.play_timestamps[idx - 1]))
             duration = dt / 1000.0
@@ -2440,7 +2793,8 @@ class RubiksCubeApp(QMainWindow):
         self.drag_axis = None
         self.drag_angle = 0.0
         self.is_dragging = True
-        main_cx = self.viewport.main_center_x(width, self.show_ref_cube)
+        eff_ref = self.show_ref_cube and (self.app_mode != "timer")
+        main_cx = self.viewport.main_center_x(width, eff_ref)
         self.drag_side = "left" if x < main_cx else "right"
 
     def _on_mouse_drag(self, x, y):
@@ -2559,6 +2913,7 @@ class RubiksCubeApp(QMainWindow):
             self.view_facing_lbl.setText(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
 
         sc = self.get_active_scheme()
+        eff_ref = self.show_ref_cube and (self.app_mode != "timer")
         self.viewport.set_render_state(
             main_cube=self.nxn_cube,
             ref_cube=self.ref_cube,
@@ -2578,7 +2933,7 @@ class RubiksCubeApp(QMainWindow):
             pip_bg_hex=sc["bg"],
             border_hex=sc["border"],
             pref_backend=self.settings.get("render_backend", "auto"),
-            show_ref_cube=self.show_ref_cube,
+            show_ref_cube=eff_ref,
         )
 
 

@@ -777,8 +777,8 @@ class CubeGLViewport(QOpenGLWidget):
         is_persp = (self.projection == "persp")
         base_factor = (0.30 if not is_persp else 0.275) * ZOOM_MULT
         main_cx = self.main_center_x(w, self.show_ref_cube)
-        main_cy = h * 0.52 if self.show_ref_cube else h * 0.50
-        main_scale = min(w * (0.86 if self.show_ref_cube else 0.94), h * 0.94) * base_factor
+        main_cy = h * 0.48 if self.show_ref_cube else h * 0.48
+        main_scale = min(w * (0.84 if self.show_ref_cube else 0.90), h * 0.82) * base_factor
 
         ref_mat = mat_mul(self.view_base_mat, flat_matrix_for(self.orig_f, self.orig_t))
         pip_box = None

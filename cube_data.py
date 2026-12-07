@@ -1,5 +1,5 @@
-# cube_data.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.2)
-# Section 1: Static Data, Constants, 15 UI Themes, 629+ Verified Algorithms, Help Text.
+# cube_data.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.0)
+# Section 1: Static Data, Constants, 15 UI Themes, 629+ Verified Algorithms, Keybinds, TPS, Help Text.
 # Pure Python — zero Qt imports.
 
 import os
@@ -11,12 +11,73 @@ import re
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "8.2"
+APP_VERSION = "9.0"
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_tool_settings.json")
 
 PUZZLES = ["2x2x2", "3x3x3", "4x4x4", "5x5x5", "6x6x6", "7x7x7"]
+
+APP_MODES = [
+    ("translation", "Translation Mode"),
+    ("playback", "Playback Mode"),
+    ("timer", "Timer / Stopwatch Mode"),
+]
+DEFAULT_MODE = "translation"
+
+TPS_STEPS = [
+    0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+    3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0,
+]
+DEFAULT_TPS = 3.0
+DEFAULT_TPS_INDEX = TPS_STEPS.index(DEFAULT_TPS)
+
+
+def format_tps_label(tps):
+    val = float(tps)
+    return f"{val:.2f} TPS" if val < 1.0 else f"{val:.1f} TPS"
+
+
+def nearest_tps_index(tps):
+    try:
+        val = float(tps)
+    except Exception:
+        return DEFAULT_TPS_INDEX
+    return min(range(len(TPS_STEPS)), key=lambda i: abs(TPS_STEPS[i] - val))
+
+
+KEYBIND_DEFS = [
+    # Global / Mode Switching
+    ("alg_browser",         "Open Algorithm Browser",                "global",   "Ctrl+K"),
+    ("mode_translation",    "Switch to Translation Mode",            "global",   "Ctrl+1"),
+    ("mode_playback",       "Switch to Playback Mode",               "global",   "Ctrl+2"),
+    ("mode_timer",          "Switch to Timer / Stopwatch Mode",      "global",   "Ctrl+3"),
+    ("scramble",            "Generate Random Scramble",              "global",   "Ctrl+Shift+S"),
+    ("snapshot",            "Save Cube Snapshot (PNG)",              "global",   "F12"),
+    ("fullscreen",          "Toggle Borderless Full Screen",         "global",   "F11"),
+    ("undo",                "Undo Cube Action",                      "global",   "Ctrl+Z"),
+    ("redo",                "Redo Cube Action",                      "global",   "Ctrl+Y"),
+    # Playback (Translation & Playback Modes)
+    ("play_pause",          "Play Forward / Pause",                  "playback", "Space"),
+    ("play_back",           "Play Backward / Pause",                 "playback", "Shift+Space"),
+    ("step_back",           "Step Backward One Move",                "playback", "Left"),
+    ("step_fwd",            "Step Forward One Move",                 "playback", "Right"),
+    ("reset_cube",          "Reset Cube to Solved",                  "playback", "R"),
+    ("setup_case",          "Setup Case (Apply Inverse)",            "playback", "I"),
+    ("tps_up",              "Increase Playback Speed (TPS)",         "playback", "]"),
+    ("tps_down",            "Decrease Playback Speed (TPS)",         "playback", "["),
+    # Timer / Stopwatch Mode
+    ("timer_trigger",       "Start / Stop Timer (Hold to Ready)",    "timer",    "Space"),
+    ("timer_next_scramble", "Next Random Scramble (Timer Mode)",     "timer",    "N"),
+    ("timer_plus2",         "Toggle +2 Penalty on Last Solve",       "timer",    "2"),
+    ("timer_dnf",           "Toggle DNF on Last Solve",              "timer",    "D"),
+]
+DEFAULT_KEYBINDS = {aid: seq for aid, _lbl, _scope, seq in KEYBIND_DEFS}
+KEYBIND_SCOPE_LABELS = {
+    "global": "Global & Mode Switching",
+    "playback": "Playback (Translation & Playback Modes)",
+    "timer": "Timer / Stopwatch Mode",
+}
 
 DEFAULT_VIEW_ELEV = 20.0
 DEFAULT_VIEW_YAW = -30.0
@@ -780,17 +841,22 @@ OUTPUT_GROUPS = [
 OUTPUT_META = [item for _, items in OUTPUT_GROUPS for item in items]
 
 HELP_CONTROLS = """
+THREE WORKING MODES (Mode Menu)
+• Translation Mode: Full 3-column workspace with live Re-oriented, Swapped L/R, and True Undo / Inverse algorithm translations as you rotate the 3D cube.
+• Playback Mode: Dedicated solve & algorithm player—hides the Translated Algorithms column so the 3D cube and fine playback studio (timeline scrubber, clickable moves, TPS presets, csTimer solve picker) take center stage.
+• Timer / Stopwatch Mode: WCA-style speedcubing timer with hold-to-ready start, optional 15s inspection, live 3D scramble preview cube, custom scramble loading, session history (+2 / DNF), and Best / Mean / Ao5 / Ao12 stats.
+
 MAIN CUBE MOUSE ROTATION (1-Axis Lock + Snap on Release)
 Each left-click drag on the Main Cube locks onto a single axis (X, Y, or Z), turns continuously while held, and smoothly finishes to the nearest 90° face when released:
 • Drag Left / Right across the cube -> Rotates around Y-axis (horizontal spin).
 • Drag Up / Down on the LEFT half -> Rotates around X-axis (tilt forward / back).
 • Drag Up / Down on the RIGHT half -> Rotates around Z-axis (clockwise / counter-clockwise roll).
 
-VIEW & WORKSPACE LAYOUT
-• Drag the vertical divider between the 3D Viewport and the side panels to resize your workspace (saved automatically between sessions).
-• View -> Show Original Position Cube toggles the corner picture-in-picture reference cube.
-• View -> Cube View... adjusts Projection (True Perspective / Isometric) and viewing angles.
-• View -> Controls on Left Side flips the 3D Viewport and Side Panel layout.
+VIEW & WORKSPACE CONTROLS (Puzzle Card)
+• Cube View... opens live-preview Projection (True Perspective / Isometric), Elevation/Yaw angles, and Reset Workspace Layout.
+• Show Original Position Cube toggles the corner picture-in-picture reference cube.
+• FRONT / TOP Labels and Center Letters toggle viewport overlays directly in the workspace card.
+• Drag the vertical divider between the 3D Viewport and the side panels to resize your workspace (saved automatically).
 • Use A- / A+ in the Translated Algorithms header to resize algorithm text (15pt default, 9pt–21pt range).
 """
 
@@ -810,7 +876,7 @@ HELP_TRANSLATION = """
 ORIGINAL POSITION vs TRANSLATED POSITION
 • Original Position (shown in the top-right corner inset cube) defines the starting orientation for your Original Algorithm. Changing it updates the inset cube and recalculates translations—it does not rotate the Main Cube.
 • Rotating the Main Cube selects the Translated Position (for example, turning the cube upside down or rotating to any of the 24 orientations). As Current View updates during rotation, Translated Position and Translated Algorithms update live.
-• Dedicated Translated Algorithms Column:
+• Dedicated Translated Algorithms Column (in Translation Mode):
   - Translated Position (Current View):
     1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.
     2. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.
@@ -824,18 +890,22 @@ ORIGINAL POSITION vs TRANSLATED POSITION
 HELP_OUTPUTS = HELP_TRANSLATION  # Compatibility alias
 
 HELP_LIBRARY_PLAYBACK = """
-LIBRARY & PLAYBACK FILES
+LIBRARY & 5-FIELD SEARCH
 • Built-in Basics, OLL (with 2-Look OLL listed first), PLL (5 sets), Roux (2-Look CMLL, LSE Essentials, and 5 Full CMLL sets), and ZZ (OCLL + EPLL, ZBLL Starter, and 5 Full COLL sets) are locked references. Click 'Save Copy to Custom' to save variations.
-• Click the Original Algorithm selector (or press Ctrl+K) to open the searchable Popup Algorithm Browser with 5 simultaneous filters (Case/Name, Category, Cuber Set, Moves, and Algorithm) plus ★ Favorites.
-• File -> Preferences sets your Saved Alg folder, library format (.json, .txt, .csv, .md), startup Welcome popup toggle, and animation/performance settings.
-• File -> Load Playback File supports simple JSON/TXT/CSV/MD move files and csTimer JSON exports.
+• Click the Original Algorithm selector (or press Ctrl+K) to open the Popup Algorithm Browser with 5 simultaneous filters (Case/Name, Category, Cuber Set, Moves, and Algorithm) plus ★ Favorites.
+• Generate Random Scramble lives right inside the Original Algorithm card (and inside Playback & Timer Modes), producing clean WCA-style non-redundant scrambles for 2x2x2–7x7x7.
 
-PLAYBACK, SCRAMBLES & SNAPSHOTS
+PLAYBACK SPEED (TPS), TIMELINE & FILES
+• Playback speed is measured directly in Turns Per Second (0.25 TPS to 20.0 TPS, default 3.0 TPS).
+• Playback Mode adds a scrubbable timeline slider, clickable move tokens, 1-click TPS presets, and multi-solve csTimer switching.
+• Real Pace plays timestamped csTimer Bluetooth solves at their actual recorded pace.
 • Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so pressing Play visibly solves the case.
-• Loop Playback: Repeats playback automatically (re-applying Setup Case when active).
-• Scramble (Puzzle -> Generate Random Scramble): Generates a clean non-redundant scramble tailored to the active puzzle size (2x2x2–7x7x7).
-• Drag-and-Drop: Drop .json/.txt/.csv/.md playback files onto the main window to load them directly.
+• File -> Load Playback File (or Drag-and-Drop) supports csTimer JSON exports plus JSON/TXT/CSV/MD move files.
 • File -> Save Cube Snapshot (PNG)... exports a timestamped screenshot of the current 3D cube view.
+
+TIMER / STOPWATCH MODE
+• Hold the Timer key (Space by default) until the display turns green, then release to start; press any key to stop.
+• Optional 15-second WCA Inspection tracks +2 / DNF automatically; use Load / Paste Own Scramble or Random Scramble and export your session to csTimer JSON or CSV.
 """
 
 HELP_SKINS = """
@@ -854,14 +924,29 @@ GPU RENDERING ACCELERATION (Preferences -> Animation & Performance)
 • Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7×7×7 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.
 """
 
-HELP_SHORTCUTS = """
-KEYBOARD SHORTCUTS
-• Ctrl+K: Open the searchable Popup Algorithm Browser (with 5 simultaneous filters & ★ Favorites).
-• Space: Play Forward / Pause (when not typing or focused on a button).
-• Left / Right Arrows: Step Backward / Forward one move (when not typing).
-• R: Reset cube back to Solved state (when not typing).
-• Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z): Undo / Redo manual cube rotations, steps, scrambles, and resets.
-• F11: Toggle borderless full screen (app launches maximized by default).
-• Esc: Exit borderless full screen back to maximized view.
-• Down Arrow / Enter (inside Algorithm Browser): Jump from any search filter into the results table, then press Enter to load the highlighted algorithm.
-"""
+
+def build_shortcuts_help_text(keybinds=None):
+    kb = dict(DEFAULT_KEYBINDS)
+    if isinstance(keybinds, dict):
+        kb.update(keybinds)
+    lines = [
+        "CUSTOMIZABLE KEYBOARD SHORTCUTS (File -> Preferences -> Keybinds)",
+        "Every shortcut below can be reassigned or cleared in File -> Preferences -> Keybinds.",
+        "",
+    ]
+    for scope_key in ("global", "playback", "timer"):
+        lines.append(KEYBIND_SCOPE_LABELS[scope_key].upper())
+        for aid, label, scope, _default_seq in KEYBIND_DEFS:
+            if scope != scope_key:
+                continue
+            seq = kb.get(aid, "").strip() or "(Unbound)"
+            lines.append(f"• {seq}: {label}")
+        lines.append("")
+    lines.append("FIXED DIALOG & SYSTEM KEYS")
+    lines.append("• Esc: Exit borderless full screen back to maximized view (or cancel timer inspection/dialog).")
+    lines.append("• Down Arrow / Enter (inside Algorithm Browser): Jump from any search filter into results and load.")
+    return "\n".join(lines).strip()
+
+
+HELP_SHORTCUTS = build_shortcuts_help_text()
+
