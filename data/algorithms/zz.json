@@ -1,0 +1,1139 @@
+{
+  "ocll": [
+    {
+      "name": "OCLL: Sune",
+      "alg": "R U R' U R U2 R'"
+    },
+    {
+      "name": "OCLL: Anti-Sune",
+      "alg": "R U2 R' U' R U' R'"
+    },
+    {
+      "name": "OCLL: H (Double Sune)",
+      "alg": "R U R' U R U' R' U R U2 R'"
+    },
+    {
+      "name": "OCLL: Pi (Bruno)",
+      "alg": "R U2 R2 U' R2 U' R2 U2 R"
+    },
+    {
+      "name": "OCLL: U (Headlights)",
+      "alg": "R2 D' R U2 R' D R U2 R"
+    },
+    {
+      "name": "OCLL: T (Chameleon)",
+      "alg": "r U R' U' r' F R F'"
+    },
+    {
+      "name": "OCLL: L (Bowtie)",
+      "alg": "F' r U R' U' r' F R"
+    }
+  ],
+  "epll": [
+    {
+      "name": "EPLL: Ua Perm (2-Gen RU)",
+      "alg": "R U' R U R U R U' R' U' R2"
+    },
+    {
+      "name": "EPLL: Ub Perm (2-Gen RU)",
+      "alg": "R2 U R U R' U' R' U' R' U R'"
+    },
+    {
+      "name": "EPLL: H Perm (MU)",
+      "alg": "M2 U M2 U2 M2 U M2"
+    },
+    {
+      "name": "EPLL: Z Perm (MU)",
+      "alg": "M2 U M2 U M' U2 M2 U2 M' U2"
+    }
+  ],
+  "coll_sets": {
+    "Phil Yu (asmallkitten)": [
+      {
+        "group": "H (4)",
+        "algorithms": [
+          {
+            "name": "H1 (Columns)",
+            "alg": "R U2 R' U' R U R' U' R U' R'"
+          },
+          {
+            "name": "H2 (Rows)",
+            "alg": "F R U R' U' R U R' U' R U R' U' F'"
+          },
+          {
+            "name": "H3 (Right Bar / Slash)",
+            "alg": "R U R' U R U L' U R' U' L"
+          },
+          {
+            "name": "H4 (Back Bar / Backslash)",
+            "alg": "F R U' R' U R U2 R' U' R U R' U' F'"
+          }
+        ]
+      },
+      {
+        "group": "Pi (6)",
+        "algorithms": [
+          {
+            "name": "Pi1 (Right Bar)",
+            "alg": "R U2 R2 U' R2 U' R2 U2 R"
+          },
+          {
+            "name": "Pi2 (Backslash)",
+            "alg": "R' U' F' R U R' U' R' F R2 U2 R' U2 R"
+          },
+          {
+            "name": "Pi3 (X-Checker)",
+            "alg": "R U R' U' R' F R2 U R' U' R U R' U' F'"
+          },
+          {
+            "name": "Pi4 (Forward Slash)",
+            "alg": "F U R U' R' U R U' R2 F' R U R U' R'"
+          },
+          {
+            "name": "Pi5 (Columns)",
+            "alg": "R U D' R U R' D R2 U' R' U' R2 U2 R"
+          },
+          {
+            "name": "Pi6 (Left Bar)",
+            "alg": "R U R' U F' R U2 R' U2 R' F R"
+          }
+        ]
+      },
+      {
+        "group": "U (6)",
+        "algorithms": [
+          {
+            "name": "U1 (Forward Slash)",
+            "alg": "R2 D R' U2 R D' R' U2 R'"
+          },
+          {
+            "name": "U2 (Backslash)",
+            "alg": "R2 D' R U2 R' D R U2 R"
+          },
+          {
+            "name": "U3 (Front Row)",
+            "alg": "R2 D' R U R' D R U R U' R' U' R"
+          },
+          {
+            "name": "U4 (Rows)",
+            "alg": "R U R' U R U2 R2 U' R U' R' U2 R"
+          },
+          {
+            "name": "U5 (X-Checker)",
+            "alg": "R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R"
+          },
+          {
+            "name": "U6 (Back Row)",
+            "alg": "F R U' R' U R U R' U R U' R' F'"
+          }
+        ]
+      },
+      {
+        "group": "T (6)",
+        "algorithms": [
+          {
+            "name": "T1 (Left Bar)",
+            "alg": "R U R D R' U' R D' R2"
+          },
+          {
+            "name": "T2 (Right Bar)",
+            "alg": "R' U' R' D' R U R' D R2"
+          },
+          {
+            "name": "T3 (Rows)",
+            "alg": "L U' L' U2 L R U' L' U R'"
+          },
+          {
+            "name": "T4 (Front Row)",
+            "alg": "R' U2 R U R' U R2 U2 R' U' R U' R'"
+          },
+          {
+            "name": "T5 (Back Row)",
+            "alg": "R' U R2 D r' U2 r D' R2 U' R"
+          },
+          {
+            "name": "T6 (Columns)",
+            "alg": "F R U R' U' R U' R' U' R U R' F'"
+          }
+        ]
+      },
+      {
+        "group": "L (6)",
+        "algorithms": [
+          {
+            "name": "L1 (Best / Pure)",
+            "alg": "F R' F' r U R U' r'"
+          },
+          {
+            "name": "L2 (Good)",
+            "alg": "F R U' R' U' R U2 R' U' F'"
+          },
+          {
+            "name": "L3 (Pure Diagonal)",
+            "alg": "R U2 R D R' U2 R D' R2"
+          },
+          {
+            "name": "L4 (Front Comm)",
+            "alg": "R' U2 R' D' R U2 R' D R2"
+          },
+          {
+            "name": "L5 (Back Comm)",
+            "alg": "r U2 R2 F R F' R U2 r'"
+          },
+          {
+            "name": "L6 (Diagonal)",
+            "alg": "R U R' U R U' R' U R U' R' U R U2 R'"
+          }
+        ]
+      },
+      {
+        "group": "Sune (6)",
+        "algorithms": [
+          {
+            "name": "S1 (Left Bar)",
+            "alg": "R U R' U R U2 R'"
+          },
+          {
+            "name": "S2 (X-Checker)",
+            "alg": "R U R' U R2 D R' U2 R D' R2"
+          },
+          {
+            "name": "S3 (Forward Slash)",
+            "alg": "f R' F' R U2 R U2 R' U2 S'"
+          },
+          {
+            "name": "S4 (Columns)",
+            "alg": "R2 D' R U' R' D R U' R U R' U R"
+          },
+          {
+            "name": "S5 (Right Bar)",
+            "alg": "R U' L' U R' U' L"
+          },
+          {
+            "name": "S6 (Backslash)",
+            "alg": "R U R' F' R U R' U R U2 R' F R U' R'"
+          }
+        ]
+      },
+      {
+        "group": "Anti-Sune (6)",
+        "algorithms": [
+          {
+            "name": "AS1 (Right Bar)",
+            "alg": "R' U' R U' R' U2 R"
+          },
+          {
+            "name": "AS2 (Columns)",
+            "alg": "R U2 R' U' F' R U R' U' R' F R2 U' R'"
+          },
+          {
+            "name": "AS3 (Backslash)",
+            "alg": "R2 D R' U R D' R' U R' U' R U' R'"
+          },
+          {
+            "name": "AS4 (X-Checker)",
+            "alg": "R U' R' U2 R U' R' U2 R' D' R U R' D R"
+          },
+          {
+            "name": "AS5 (Forward Slash)",
+            "alg": "L' U R U' L U R'"
+          },
+          {
+            "name": "AS6 (Left Bar)",
+            "alg": "F' r U R' U' r' F R U' R U2 R' U' R U' R'"
+          }
+        ]
+      }
+    ],
+    "Zbigniew Zborowski (Classic)": [
+      {
+        "group": "H (4)",
+        "algorithms": [
+          {
+            "name": "H1 (Columns)",
+            "alg": "R' U' R U' R' U R U' R' U2 R"
+          },
+          {
+            "name": "H2 (Rows)",
+            "alg": "R' F2 R2 U2 R' F2 R U2 R2 F2 R"
+          },
+          {
+            "name": "H3 (Right Bar / Slash)",
+            "alg": "L' U' L U' L' U' R U' L U R'"
+          },
+          {
+            "name": "H4 (Back Bar / Backslash)",
+            "alg": "F R U' R' U R U2 R' U' R U R' U' F'"
+          }
+        ]
+      },
+      {
+        "group": "Pi (6)",
+        "algorithms": [
+          {
+            "name": "Pi1 (Right Bar)",
+            "alg": "R' U2 R2 U R2 U R2 U2 R'"
+          },
+          {
+            "name": "Pi2 (Backslash)",
+            "alg": "F U R U' R' U R U2 R' U' R U R' F'"
+          },
+          {
+            "name": "Pi3 (X-Checker)",
+            "alg": "R U R' U' R' F R2 U R' U' R U R' U' F'"
+          },
+          {
+            "name": "Pi4 (Forward Slash)",
+            "alg": "R' F2 R U2 R U2 R' F2 U' R U' R'"
+          },
+          {
+            "name": "Pi5 (Columns)",
+            "alg": "R U D' R U R' D R2 U' R' U' R2 U2 R"
+          },
+          {
+            "name": "Pi6 (Left Bar)",
+            "alg": "R U' L' U R' U L U L' U L"
+          }
+        ]
+      },
+      {
+        "group": "U (6)",
+        "algorithms": [
+          {
+            "name": "U1 (Forward Slash)",
+            "alg": "L' U' L U' L' U2 L U2 R U' L' U R' U' L"
+          },
+          {
+            "name": "U2 (Backslash)",
+            "alg": "R U R' U R U2 R' U2 L' U R U' L U R'"
+          },
+          {
+            "name": "U3 (Front Row)",
+            "alg": "R' U2 R F U' R' U' R U F'"
+          },
+          {
+            "name": "U4 (Rows)",
+            "alg": "R U R' U' R U' R' U2 R U' R' U2 R U R'"
+          },
+          {
+            "name": "U5 (X-Checker)",
+            "alg": "R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R"
+          },
+          {
+            "name": "U6 (Back Row)",
+            "alg": "F R U' R' U R U R' U R U' R' F'"
+          }
+        ]
+      },
+      {
+        "group": "T (6)",
+        "algorithms": [
+          {
+            "name": "T1 (Left Bar)",
+            "alg": "r U R' U' r' F R F'"
+          },
+          {
+            "name": "T2 (Right Bar)",
+            "alg": "R2 F2 R U2 R U2 R' F2 R U' R' U R"
+          },
+          {
+            "name": "T3 (Rows)",
+            "alg": "R' U R U2 R' L' U R U' L"
+          },
+          {
+            "name": "T4 (Front Row)",
+            "alg": "L' U' L U' L' U2 L R U R' U R U2 R'"
+          },
+          {
+            "name": "T5 (Back Row)",
+            "alg": "R U' R2 D' r U2 r' D R2 U R'"
+          },
+          {
+            "name": "T6 (Columns)",
+            "alg": "F R U R' U' R U' R' U' R U R' F'"
+          }
+        ]
+      },
+      {
+        "group": "L (6)",
+        "algorithms": [
+          {
+            "name": "L1 (Best / Pure)",
+            "alg": "F R' F' r U R U' r'"
+          },
+          {
+            "name": "L2 (Good)",
+            "alg": "R' F R B' R' F' R B"
+          },
+          {
+            "name": "L3 (Pure Diagonal)",
+            "alg": "L' U R U' L U R' U R U R' U R U2 R'"
+          },
+          {
+            "name": "L4 (Front Comm)",
+            "alg": "R' U2 R' D' R U2 R' D R2"
+          },
+          {
+            "name": "L5 (Back Comm)",
+            "alg": "r U2 R2 F R F' R U2 r'"
+          },
+          {
+            "name": "L6 (Diagonal)",
+            "alg": "R' U' R U' R' U R U' R' U R U' R' U2 R"
+          }
+        ]
+      },
+      {
+        "group": "Sune (6)",
+        "algorithms": [
+          {
+            "name": "S1 (Left Bar)",
+            "alg": "L' U2 L U L' U L"
+          },
+          {
+            "name": "S2 (X-Checker)",
+            "alg": "R U R' U R2 D R' U2 R D' R2"
+          },
+          {
+            "name": "S3 (Forward Slash)",
+            "alg": "R2 D' R U2 R' D R U2 R U R U R' U R U2 R'"
+          },
+          {
+            "name": "S4 (Columns)",
+            "alg": "R U R' U R U' R D R' U' R D' R2"
+          },
+          {
+            "name": "S5 (Right Bar)",
+            "alg": "L U' R' U L' U' R"
+          },
+          {
+            "name": "S6 (Backslash)",
+            "alg": "R U R' F' R U R' U R U2 R' F R U' R'"
+          }
+        ]
+      },
+      {
+        "group": "Anti-Sune (6)",
+        "algorithms": [
+          {
+            "name": "AS1 (Right Bar)",
+            "alg": "L' U' L U' L' U2 L"
+          },
+          {
+            "name": "AS2 (Columns)",
+            "alg": "R U2 R' U2 R' F R2 U' R' U' R U R' F'"
+          },
+          {
+            "name": "AS3 (Backslash)",
+            "alg": "R U' L' U R' U' L U R U R' U R U2 R'"
+          },
+          {
+            "name": "AS4 (X-Checker)",
+            "alg": "R U' R' U2 R U' R' U2 R' D' R U R' D R"
+          },
+          {
+            "name": "AS5 (Forward Slash)",
+            "alg": "R' U L U' R U L'"
+          },
+          {
+            "name": "AS6 (Left Bar)",
+            "alg": "F' r U R' U' r' F R U' R U2 R' U' R U' R'"
+          }
+        ]
+      }
+    ],
+    "Conrad Rider": [
+      {
+        "group": "H (4)",
+        "algorithms": [
+          {
+            "name": "H1 (Columns)",
+            "alg": "R U R' U R U' R' U R U2 R'"
+          },
+          {
+            "name": "H2 (Rows)",
+            "alg": "F R U R' U' R U R' U' R U R' U' F'"
+          },
+          {
+            "name": "H3 (Right Bar / Slash)",
+            "alg": "R' F' R U2 R U2 R' F U' R U' R'"
+          },
+          {
+            "name": "H4 (Back Bar / Backslash)",
+            "alg": "F R U' R' U R U2 R' U' R U R' U' F'"
+          }
+        ]
+      },
+      {
+        "group": "Pi (6)",
+        "algorithms": [
+          {
+            "name": "Pi1 (Right Bar)",
+            "alg": "R U2 R' U' R U' R2 U' R U' R' U2 R"
+          },
+          {
+            "name": "Pi2 (Backslash)",
+            "alg": "F U R U' R' U R U2 R' U' R U R' F'"
+          },
+          {
+            "name": "Pi3 (X-Checker)",
+            "alg": "R U2 R' U' R U R' U2 r' F R F' M'"
+          },
+          {
+            "name": "Pi4 (Forward Slash)",
+            "alg": "R' F2 R U2 R U2 R' F2 U' R U' R'"
+          },
+          {
+            "name": "Pi5 (Columns)",
+            "alg": "R' F' U' F U' R U S' R' U R S"
+          },
+          {
+            "name": "Pi6 (Left Bar)",
+            "alg": "L' U R U' L U' R' U' R U' R'"
+          }
+        ]
+      },
+      {
+        "group": "U (6)",
+        "algorithms": [
+          {
+            "name": "U1 (Forward Slash)",
+            "alg": "R2 D R' U2 R D' R' U2 R'"
+          },
+          {
+            "name": "U2 (Backslash)",
+            "alg": "R2 D' R U2 R' D R U2 R"
+          },
+          {
+            "name": "U3 (Front Row)",
+            "alg": "R U' R' U' R U R D R' U R D' R2"
+          },
+          {
+            "name": "U4 (Rows)",
+            "alg": "R' U' R U' R' U2 R2 U R' U R U2 R'"
+          },
+          {
+            "name": "U5 (X-Checker)",
+            "alg": "R' F R U' R' U' R U R' F' R U R' U' R' F R F' R"
+          },
+          {
+            "name": "U6 (Back Row)",
+            "alg": "F R U' R' U R U R' U R U' R' F'"
+          }
+        ]
+      },
+      {
+        "group": "T (6)",
+        "algorithms": [
+          {
+            "name": "T1 (Left Bar)",
+            "alg": "r U R' U' r' F R F'"
+          },
+          {
+            "name": "T2 (Right Bar)",
+            "alg": "F U R U2 R' U R U R' F'"
+          },
+          {
+            "name": "T3 (Rows)",
+            "alg": "R' F R U R' U' R' F' R2 U' R' U2 R"
+          },
+          {
+            "name": "T4 (Front Row)",
+            "alg": "R U R' U R U2 R' L' U' L U' L' U2 L"
+          },
+          {
+            "name": "T5 (Back Row)",
+            "alg": "R' U R2 D r' U2 r D' R2 U' R"
+          },
+          {
+            "name": "T6 (Columns)",
+            "alg": "F R U R' U' R U' R' U' R U R' F'"
+          }
+        ]
+      },
+      {
+        "group": "L (6)",
+        "algorithms": [
+          {
+            "name": "L1 (Best / Pure)",
+            "alg": "F R' F' r U R U' r'"
+          },
+          {
+            "name": "L2 (Good)",
+            "alg": "F' r U R' U' r' F R"
+          },
+          {
+            "name": "L3 (Pure Diagonal)",
+            "alg": "R' F' R U R' U' R' F R2 U' R' U2 R"
+          },
+          {
+            "name": "L4 (Front Comm)",
+            "alg": "R' U2 R' D' R U2 R' D R2"
+          },
+          {
+            "name": "L5 (Back Comm)",
+            "alg": "R' U' R U R' F' R U R' U' R' F R2"
+          },
+          {
+            "name": "L6 (Diagonal)",
+            "alg": "R' U2 R U R' U' R U R' U' R U R' U R"
+          }
+        ]
+      },
+      {
+        "group": "Sune (6)",
+        "algorithms": [
+          {
+            "name": "S1 (Left Bar)",
+            "alg": "R U R' U R U2 R'"
+          },
+          {
+            "name": "S2 (X-Checker)",
+            "alg": "R U R' U R2 D R' U2 R D' R2"
+          },
+          {
+            "name": "S3 (Forward Slash)",
+            "alg": "f R' F' R U2 R U2 R' U2 S'"
+          },
+          {
+            "name": "S4 (Columns)",
+            "alg": "F R' U2 R F' R' F U2 F' R"
+          },
+          {
+            "name": "S5 (Right Bar)",
+            "alg": "R U' L' U R' U' L"
+          },
+          {
+            "name": "S6 (Backslash)",
+            "alg": "R' U R U2 R' U R U2 R D R' U' R D' R'"
+          }
+        ]
+      },
+      {
+        "group": "Anti-Sune (6)",
+        "algorithms": [
+          {
+            "name": "AS1 (Right Bar)",
+            "alg": "R U2 R' U' R U' R'"
+          },
+          {
+            "name": "AS2 (Columns)",
+            "alg": "R U2 R' U2 r' F R F' M'"
+          },
+          {
+            "name": "AS3 (Backslash)",
+            "alg": "F' L U2 L' F L F' U2 F L'"
+          },
+          {
+            "name": "AS4 (X-Checker)",
+            "alg": "R U' R' U2 R U' R' U2 R' D' R U R' D R"
+          },
+          {
+            "name": "AS5 (Forward Slash)",
+            "alg": "L' U R U' L U R'"
+          },
+          {
+            "name": "AS6 (Left Bar)",
+            "alg": "F' r U R' U' r' F R U' R U2 R' U' R U' R'"
+          }
+        ]
+      }
+    ],
+    "Tao Yu": [
+      {
+        "group": "H (4)",
+        "algorithms": [
+          {
+            "name": "H1 (Columns)",
+            "alg": "R U2 R' U' R U R' U' R U' R'"
+          },
+          {
+            "name": "H2 (Rows)",
+            "alg": "F R U R' U' R U R' U' R U R' U' F'"
+          },
+          {
+            "name": "H3 (Right Bar / Slash)",
+            "alg": "R' F' R U2 R U2 R' F U' R U' R'"
+          },
+          {
+            "name": "H4 (Back Bar / Backslash)",
+            "alg": "F R U' R' U R U2 R' U' R U R' U' F'"
+          }
+        ]
+      },
+      {
+        "group": "Pi (6)",
+        "algorithms": [
+          {
+            "name": "Pi1 (Right Bar)",
+            "alg": "R U2 R2 U' R2 U' R2 U2 R"
+          },
+          {
+            "name": "Pi2 (Backslash)",
+            "alg": "F U R U' R' U R U2 R' U' R U R' F'"
+          },
+          {
+            "name": "Pi3 (X-Checker)",
+            "alg": "R U2 R' U' R U R' U2 r' F R F' M'"
+          },
+          {
+            "name": "Pi4 (Forward Slash)",
+            "alg": "R' F2 R U2 R U2 R' F2 U' R U' R'"
+          },
+          {
+            "name": "Pi5 (Columns)",
+            "alg": "R U D' R U R' D R2 U' R' U' R2 U2 R"
+          },
+          {
+            "name": "Pi6 (Left Bar)",
+            "alg": "L' U R U' L U' R' U' R U' R'"
+          }
+        ]
+      },
+      {
+        "group": "U (6)",
+        "algorithms": [
+          {
+            "name": "U1 (Forward Slash)",
+            "alg": "R2 D R' U2 R D' R' U2 R'"
+          },
+          {
+            "name": "U2 (Backslash)",
+            "alg": "R2 D' R U2 R' D R U2 R"
+          },
+          {
+            "name": "U3 (Front Row)",
+            "alg": "R' U R U R' U' R' D' R U' R' D R2"
+          },
+          {
+            "name": "U4 (Rows)",
+            "alg": "R' U' R U' R' U2 R2 U R' U R U2 R'"
+          },
+          {
+            "name": "U5 (X-Checker)",
+            "alg": "R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R"
+          },
+          {
+            "name": "U6 (Back Row)",
+            "alg": "F R U' R' U R U R' U R U' R' F'"
+          }
+        ]
+      },
+      {
+        "group": "T (6)",
+        "algorithms": [
+          {
+            "name": "T1 (Left Bar)",
+            "alg": "r U R' U' r' F R F'"
+          },
+          {
+            "name": "T2 (Right Bar)",
+            "alg": "R' F' r U R U' r' F"
+          },
+          {
+            "name": "T3 (Rows)",
+            "alg": "R' U R U2 R' L' U R U' L"
+          },
+          {
+            "name": "T4 (Front Row)",
+            "alg": "R U2 R' U' R U' R2 U2 R U R' U R"
+          },
+          {
+            "name": "T5 (Back Row)",
+            "alg": "R U' R2 D' r U2 r' D R2 U R'"
+          },
+          {
+            "name": "T6 (Columns)",
+            "alg": "F R U R' U' R U' R' U' R U R' F'"
+          }
+        ]
+      },
+      {
+        "group": "L (6)",
+        "algorithms": [
+          {
+            "name": "L1 (Best / Pure)",
+            "alg": "F R' F' r U R U' r'"
+          },
+          {
+            "name": "L2 (Good)",
+            "alg": "F R U' R' U' R U2 R' U' F'"
+          },
+          {
+            "name": "L3 (Pure Diagonal)",
+            "alg": "R U2 R D R' U2 R D' R2"
+          },
+          {
+            "name": "L4 (Front Comm)",
+            "alg": "R' U2 R' D' R U2 R' D R2"
+          },
+          {
+            "name": "L5 (Back Comm)",
+            "alg": "r U2 R2 F R F' R U2 r'"
+          },
+          {
+            "name": "L6 (Diagonal)",
+            "alg": "R U2 R' U' R U' R' U2 R U R' U R U2 R'"
+          }
+        ]
+      },
+      {
+        "group": "Sune (6)",
+        "algorithms": [
+          {
+            "name": "S1 (Left Bar)",
+            "alg": "R U R' U R U2 R'"
+          },
+          {
+            "name": "S2 (X-Checker)",
+            "alg": "R U R' U R2 D R' U2 R D' R2"
+          },
+          {
+            "name": "S3 (Forward Slash)",
+            "alg": "f R' F' R U2 R U2 R' U2 S'"
+          },
+          {
+            "name": "S4 (Columns)",
+            "alg": "r U R' U' r' F R F' R U R' U R U2 R'"
+          },
+          {
+            "name": "S5 (Right Bar)",
+            "alg": "R U' L' U R' U' L"
+          },
+          {
+            "name": "S6 (Backslash)",
+            "alg": "R' U R U2 R' U R U2 R D R' U' R D' R'"
+          }
+        ]
+      },
+      {
+        "group": "Anti-Sune (6)",
+        "algorithms": [
+          {
+            "name": "AS1 (Right Bar)",
+            "alg": "R U2 R' U' R U' R'"
+          },
+          {
+            "name": "AS2 (Columns)",
+            "alg": "R U2 R' U2 r' F R F' M'"
+          },
+          {
+            "name": "AS3 (Backslash)",
+            "alg": "R' U' R U' R' U R' D' R U R' D R2"
+          },
+          {
+            "name": "AS4 (X-Checker)",
+            "alg": "R U' R' U2 R U' R' U2 R' D' R U R' D R"
+          },
+          {
+            "name": "AS5 (Forward Slash)",
+            "alg": "L' U R U' L U R'"
+          },
+          {
+            "name": "AS6 (Left Bar)",
+            "alg": "F' r U R' U' r' F R U' R U2 R' U' R U' R'"
+          }
+        ]
+      }
+    ],
+    "J Perm / CubeSkills (Feliks Zemdegs)": [
+      {
+        "group": "H (4)",
+        "algorithms": [
+          {
+            "name": "H1 (Columns)",
+            "alg": "R U R' U R U' R' U R U2 R'"
+          },
+          {
+            "name": "H2 (Rows)",
+            "alg": "F R U R' U' R U R' U' R U R' U' F'"
+          },
+          {
+            "name": "H3 (Right Bar / Slash)",
+            "alg": "R U R' U R U L' U R' U' L"
+          },
+          {
+            "name": "H4 (Back Bar / Backslash)",
+            "alg": "F R U' R' U R U2 R' U' R U R' U' F'"
+          }
+        ]
+      },
+      {
+        "group": "Pi (6)",
+        "algorithms": [
+          {
+            "name": "Pi1 (Right Bar)",
+            "alg": "R U2 R2 U' R2 U' R2 U2 R"
+          },
+          {
+            "name": "Pi2 (Backslash)",
+            "alg": "R' U' F' R U R' U' R' F R2 U2 R' U2 R"
+          },
+          {
+            "name": "Pi3 (X-Checker)",
+            "alg": "R U R' U' R' F R2 U R' U' R U R' U' F'"
+          },
+          {
+            "name": "Pi4 (Forward Slash)",
+            "alg": "F U R U' R' U R U' R2 F' R U R U' R'"
+          },
+          {
+            "name": "Pi5 (Columns)",
+            "alg": "R U D' R U R' D R2 U' R' U' R2 U2 R"
+          },
+          {
+            "name": "Pi6 (Left Bar)",
+            "alg": "L' U R U' L U' R' U' R U' R'"
+          }
+        ]
+      },
+      {
+        "group": "U (6)",
+        "algorithms": [
+          {
+            "name": "U1 (Forward Slash)",
+            "alg": "R2 D R' U2 R D' R' U2 R'"
+          },
+          {
+            "name": "U2 (Backslash)",
+            "alg": "R2 D' R U2 R' D R U2 R"
+          },
+          {
+            "name": "U3 (Front Row)",
+            "alg": "R' U2 R F U' R' U' R U F'"
+          },
+          {
+            "name": "U4 (Rows)",
+            "alg": "R U R' U R U2 R2 U' R U' R' U2 R"
+          },
+          {
+            "name": "U5 (X-Checker)",
+            "alg": "R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R"
+          },
+          {
+            "name": "U6 (Back Row)",
+            "alg": "F R U' R' U R U R' U R U' R' F'"
+          }
+        ]
+      },
+      {
+        "group": "T (6)",
+        "algorithms": [
+          {
+            "name": "T1 (Left Bar)",
+            "alg": "r U R' U' r' F R F'"
+          },
+          {
+            "name": "T2 (Right Bar)",
+            "alg": "R' F' r U R U' r' F"
+          },
+          {
+            "name": "T3 (Rows)",
+            "alg": "R' U R U2 R' L' U R U' L"
+          },
+          {
+            "name": "T4 (Front Row)",
+            "alg": "R U R' U R U2 R' U' R U2 R' U' R U' R'"
+          },
+          {
+            "name": "T5 (Back Row)",
+            "alg": "R' U R2 D r' U2 r D' R2 U' R"
+          },
+          {
+            "name": "T6 (Columns)",
+            "alg": "F R U R' U' R U' R' U' R U R' F'"
+          }
+        ]
+      },
+      {
+        "group": "L (6)",
+        "algorithms": [
+          {
+            "name": "L1 (Best / Pure)",
+            "alg": "F R' F' r U R U' r'"
+          },
+          {
+            "name": "L2 (Good)",
+            "alg": "F' r U R' U' r' F R"
+          },
+          {
+            "name": "L3 (Pure Diagonal)",
+            "alg": "R U2 R D R' U2 R D' R2"
+          },
+          {
+            "name": "L4 (Front Comm)",
+            "alg": "R' U2 R' D' R U2 R' D R2"
+          },
+          {
+            "name": "L5 (Back Comm)",
+            "alg": "r U2 R2 F R F' R U2 r'"
+          },
+          {
+            "name": "L6 (Diagonal)",
+            "alg": "R U R' U R U' R' U R U' R' U R U2 R'"
+          }
+        ]
+      },
+      {
+        "group": "Sune (6)",
+        "algorithms": [
+          {
+            "name": "S1 (Left Bar)",
+            "alg": "R U R' U R U2 R'"
+          },
+          {
+            "name": "S2 (X-Checker)",
+            "alg": "R U R' U R2 D R' U2 R D' R2"
+          },
+          {
+            "name": "S3 (Forward Slash)",
+            "alg": "f R' F' R U2 R U2 R' U2 S'"
+          },
+          {
+            "name": "S4 (Columns)",
+            "alg": "R2 D' R U' R' D R U' R U R' U R"
+          },
+          {
+            "name": "S5 (Right Bar)",
+            "alg": "R U' L' U R' U' L"
+          },
+          {
+            "name": "S6 (Backslash)",
+            "alg": "R U R' F' R U R' U R U2 R' F R U' R'"
+          }
+        ]
+      },
+      {
+        "group": "Anti-Sune (6)",
+        "algorithms": [
+          {
+            "name": "AS1 (Right Bar)",
+            "alg": "R U2 R' U' R U' R'"
+          },
+          {
+            "name": "AS2 (Columns)",
+            "alg": "R U2 R' U' F' R U R' U' R' F R2 U' R'"
+          },
+          {
+            "name": "AS3 (Backslash)",
+            "alg": "R2 D R' U R D' R' U R' U' R U' R'"
+          },
+          {
+            "name": "AS4 (X-Checker)",
+            "alg": "R U' R' U2 R U' R' U2 R' D' R U R' D R"
+          },
+          {
+            "name": "AS5 (Forward Slash)",
+            "alg": "L' U R U' L U R'"
+          },
+          {
+            "name": "AS6 (Left Bar)",
+            "alg": "F' r U R' U' r' F R U' R U2 R' U' R U' R'"
+          }
+        ]
+      }
+    ]
+  },
+  "zbll_starter": [
+    {
+      "group": "H-ZBLL (5)",
+      "algorithms": [
+        {
+          "name": "H-ZBLL 1 (2-Gen Double Sune)",
+          "alg": "R U R' U R U' R' U R U2 R'"
+        },
+        {
+          "name": "H-ZBLL 2 (2-Gen Anti-Double Sune)",
+          "alg": "R U2 R' U' R U R' U' R U' R'"
+        },
+        {
+          "name": "H-ZBLL 3 (2-Gen Back Double Sune)",
+          "alg": "R' U' R U' R' U R U' R' U2 R"
+        },
+        {
+          "name": "H-ZBLL 4 (Triple Sexy F-Trigger)",
+          "alg": "F R U R' U' R U R' U' R U R' U' F'"
+        },
+        {
+          "name": "H-ZBLL 5 (RUL Sune-Niklas)",
+          "alg": "R U R' U R U L' U R' U' L"
+        }
+      ]
+    },
+    {
+      "group": "T-ZBLL (5)",
+      "algorithms": [
+        {
+          "name": "T-ZBLL 1 (2-Gen Sune-AntiSune)",
+          "alg": "R U2 R' U' R U' R2 U2 R U R' U R"
+        },
+        {
+          "name": "T-ZBLL 2 (2-Gen Back Sune-AntiSune)",
+          "alg": "R' U2 R U R' U R2 U2 R' U' R U' R'"
+        },
+        {
+          "name": "T-ZBLL 3 (Fat Sledge / Chameleon)",
+          "alg": "r U R' U' r' F R F'"
+        },
+        {
+          "name": "T-ZBLL 4 (RUD Wide-r Commutator)",
+          "alg": "R' U R2 D r' U2 r D' R2 U' R"
+        },
+        {
+          "name": "T-ZBLL 5 (RUL Niklas T)",
+          "alg": "R' U R U2 R' L' U R U' L"
+        }
+      ]
+    },
+    {
+      "group": "U-ZBLL (5)",
+      "algorithms": [
+        {
+          "name": "U-ZBLL 1 (2-Gen Back-Sune Combo)",
+          "alg": "R' U' R U' R' U2 R2 U R' U R U2 R'"
+        },
+        {
+          "name": "U-ZBLL 2 (2-Gen Front-Sune Combo)",
+          "alg": "R U R' U R U2 R2 U' R U' R' U2 R"
+        },
+        {
+          "name": "U-ZBLL 3 (RUD Headlights Front)",
+          "alg": "R2 D R' U2 R D' R' U2 R'"
+        },
+        {
+          "name": "U-ZBLL 4 (RUD Headlights Back)",
+          "alg": "R2 D' R U2 R' D R U2 R"
+        },
+        {
+          "name": "U-ZBLL 5 (RUF Antisune-F)",
+          "alg": "R' U2 R F U' R' U' R U F'"
+        }
+      ]
+    },
+    {
+      "group": "L-ZBLL (5)",
+      "algorithms": [
+        {
+          "name": "L-ZBLL 1 (2-Gen Triple Sune)",
+          "alg": "R U R' U R U' R' U R U' R' U R U2 R'"
+        },
+        {
+          "name": "L-ZBLL 2 (2-Gen Double-U L-Combo)",
+          "alg": "R U2 R' U' R U' R' U2 R U R' U R U2 R'"
+        },
+        {
+          "name": "L-ZBLL 3 (Inverse Fat Sledge)",
+          "alg": "F' r U R' U' r' F R"
+        },
+        {
+          "name": "L-ZBLL 4 (RUD Bowtie Front)",
+          "alg": "R U2 R D R' U2 R D' R2"
+        },
+        {
+          "name": "L-ZBLL 5 (RUD Bowtie Back)",
+          "alg": "R' U2 R' D' R U2 R' D R2"
+        }
+      ]
+    }
+  ]
+}

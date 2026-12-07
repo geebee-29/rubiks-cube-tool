@@ -1,0 +1,42 @@
+[
+  {
+    "name": "2-Look: Line (OLL 45)",
+    "alg": "F R U R' U' F'"
+  },
+  {
+    "name": "2-Look: Corner / L-Shape (OLL 44)",
+    "alg": "f R U R' U' f'"
+  },
+  {
+    "name": "2-Look: Dot (Line + Corner)",
+    "alg": "F R U R' U' F'\nf R U R' U' f'"
+  },
+  {
+    "name": "OLL 27 — Sune",
+    "alg": "R U R' U R U2 R'"
+  },
+  {
+    "name": "OLL 26 — Anti-Sune",
+    "alg": "R U2 R' U' R U' R'"
+  },
+  {
+    "name": "OLL 21 — H (Double Sune)",
+    "alg": "R U2 R' U' R U R' U' R U' R'"
+  },
+  {
+    "name": "OLL 22 — Pi (Bruno)",
+    "alg": "R U2 R2 U' R2 U' R2 U2 R"
+  },
+  {
+    "name": "OLL 25 — L (Bowtie)",
+    "alg": "F' r U R' U' r' F R"
+  },
+  {
+    "name": "OLL 24 — T (Chameleon)",
+    "alg": "r U R' U' r' F R F'"
+  },
+  {
+    "name": "OLL 23 — U (Headlights)",
+    "alg": "R2 D R' U2 R D' R' U2 R'"
+  }
+]

@@ -1,5 +1,5 @@
-# cube_modes.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.0)
-# Section 6b: Dedicated Playback Studio Panel (Mode 2) & WCA Timer / Stopwatch Mode Panel (Mode 3).
+# cube_modes.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.1)
+# Section 6b: Dedicated Playback Studio Panel (Mode 2) & WCA Timer Stage + Control Panel (Mode 3).
 
 import datetime
 import json
@@ -7,7 +7,7 @@ import os
 import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QTextEdit,
     QTreeWidget,
@@ -49,6 +50,7 @@ from cube_io import (
     generate_random_scramble,
     is_color_dark,
 )
+from cube_renderer import CubeNet2DWidget, MiniCube3DWidget
 
 
 class ClickableTokenView(QTextEdit):
@@ -408,14 +410,159 @@ class PlaybackStudioPanel(QWidget):
             self._syncing_slider = False
 
 
-class TimerStudioPanel(QWidget):
-    """Mode 3 right-hand workspace: WCA Speedcubing Timer, Scramble Loader, Live Stats & Session History."""
+class AutoFitTimerLabel(QLabel):
+    """Huge centered monospace timer readout that auto-scales to fill the main stage cleanly."""
 
-    HOLD_READY_SEC = 0.30
+    def __init__(self, text="0.00", parent=None):
+        super().__init__(text, parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setMinimumHeight(130)
+        self._last_pt = 96
+        self.setFont(QFont("Consolas", self._last_pt, QFont.Weight.Bold))
+
+    def setText(self, text):
+        prev_len = len(self.text())
+        super().setText(text)
+        if len(text) != prev_len:
+            self._refit_font()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._refit_font()
+
+    def _refit_font(self):
+        w = max(120, self.width() - 24)
+        h = max(90, self.height() - 12)
+        txt = self.text() or "0.00"
+        # Use a stable reference width ("88:88.888" / "88.88") so digits don't jitter while ticking
+        probe = "8" * max(4, len(txt))
+        lo, hi = 42, 220
+        best = lo
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            fm = QFontMetrics(QFont("Consolas", mid, QFont.Weight.Bold))
+            if fm.horizontalAdvance(probe) <= w and fm.height() <= h:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best != self._last_pt:
+            self._last_pt = best
+            self.setFont(QFont("Consolas", best, QFont.Weight.Bold))
+
+
+class TimerStageWidget(QFrame):
+    """Mode 3 main left stage: Scramble Banner + Giant Timer Digits + Hideable 2D Net & Mini 3D Cube."""
 
     def __init__(self, app, parent=None):
         super().__init__(parent)
         self.app = app
+        self.setObjectName("viewportFrame")
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 10, 14, 10)
+        root.setSpacing(8)
+
+        # 1. Top Scramble Readout + Quick Preview Toggles
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(6)
+        self.scramble_banner = QLabel("Generating scramble...")
+        self.scramble_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scramble_banner.setWordWrap(True)
+        self.scramble_banner.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.scramble_banner.setFont(QFont("Consolas", 13, QFont.Weight.Bold))
+        self.scramble_banner.setObjectName("panelLabel")
+        top_bar.addWidget(self.scramble_banner, 1)
+        root.addLayout(top_bar)
+
+        # 2. Giant Centered Timer Readout (Primary Focus)
+        self.time_lbl = AutoFitTimerLabel("0.00")
+        root.addWidget(self.time_lbl, 3)
+
+        self.hint_lbl = QLabel("")
+        self.hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_lbl.setFont(QFont("Segoe UI", 10))
+        self.hint_lbl.setObjectName("panelLabel")
+        root.addWidget(self.hint_lbl)
+
+        # 3. Quick Inline Action Bar (Penalties, Manual Start/Stop, Show/Hide 2D Net & Mini 3D)
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        bar.addStretch()
+
+        self.btn_ok = QPushButton("OK")
+        self.btn_ok.setObjectName("compactBtn")
+        self.btn_plus2 = QPushButton("+2")
+        self.btn_plus2.setObjectName("compactBtn")
+        self.btn_dnf = QPushButton("DNF")
+        self.btn_dnf.setObjectName("compactBtn")
+        self.btn_del_last = QPushButton("Delete Last")
+        self.btn_del_last.setObjectName("compactBtn")
+        self.btn_manual_toggle = QPushButton("Start / Stop")
+        self.btn_manual_toggle.setMinimumWidth(104)
+
+        for b in (self.btn_ok, self.btn_plus2, self.btn_dnf, self.btn_del_last):
+            bar.addWidget(b)
+        bar.addSpacing(8)
+        bar.addWidget(self.btn_manual_toggle)
+        bar.addSpacing(14)
+
+        self.btn_toggle_net = QPushButton("2D Net")
+        self.btn_toggle_net.setObjectName("compactBtn")
+        self.btn_toggle_net.setCheckable(True)
+        self.btn_toggle_net.setToolTip("Show or hide the flattened 6-face 2D cube net")
+        self.btn_toggle_mini = QPushButton("Mini 3D")
+        self.btn_toggle_mini.setObjectName("compactBtn")
+        self.btn_toggle_mini.setCheckable(True)
+        self.btn_toggle_mini.setToolTip("Show or hide the Mini 3D scrambled cube")
+        bar.addWidget(self.btn_toggle_net)
+        bar.addWidget(self.btn_toggle_mini)
+        bar.addStretch()
+        root.addLayout(bar)
+
+        # 4. Bottom Side-by-Side Preview Dock (2D Skinned Net + Mini 3D Scrambled Cube)
+        self.preview_dock = QWidget()
+        self.preview_dock.setMinimumHeight(210)
+        self.preview_dock.setMaximumHeight(290)
+        dock_lay = QHBoxLayout(self.preview_dock)
+        dock_lay.setContentsMargins(0, 4, 0, 0)
+        dock_lay.setSpacing(10)
+
+        self.net_2d = CubeNet2DWidget()
+        self.mini_3d = MiniCube3DWidget()
+        self.mini_3d.mouse_pressed.connect(app._on_left_press)
+        self.mini_3d.mouse_dragged.connect(app._on_mouse_drag)
+        self.mini_3d.mouse_released.connect(app._on_mouse_release)
+
+        dock_lay.addWidget(self.net_2d, 3)
+        dock_lay.addWidget(self.mini_3d, 2)
+        root.addWidget(self.preview_dock, 2)
+
+    def set_preview_visibility(self, show_net, show_mini):
+        show_net = bool(show_net)
+        show_mini = bool(show_mini)
+        self.net_2d.setVisible(show_net)
+        self.mini_3d.setVisible(show_mini)
+        self.preview_dock.setVisible(show_net or show_mini)
+
+        for btn, val in ((self.btn_toggle_net, show_net), (self.btn_toggle_mini, show_mini)):
+            if btn.isChecked() != val:
+                btn.blockSignals(True)
+                btn.setChecked(val)
+                btn.blockSignals(False)
+        QTimer.singleShot(0, self.time_lbl._refit_font)
+
+
+class TimerStudioPanel(QWidget):
+    """Mode 3 right-hand workspace: Scramble Controls, Preview Toggles, Live Stats & Session History."""
+
+    HOLD_READY_SEC = 0.30
+
+    def __init__(self, app, stage=None, parent=None):
+        super().__init__(parent)
+        self.app = app
+        self.stage = stage
 
         # Timer state machine: "idle", "inspecting", "holding", "ready", "running"
         self.state = "idle"
@@ -429,6 +576,8 @@ class TimerStudioPanel(QWidget):
 
         self.current_scramble = ""
         self.solves = list(app.settings.get("timer_solves", []))
+        self.show_net = bool(app.settings.get("timer_show_net", True))
+        self.show_mini_3d = bool(app.settings.get("timer_show_mini_3d", True))
 
         self._tick_timer = QTimer(self)
         self._tick_timer.setInterval(16)
@@ -438,8 +587,8 @@ class TimerStudioPanel(QWidget):
         root.setContentsMargins(6, 0, 0, 0)
         root.setSpacing(8)
 
-        # 1. Puzzle & Cube View Bar
-        pv_box = QGroupBox("Puzzle && Scramble Preview")
+        # 1. Puzzle, Scramble & Timer Options Card
+        pv_box = QGroupBox("Puzzle, Scramble && Timer Options")
         pv_lay = QVBoxLayout(pv_box)
         pv_lay.setSpacing(6)
 
@@ -461,7 +610,7 @@ class TimerStudioPanel(QWidget):
         pv_lay.addLayout(r1)
 
         self.scramble_edit = QPlainTextEdit()
-        self.scramble_edit.setFixedHeight(64)
+        self.scramble_edit.setFixedHeight(68)
         self.scramble_edit.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
         self.scramble_edit.setPlaceholderText("Random scramble appears here—or paste / load your own scramble...")
         pv_lay.addWidget(self.scramble_edit)
@@ -472,12 +621,12 @@ class TimerStudioPanel(QWidget):
         btn_new_scr.clicked.connect(self.generate_new_scramble)
         scr_btns.addWidget(btn_new_scr)
 
-        btn_apply_scr = QPushButton("Apply Own Scramble")
-        btn_apply_scr.setToolTip("Apply the scramble typed/pasted above to the 3D preview cube")
+        btn_apply_scr = QPushButton("Apply Own")
+        btn_apply_scr.setToolTip("Apply the scramble typed/pasted above to the 2D net & mini 3D cube")
         btn_apply_scr.clicked.connect(self.apply_typed_scramble)
         scr_btns.addWidget(btn_apply_scr)
 
-        btn_load_scr = QPushButton("Load Scramble File...")
+        btn_load_scr = QPushButton("Load File...")
         btn_load_scr.clicked.connect(self._load_scramble_file)
         scr_btns.addWidget(btn_load_scr)
 
@@ -486,69 +635,48 @@ class TimerStudioPanel(QWidget):
         btn_play_scr.clicked.connect(self._send_scramble_to_playback)
         scr_btns.addWidget(btn_play_scr)
         pv_lay.addLayout(scr_btns)
-        root.addWidget(pv_box)
 
-        # 2. Digital Stopwatch / Timer Card
-        tm_box = QGroupBox("Speedcubing Timer")
-        tm_lay = QVBoxLayout(tm_box)
-        tm_lay.setSpacing(6)
-
-        self.time_lbl = QLabel("0.00")
-        self.time_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.time_lbl.setFont(QFont("Consolas", 48, QFont.Weight.Bold))
-        self.time_lbl.setMinimumHeight(88)
-        tm_lay.addWidget(self.time_lbl)
-
-        self.hint_lbl = QLabel("")
-        self.hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.hint_lbl.setFont(QFont("Segoe UI", 9))
-        self.hint_lbl.setObjectName("panelLabel")
-        tm_lay.addWidget(self.hint_lbl)
-
-        # Options + Mouse Start/Stop
-        opt_row = QHBoxLayout()
-        opt_row.setSpacing(8)
+        opt_row1 = QHBoxLayout()
+        opt_row1.setSpacing(10)
         self.chk_inspection = QCheckBox("15s Inspection")
         self.chk_inspection.setChecked(bool(app.settings.get("timer_inspection", False)))
         self.chk_inspection.toggled.connect(self._on_opts_changed)
-        opt_row.addWidget(self.chk_inspection)
+        opt_row1.addWidget(self.chk_inspection)
 
         self.chk_auto_scr = QCheckBox("Auto-Next Scramble")
         self.chk_auto_scr.setChecked(bool(app.settings.get("timer_auto_scramble", True)))
         self.chk_auto_scr.toggled.connect(self._on_opts_changed)
-        opt_row.addWidget(self.chk_auto_scr)
+        opt_row1.addWidget(self.chk_auto_scr)
 
         self.chk_ms3 = QCheckBox("0.000 ms")
         self.chk_ms3.setChecked(app.settings.get("timer_decimals", 2) == 3)
         self.chk_ms3.toggled.connect(self._on_opts_changed)
-        opt_row.addWidget(self.chk_ms3)
-        opt_row.addStretch()
+        opt_row1.addWidget(self.chk_ms3)
+        opt_row1.addStretch()
+        pv_lay.addLayout(opt_row1)
 
-        self.btn_manual_toggle = QPushButton("Start / Stop")
-        self.btn_manual_toggle.setMinimumWidth(96)
-        self.btn_manual_toggle.clicked.connect(self._on_manual_toggle)
-        opt_row.addWidget(self.btn_manual_toggle)
-        tm_lay.addLayout(opt_row)
+        opt_row2 = QHBoxLayout()
+        opt_row2.setSpacing(10)
+        self.chk_show_net = QCheckBox("Show 2D Net")
+        self.chk_show_net.setChecked(self.show_net)
+        self.chk_show_net.toggled.connect(self._on_toggle_show_net)
+        opt_row2.addWidget(self.chk_show_net)
 
-        # Last-solve quick penalty bar
-        pen_row = QHBoxLayout()
-        pen_row.setSpacing(5)
-        pen_row.addWidget(QLabel("Last Solve:"))
-        for lbl, cb in [
-            ("OK", lambda: self.set_last_penalty(0)),
-            ("+2", lambda: self.toggle_last_penalty(2000)),
-            ("DNF", lambda: self.toggle_last_penalty(-1)),
-            ("Delete Last", self.delete_last_solve),
-        ]:
-            b = QPushButton(lbl)
-            b.setObjectName("compactBtn")
-            b.clicked.connect(cb)
-            pen_row.addWidget(b)
-        pen_row.addStretch()
-        tm_lay.addLayout(pen_row)
-        root.addWidget(tm_box)
+        self.chk_show_mini = QCheckBox("Show Mini 3D Cube")
+        self.chk_show_mini.setChecked(self.show_mini_3d)
+        self.chk_show_mini.toggled.connect(self._on_toggle_show_mini)
+        opt_row2.addWidget(self.chk_show_mini)
 
-        # 3. Session Stats & Solve History Card
+        self.chk_letters = QCheckBox("Center Letters")
+        self.chk_letters.setChecked(app.show_letters)
+        self.chk_letters.toggled.connect(app._on_toggle_letters)
+        opt_row2.addWidget(self.chk_letters)
+        opt_row2.addStretch()
+        pv_lay.addLayout(opt_row2)
+
+        root.addWidget(pv_box)
+
+        # 2. Session Stats & Solve History Card (Spacious)
         hist_box = QGroupBox("Session Stats && Solve History")
         h_lay = QVBoxLayout(hist_box)
         h_lay.setSpacing(6)
@@ -614,8 +742,46 @@ class TimerStudioPanel(QWidget):
 
         root.addWidget(hist_box, 1)
 
-        self.refresh_hint()
+        if self.stage is not None:
+            self.attach_stage(self.stage)
         self._refresh_history_ui()
+
+    def attach_stage(self, stage):
+        self.stage = stage
+        stage.btn_ok.clicked.connect(lambda: self.set_last_penalty(0))
+        stage.btn_plus2.clicked.connect(lambda: self.toggle_last_penalty(2000))
+        stage.btn_dnf.clicked.connect(lambda: self.toggle_last_penalty(-1))
+        stage.btn_del_last.clicked.connect(self.delete_last_solve)
+        stage.btn_manual_toggle.clicked.connect(self._on_manual_toggle)
+        stage.btn_toggle_net.toggled.connect(self._on_toggle_show_net)
+        stage.btn_toggle_mini.toggled.connect(self._on_toggle_show_mini)
+        stage.set_preview_visibility(self.show_net, self.show_mini_3d)
+        self._update_display_text(format_timer_ms(self._last_ms, self._decimals(), self._last_penalty))
+        self.refresh_hint()
+
+    def _on_toggle_show_net(self, checked):
+        self.show_net = bool(checked)
+        if self.chk_show_net.isChecked() != self.show_net:
+            self.chk_show_net.blockSignals(True)
+            self.chk_show_net.setChecked(self.show_net)
+            self.chk_show_net.blockSignals(False)
+        if self.stage is not None:
+            self.stage.set_preview_visibility(self.show_net, self.show_mini_3d)
+        self.app.settings["timer_show_net"] = self.show_net
+        self.app.save_settings()
+        self.app._render_cubes()
+
+    def _on_toggle_show_mini(self, checked):
+        self.show_mini_3d = bool(checked)
+        if self.chk_show_mini.isChecked() != self.show_mini_3d:
+            self.chk_show_mini.blockSignals(True)
+            self.chk_show_mini.setChecked(self.show_mini_3d)
+            self.chk_show_mini.blockSignals(False)
+        if self.stage is not None:
+            self.stage.set_preview_visibility(self.show_net, self.show_mini_3d)
+        self.app.settings["timer_show_mini_3d"] = self.show_mini_3d
+        self.app.save_settings()
+        self.app._render_cubes()
 
     def _decimals(self):
         return 3 if self.chk_ms3.isChecked() else 2
@@ -630,41 +796,52 @@ class TimerStudioPanel(QWidget):
             self._update_display_text(format_timer_ms(self._last_ms, self._decimals(), self._last_penalty))
 
     def refresh_hint(self):
+        if self.stage is None:
+            return
         kb = self.app.settings.get("keybinds", DEFAULT_KEYBINDS)
         trig = kb.get("timer_trigger", "Space") or "Space"
         if self.state == "running":
-            self.hint_lbl.setText("Running — press ANY key (or Start / Stop) to stop!")
+            self.stage.hint_lbl.setText("Running — press ANY key (or Start / Stop) to stop!")
         elif self.state == "inspecting":
-            self.hint_lbl.setText(f"Inspecting — hold [{trig}] until green, release to start (Esc to cancel)")
+            self.stage.hint_lbl.setText(f"Inspecting — hold [{trig}] until green, release to start (Esc to cancel)")
         elif self.state == "holding":
-            self.hint_lbl.setText(f"Keep holding [{trig}]...")
+            self.stage.hint_lbl.setText(f"Keep holding [{trig}]...")
         elif self.state == "ready":
-            self.hint_lbl.setText(f"READY! Release [{trig}] to start")
+            self.stage.hint_lbl.setText(f"READY! Release [{trig}] to start")
         else:
-            self.hint_lbl.setText(f"Hold [{trig}] until green, release to start — press any key to stop")
+            self.stage.hint_lbl.setText(f"Hold [{trig}] until green, release to start — press any key to stop")
 
     def _set_display_color(self, hex_col=None):
+        if self.stage is None:
+            return
         if hex_col:
-            self.time_lbl.setStyleSheet(f"color: {hex_col};")
+            self.stage.time_lbl.setStyleSheet(f"color: {hex_col};")
         else:
-            self.time_lbl.setStyleSheet("")
+            self.stage.time_lbl.setStyleSheet("")
 
     def _update_display_text(self, txt):
-        self.time_lbl.setText(txt)
+        if self.stage is not None:
+            self.stage.time_lbl.setText(txt)
+
+    def _set_scramble_text(self, scr):
+        self.current_scramble = scr
+        self.scramble_edit.setPlainText(scr)
+        if self.stage is not None:
+            one_line = "  ".join(ln.strip() for ln in scr.splitlines() if ln.strip())
+            self.stage.scramble_banner.setText(one_line or "(No scramble)")
+        self.app.preview_scramble_on_cube(scr)
 
     def ensure_scramble_ready(self):
         if not self.current_scramble.strip():
             self.generate_new_scramble()
         else:
-            self.app.preview_scramble_on_cube(self.current_scramble)
+            self._set_scramble_text(self.current_scramble)
 
     def generate_new_scramble(self):
         if self.state == "running":
             return
         scr = generate_random_scramble(self.app.puzzle)
-        self.current_scramble = scr
-        self.scramble_edit.setPlainText(scr)
-        self.app.preview_scramble_on_cube(scr)
+        self._set_scramble_text(scr)
 
     def apply_typed_scramble(self):
         if self.state == "running":
@@ -672,8 +849,7 @@ class TimerStudioPanel(QWidget):
         scr = self.scramble_edit.toPlainText().strip()
         if not scr:
             return
-        self.current_scramble = scr
-        self.app.preview_scramble_on_cube(scr)
+        self._set_scramble_text(scr)
 
     def _load_scramble_file(self):
         if self.state == "running":
@@ -696,24 +872,17 @@ class TimerStudioPanel(QWidget):
                     if solves:
                         scr = solves[0].get("scramble", "").strip()
                         if scr:
-                            self.current_scramble = scr
-                            self.scramble_edit.setPlainText(scr)
-                            self.app.preview_scramble_on_cube(scr)
+                            self._set_scramble_text(scr)
                             return
                 if isinstance(data, dict) and data.get("scramble"):
                     scr = str(data["scramble"]).strip()
-                    self.current_scramble = scr
-                    self.scramble_edit.setPlainText(scr)
-                    self.app.preview_scramble_on_cube(scr)
+                    self._set_scramble_text(scr)
                     return
             with open(path, "r", encoding="utf-8") as f:
                 raw = f.read().strip()
             lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
             if lines:
-                scr = "\n".join(lines[:4])
-                self.current_scramble = scr
-                self.scramble_edit.setPlainText(scr)
-                self.app.preview_scramble_on_cube(scr)
+                self._set_scramble_text("\n".join(lines[:4]))
         except Exception as exc:
             QMessageBox.critical(self, "Scramble Load Error", f"Could not load scramble:\n{exc}")
 
@@ -799,7 +968,6 @@ class TimerStudioPanel(QWidget):
             self._tick_timer.start()
             self.refresh_hint()
         elif self.state == "holding":
-            # Released too early
             if self.chk_inspection.isChecked() and self._inspect_start > 0:
                 self.state = "inspecting"
                 self._set_display_color("#F59E0B")
@@ -923,9 +1091,7 @@ class TimerStudioPanel(QWidget):
         if isinstance(idx, int) and 0 <= idx < len(self.solves):
             scr = self.solves[idx].get("scramble", "")
             if scr:
-                self.current_scramble = scr
-                self.scramble_edit.setPlainText(scr)
-                self.app.preview_scramble_on_cube(scr)
+                self._set_scramble_text(scr)
 
     def _clear_session(self):
         if not self.solves:
@@ -1004,4 +1170,11 @@ class TimerStudioPanel(QWidget):
             self.puzzle_combo.blockSignals(True)
             self.puzzle_combo.setCurrentText(self.app.puzzle)
             self.puzzle_combo.blockSignals(False)
+        if self.chk_letters.isChecked() != self.app.show_letters:
+            self.chk_letters.blockSignals(True)
+            self.chk_letters.setChecked(self.app.show_letters)
+            self.chk_letters.blockSignals(False)
+        if self.stage is not None:
+            self.stage.set_preview_visibility(self.show_net, self.show_mini_3d)
         self.refresh_hint()
+

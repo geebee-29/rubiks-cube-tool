@@ -1,0 +1,237 @@
+[
+  {
+    "group": "Dot Cases (1–4, 17–20)",
+    "algorithms": [
+      {
+        "name": "OLL 1 — Runway",
+        "alg": "R U2 R2 F R F' U2 R' F R F'"
+      },
+      {
+        "name": "OLL 2 — Zamboni",
+        "alg": "F R U R' U' F' f R U R' U' f'"
+      },
+      {
+        "name": "OLL 3 — Anti-Mouse",
+        "alg": "f R U R' U' f' U' F R U R' U' F'"
+      },
+      {
+        "name": "OLL 4 — Mouse",
+        "alg": "f R U R' U' f' U F R U R' U' F'"
+      },
+      {
+        "name": "OLL 17 — Slash",
+        "alg": "R U R' U R' F R F' U2 R' F R F'"
+      },
+      {
+        "name": "OLL 18 — Crown",
+        "alg": "r U R' U R U2 r2 U' R U' R' U2 r"
+      },
+      {
+        "name": "OLL 19 — Bunny",
+        "alg": "M U R U R' U' M' R' F R F'"
+      },
+      {
+        "name": "OLL 20 — X-Checkers",
+        "alg": "r U R' U' M2 U R U' R' U' M'"
+      }
+    ]
+  },
+  {
+    "group": "T, C & W Shapes",
+    "algorithms": [
+      {
+        "name": "OLL 33 — T Key",
+        "alg": "R U R' U' R' F R F'"
+      },
+      {
+        "name": "OLL 45 — T Suit Up",
+        "alg": "F R U R' U' F'"
+      },
+      {
+        "name": "OLL 34 — C City",
+        "alg": "R U R2 U' R' F R U R U' F'"
+      },
+      {
+        "name": "OLL 46 — C Seesaw",
+        "alg": "R' U' R' F R F' U R"
+      },
+      {
+        "name": "OLL 36 — W Sea Weed",
+        "alg": "L' U' L U' L' U L U L F' L' F"
+      },
+      {
+        "name": "OLL 38 — W Mario",
+        "alg": "R U R' U R U' R' U' R' F R F'"
+      }
+    ]
+  },
+  {
+    "group": "Squares & Lightning",
+    "algorithms": [
+      {
+        "name": "OLL 5 — Lefty Square",
+        "alg": "l' U2 L U L' U l"
+      },
+      {
+        "name": "OLL 6 — Righty Square",
+        "alg": "r U2 R' U' R U' r'"
+      },
+      {
+        "name": "OLL 7 — Wide Sune",
+        "alg": "r U R' U R U2 r'"
+      },
+      {
+        "name": "OLL 8 — Left Wide Sune",
+        "alg": "l' U' L U' L' U2 l"
+      },
+      {
+        "name": "OLL 11 — Downstairs",
+        "alg": "r U R' U R' F R F' R U2 r'"
+      },
+      {
+        "name": "OLL 12 — Upstairs",
+        "alg": "M' R' U' R U' R' U2 R U' M"
+      },
+      {
+        "name": "OLL 39 — Fung",
+        "alg": "L F' L' U' L U F U' L'"
+      },
+      {
+        "name": "OLL 40 — Anti-Fung",
+        "alg": "R' F R U R' U' F' U R"
+      }
+    ]
+  },
+  {
+    "group": "Fish & Knight Shapes",
+    "algorithms": [
+      {
+        "name": "OLL 9 — Kite",
+        "alg": "R U R' U' R' F R2 U R' U' F'"
+      },
+      {
+        "name": "OLL 10 — Anti-Kite",
+        "alg": "R U R' U R' F R F' R U2 R'"
+      },
+      {
+        "name": "OLL 35 — Fish Salad",
+        "alg": "R U2 R2 F R F' R U2 R'"
+      },
+      {
+        "name": "OLL 37 — Mounted Fish",
+        "alg": "F R' F' R U R U' R'"
+      },
+      {
+        "name": "OLL 13 — Gun",
+        "alg": "r U' r' U' r U r' F' U F"
+      },
+      {
+        "name": "OLL 14 — Anti-Gun",
+        "alg": "R' F R U R' F' R F U' F'"
+      },
+      {
+        "name": "OLL 15 — Squeegee",
+        "alg": "r' U' r R' U' R U r' U r"
+      },
+      {
+        "name": "OLL 16 — Anti-Squeegee",
+        "alg": "r U r' R U R' U' r U' r'"
+      }
+    ]
+  },
+  {
+    "group": "P & Awkward Shapes",
+    "algorithms": [
+      {
+        "name": "OLL 31 — Couch",
+        "alg": "R' U' F U R U' R' F' R"
+      },
+      {
+        "name": "OLL 32 — Anti-Couch",
+        "alg": "S R U R' U' R' F R f'"
+      },
+      {
+        "name": "OLL 43 — Anti-P",
+        "alg": "f' L' U' L U f"
+      },
+      {
+        "name": "OLL 44 — P Shape",
+        "alg": "f R U R' U' f'"
+      },
+      {
+        "name": "OLL 29 — Awkward 1",
+        "alg": "M U R U R' U' R' F R F' M'"
+      },
+      {
+        "name": "OLL 30 — Awkward 2",
+        "alg": "F U R U2 R' U' R U2 R' U' F'"
+      },
+      {
+        "name": "OLL 41 — Awkward 3",
+        "alg": "R U R' U R U2 R' F R U R' U' F'"
+      },
+      {
+        "name": "OLL 42 — Awkward 4",
+        "alg": "R' U' R U' R' U2 R F R U R' U' F'"
+      }
+    ]
+  },
+  {
+    "group": "Line & L Shapes",
+    "algorithms": [
+      {
+        "name": "OLL 51 — Bottlecap",
+        "alg": "f R U R' U' R U R' U' f'"
+      },
+      {
+        "name": "OLL 52 — Rice Cooker",
+        "alg": "R' F' U' F U' R U R' U R"
+      },
+      {
+        "name": "OLL 55 — Highway",
+        "alg": "R U2 R2 U' R U' R' U2 F R F'"
+      },
+      {
+        "name": "OLL 56 — Streetlights",
+        "alg": "r' U' r U' R' U R U' R' U R r' U r"
+      },
+      {
+        "name": "OLL 47 — Anti-Breakneck",
+        "alg": "F' L' U' L U L' U' L U F"
+      },
+      {
+        "name": "OLL 48 — Breakneck",
+        "alg": "F R U R' U' R U R' U' F'"
+      },
+      {
+        "name": "OLL 49 — Right Squeezy",
+        "alg": "r U' r2 U r2 U r2 U' r"
+      },
+      {
+        "name": "OLL 50 — Left Squeezy",
+        "alg": "r' U r2 U' r2 U' r2 U r'"
+      },
+      {
+        "name": "OLL 53 — Frying Pan",
+        "alg": "r' U' R U' R' U R U' R' U2 r"
+      },
+      {
+        "name": "OLL 54 — Anti-Frying Pan",
+        "alg": "r U R' U R U' R' U R U2 r'"
+      }
+    ]
+  },
+  {
+    "group": "All Corners Oriented",
+    "algorithms": [
+      {
+        "name": "OLL 28 — Stealth",
+        "alg": "r U R' U' M U R U' R'"
+      },
+      {
+        "name": "OLL 57 — Mummy (H-EO)",
+        "alg": "R U R' U' M' U R U' r'"
+      }
+    ]
+  }
+]

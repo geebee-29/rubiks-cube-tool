@@ -1,4 +1,4 @@
-# cube_io.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.0)
+# cube_io.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.1)
 # Section 3: Settings Persistence, Algorithm Libraries, csTimer Parser, Timer Stats, Scrambles & Colour Helpers.
 # Pure Python — zero Qt imports.
 
@@ -31,6 +31,7 @@ from cube_data import (
     SETTINGS_FILE,
     SKIN_FACE_ORDER,
     TPS_STEPS,
+    get_default_theme_name,
 )
 from cube_engine import parse_algorithm_multiline, vec_dot
 
@@ -157,6 +158,8 @@ def default_settings_dict():
         "timer_inspection": False,
         "timer_auto_scramble": True,
         "timer_decimals": 2,
+        "timer_show_net": True,
+        "timer_show_mini_3d": True,
         "output_visible": {k: True for k, _ in OUTPUT_META},
         "skins": {
             "global_gaps": "gapped",
@@ -188,12 +191,13 @@ def load_settings_file(path=SETTINGS_FILE):
                         d[k].update(loaded[k])
                     else:
                         d[k] = loaded[k]
+            def_theme = get_default_theme_name()
             if "theme" not in loaded:
                 mode = loaded.get("active_mode", "dark")
-                cand = loaded.get("dark_scheme" if mode == "dark" else "light_scheme", DEFAULT_THEME)
-                d["theme"] = cand if cand in BUILTIN_SCHEMES else DEFAULT_THEME
+                cand = loaded.get("dark_scheme" if mode == "dark" else "light_scheme", def_theme)
+                d["theme"] = cand if cand in BUILTIN_SCHEMES else def_theme
             if d.get("theme") not in BUILTIN_SCHEMES:
-                d["theme"] = DEFAULT_THEME
+                d["theme"] = def_theme
             if d.get("projection") not in ("iso", "persp"):
                 d["projection"] = DEFAULT_PROJECTION
             if d.get("render_backend") not in ("auto", "opengl", "qpainter"):
@@ -232,6 +236,8 @@ def load_settings_file(path=SETTINGS_FILE):
             d["timer_inspection"] = bool(d.get("timer_inspection", False))
             d["timer_auto_scramble"] = bool(d.get("timer_auto_scramble", True))
             d["timer_decimals"] = 3 if d.get("timer_decimals") == 3 else 2
+            d["timer_show_net"] = bool(d.get("timer_show_net", True))
+            d["timer_show_mini_3d"] = bool(d.get("timer_show_mini_3d", True))
             if not isinstance(d.get("favorites"), list):
                 d["favorites"] = []
             else:

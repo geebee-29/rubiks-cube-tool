@@ -1,5 +1,5 @@
-# cube_renderer.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v8.0)
-# Section 5: PySide6 QOpenGLWidget GPU Renderer + QPainter CPU Fallback & PNG Snapshot Capture.
+# cube_renderer.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.1)
+# Section 5: PySide6 QOpenGLWidget GPU Renderer, QPainter Fallback, 2D Skinned Cube Net & Mini 3D Cube.
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
@@ -39,6 +39,7 @@ from cube_data import (
     DEFAULT_VIEW_ELEV,
     DEFAULT_VIEW_YAW,
     FACE_DEFS,
+    FACE_ORDER,
     SKIN_FACE_ORDER,
     ZOOM_MULT,
 )
@@ -916,5 +917,320 @@ class CubeGLViewport(QOpenGLWidget):
                     self.orig_f, self.orig_t, is_persp, None, False,
                 )
             )
+
+
+# ==============================================================================
+# Flattened 2D 6-Face Cube Net (+ with Back on Right) & Mini 3D Scrambled Cube
+# ==============================================================================
+
+NET_FACE_GRID = {
+    "U": (1, 0),
+    "L": (0, 1),
+    "F": (1, 1),
+    "R": (2, 1),
+    "B": (3, 1),
+    "D": (1, 2),
+}
+
+
+def extract_cube_net_grids(cube_state):
+    """Return {face_key: [[sticker_dict or None] * n for _ in range(n)]} for U, L, F, R, B, D."""
+    n = cube_state.n
+    max_c = n - 1
+    normal_to_face = {FACE_DEFS[f]["normal"]: f for f in FACE_ORDER}
+    grids = {f: [[None] * n for _ in range(n)] for f in NET_FACE_GRID}
+
+    for cubie in cube_state.cubies:
+        ix, iy, iz = cubie["pos"]
+        for norm, st in cubie["stickers"].items():
+            fkey = normal_to_face.get(norm)
+            if fkey not in grids:
+                continue
+            u_vec, v_vec = CUBIE_BASIS[norm]
+            lu = ix * u_vec[0] + iy * u_vec[1] + iz * u_vec[2]
+            lv = ix * v_vec[0] + iy * v_vec[1] + iz * v_vec[2]
+            col = (lu + max_c) // 2
+            row = (max_c - lv) // 2
+            if 0 <= row < n and 0 <= col < n:
+                grids[fkey][row][col] = st
+    return grids
+
+
+class CubeNet2DWidget(QWidget):
+    """Flattened 6-face 2D cube net (+ with Back on right) supporting 2x2x2-7x7x7 & full custom skins."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(220, 150)
+        self.cube_state = None
+        self.skins = None
+        self.show_letters = True
+        self.bg_hex = "#161822"
+        self.fg_hex = "#E6EAF2"
+        self.border_hex = "#3A4058"
+
+    def set_state(self, cube_state, skins, show_letters, bg_hex, fg_hex, border_hex):
+        self.cube_state = cube_state
+        self.skins = skins
+        self.show_letters = bool(show_letters)
+        self.bg_hex = bg_hex
+        self.fg_hex = fg_hex
+        self.border_hex = border_hex
+        self.update()
+
+    def paintEvent(self, event):
+        w = self.width()
+        h = self.height()
+        if w < 24 or h < 24:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        painter.fillRect(0, 0, w, h, QColor(self.bg_hex))
+        painter.setPen(QPen(QColor(self.border_hex), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0))
+
+        # Subtle title strip
+        title_h = 20
+        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        painter.setPen(QColor(self.fg_hex))
+        painter.drawText(QRectF(6, 2, w - 12, title_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "2D Cube Net (All 6 Sides)")
+
+        if self.cube_state is None:
+            painter.end()
+            return
+
+        n = max(1, int(self.cube_state.n))
+        grids = extract_cube_net_grids(self.cube_state)
+        use_skins = self.skins is not None and self.skins.has_any_skin()
+
+        pad_x = 12.0
+        pad_top = title_h + 6.0
+        pad_bot = 10.0
+        avail_w = max(40.0, w - 2.0 * pad_x)
+        avail_h = max(30.0, h - pad_top - pad_bot)
+
+        # 4 face columns x 3 face rows with small inter-face gap
+        gap_ratio = 0.08
+        face_px = min(
+            avail_w / (4.0 + 3.0 * gap_ratio),
+            avail_h / (3.0 + 2.0 * gap_ratio),
+        )
+        face_gap = face_px * gap_ratio
+        total_w = 4.0 * face_px + 3.0 * face_gap
+        total_h = 3.0 * face_px + 2.0 * face_gap
+        origin_x = (w - total_w) / 2.0
+        origin_y = pad_top + (avail_h - total_h) / 2.0
+
+        cell_px = face_px / n
+        uv_corners = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)]
+        base_brush = QBrush(QColor("#11111B"))
+        face_border_pen = QPen(QColor("#0B0C12"), 1.2)
+        sticker_pen = QPen(QColor("#181926"), 1.0)
+        no_pen = QPen(Qt.PenStyle.NoPen)
+
+        letter_sz = max(6, min(14, int(cell_px * 0.45)))
+        letter_font = QFont("Segoe UI", letter_sz, QFont.Weight.Bold)
+
+        for fkey, (gc, gr) in NET_FACE_GRID.items():
+            fx = origin_x + gc * (face_px + face_gap)
+            fy = origin_y + gr * (face_px + face_gap)
+
+            # Dark plastic backing for each face
+            painter.setPen(face_border_pen)
+            painter.setBrush(base_brush)
+            painter.drawRect(QRectF(fx, fy, face_px, face_px))
+
+            face_grid = grids[fkey]
+            for r in range(n):
+                for c in range(n):
+                    st = face_grid[r][c]
+                    if st is None:
+                        continue
+                    orig_f = st["orig_face"]
+                    seamless = use_skins and self.skins.face_is_seamless(orig_f)
+                    pad = 0.0 if seamless else max(0.8, cell_px * 0.07)
+
+                    sx0 = fx + c * cell_px + pad
+                    sy0 = fy + r * cell_px + pad
+                    sx1 = fx + (c + 1) * cell_px - pad
+                    sy1 = fy + (r + 1) * cell_px - pad
+                    srect = QRectF(sx0, sy0, max(1.0, sx1 - sx0), max(1.0, sy1 - sy0))
+
+                    # Base sticker color (also acts as backdrop for transparent skins)
+                    painter.setPen(no_pen if seamless else sticker_pen)
+                    painter.setBrush(QBrush(QColor(st["color"])))
+                    painter.drawRect(srect)
+
+                    # Reflect any custom skin (static image, animated GIF/WebP, or video)
+                    if use_skins and self.skins.has_face_skin(orig_f):
+                        qimg = self.skins.get_face_qimage(orig_f)
+                        if qimg is not None and not qimg.isNull():
+                            iw, ih = qimg.width(), qimg.height()
+                            rot_k = st["rot_steps"] % 4
+                            tile_uvs = uv_corners[rot_k:] + uv_corners[:rot_k]
+                            is_repeat = self.skins.faces[orig_f]["mode"] == "Repeat Sticker" or n == 1
+                            if is_repeat:
+                                src_poly = QPolygonF([QPointF(u * iw, v * ih) for (u, v) in tile_uvs])
+                            else:
+                                sc_col, sc_row = st["col"], st["row"]
+                                src_poly = QPolygonF([
+                                    QPointF(((sc_col + u) / n) * iw, ((sc_row + v) / n) * ih)
+                                    for (u, v) in tile_uvs
+                                ])
+                            dst_poly = QPolygonF([
+                                QPointF(sx0, sy0),
+                                QPointF(sx0, sy1),
+                                QPointF(sx1, sy1),
+                                QPointF(sx1, sy0),
+                            ])
+                            xform = QTransform()
+                            if QTransform.quadToQuad(src_poly, dst_poly, xform):
+                                painter.save()
+                                painter.setClipRect(srect)
+                                painter.setTransform(xform, True)
+                                painter.drawImage(0, 0, qimg)
+                                painter.restore()
+                                if not seamless:
+                                    painter.setPen(sticker_pen)
+                                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                                    painter.drawRect(srect)
+
+                    if self.show_letters and st.get("letter"):
+                        CubeGLViewport._draw_shadow_text(
+                            painter,
+                            (sx0 + sx1) / 2.0,
+                            (sy0 + sy1) / 2.0,
+                            st["letter"],
+                            letter_font,
+                        )
+
+        painter.end()
+
+
+class MiniCube3DWidget(QWidget):
+    """Compact 3D scrambled cube preview (pure QPainter, zero second OpenGL context, full skin support)."""
+
+    mouse_pressed = Signal(float, float, int)
+    mouse_dragged = Signal(float, float)
+    mouse_released = Signal()
+
+    _project_pt = staticmethod(CubeGLViewport._project_pt)
+    _draw_face_badge = staticmethod(CubeGLViewport._draw_face_badge)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(170, 150)
+        self.main_cube = None
+        self.rot_matrix = flat_matrix_for("F", "U")
+        self.trans_f = "F"
+        self.trans_t = "U"
+        self.projection = DEFAULT_PROJECTION
+        self.show_labels = True
+        self.show_letters = True
+        self.skins = None
+        self.bg_hex = "#161822"
+        self.fg_hex = "#E6EAF2"
+        self.border_hex = "#3A4058"
+
+    def set_state(
+        self,
+        main_cube,
+        rot_matrix,
+        trans_f,
+        trans_t,
+        projection,
+        show_labels,
+        show_letters,
+        skins,
+        bg_hex,
+        fg_hex,
+        border_hex,
+    ):
+        self.main_cube = main_cube
+        self.rot_matrix = rot_matrix
+        self.trans_f = trans_f
+        self.trans_t = trans_t
+        self.projection = projection
+        self.show_labels = bool(show_labels)
+        self.show_letters = bool(show_letters)
+        self.skins = skins
+        self.bg_hex = bg_hex
+        self.fg_hex = fg_hex
+        self.border_hex = border_hex
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            self.mouse_pressed.emit(float(pos.x()), float(pos.y()), self.width())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            pos = event.position()
+            self.mouse_dragged.emit(float(pos.x()), float(pos.y()))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.mouse_released.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event):
+        w = self.width()
+        h = self.height()
+        if w < 24 or h < 24:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        painter.fillRect(0, 0, w, h, QColor(self.bg_hex))
+        painter.setPen(QPen(QColor(self.border_hex), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0))
+
+        title_h = 20
+        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        painter.setPen(QColor(self.fg_hex))
+        painter.drawText(QRectF(6, 2, w - 12, title_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "Mini 3D Cube")
+
+        if self.main_cube is None:
+            painter.end()
+            return
+
+        is_persp = (self.projection == "persp")
+        avail_h = max(30.0, h - title_h - 6.0)
+        cx = w / 2.0
+        cy = title_h + avail_h * 0.50
+        scale = min(w * 0.86, avail_h * 0.86) * (0.295 if not is_persp else 0.27)
+        use_skins = self.skins is not None and self.skins.has_any_skin()
+
+        letters = CubeGLViewport._draw_cube_qpainter(
+            self, painter, self.main_cube, self.rot_matrix, cx, cy, scale,
+            self.trans_f, self.trans_t, is_persp, None, use_skins,
+        )
+        letter_font = QFont("Segoe UI", max(6, int(scale * 0.11)), QFont.Weight.Bold)
+        for lx, ly, letter in letters:
+            CubeGLViewport._draw_shadow_text(painter, lx, ly, letter, letter_font)
+        if self.show_labels:
+            CubeGLViewport._draw_front_top_badges(
+                self, painter, self.rot_matrix, self.trans_f, self.trans_t,
+                cx, cy, scale, is_persp,
+            )
+
+        painter.end()
+
 
 

@@ -1,0 +1,55 @@
+3D MAIN CUBE DRAG CONTROLS (1 Axis at a Time, Smooth Snap on Release)
+--------------------------------------------------------------------
+Drag directly on the Main 3D Cube with the LEFT mouse button:
+  • Drag LEFT / RIGHT anywhere   ->  Spin horizontally around the vertical Y axis
+  • Drag UP / DOWN on LEFT half  ->  Tilt forward / backward around the X axis
+  • Drag UP / DOWN on RIGHT half ->  Roll clockwise / counter-clockwise around Z
+
+When you release the mouse button, the cube smoothly snaps to the nearest exact
+90° face-aligned orientation.
+
+THREE DEDICATED WORKING MODES (Mode menu or Ctrl+1 / Ctrl+2 / Ctrl+3)
+---------------------------------------------------------------------
+  1. Translation Mode (Ctrl+1)
+     Full 3-column workspace with the 3D Main Cube, optional Original Position
+     inset cube, live Face Mapping, Original Algorithm editor (with built-in
+     Generate Random Scramble), and all 5 Translated Algorithm outputs.
+     Use Cube View..., Reset View, FRONT / TOP Labels, Center Letters, and
+     Show Original Position Cube directly inside the Puzzle & View card.
+
+  2. Playback Mode (Ctrl+2)
+     Hides the Translated Algorithms column so the 3D Cube and Playback Studio
+     have maximum room. Includes a clickable Move Timeline, Timeline Scrubber
+     slider, stepped TPS slider + 1-click TPS presets (0.5–16 TPS), Real Pace
+     elapsed solve clock, multi-solve csTimer dropdown, Setup Case, and Loop.
+
+  3. Timer / Stopwatch Mode (Ctrl+3)
+     Dedicated WCA-style speedcubing stage:
+     • Extra-large auto-scaling Timer Digits fill the main left viewport with
+       a large Current Scramble banner above and OK / +2 / DNF / Delete Last
+       controls right underneath.
+     • Side-by-side 2D Flattened 6-Face Net (+ with Back on the right) and
+       Mini 3D Scrambled Cube docked along the bottom—both reflect any custom
+       Cube Skin applied and can be individually shown or hidden.
+     • Hold Spacebar (~0.30s) until digits turn green, release to start, and
+       press any key to stop. Supports optional 15s WCA Inspection (+2 / DNF),
+       custom or file-loaded scrambles, live Best / Mean / Ao5 / Ao12 stats,
+       and csTimer JSON / CSV session export.
+
+MENU BAR OVERVIEW
+-----------------
+  File       — Preferences (Files, Performance, Custom Keybinds), Load Playback
+               File, Save Cube Snapshot (PNG), Import / Export / Reset Algorithms
+  Mode       — Switch between Translation, Playback, and Timer / Stopwatch Modes,
+               plus Toggle Full Screen
+  Puzzle     — Choose 2x2x2 through 7x7x7, Random Scramble, Inverse Setup, Reset
+  UI Themes  — 15 editable themes loaded from data/themes.json, Reset to Default,
+               and Reload Themes for live editing without restarting
+  Cube Skin  — Apply images, animated GIFs/WebP, or videos to any cube face
+  Help       — All Help (6 tabs loaded from data/help/*.txt) and About
+
+DRAG-AND-DROP SUPPORT
+---------------------
+  • Drop a csTimer .json or algorithm file (.txt / .csv / .md) -> loads into Playback
+  • Drop an image, GIF, or video onto the window -> applies it as a Cube Skin
+  • Drop a folder containing face media files -> loads the entire Cube Skin

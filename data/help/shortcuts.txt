@@ -1,0 +1,20 @@
+KEYBOARD SHORTCUTS (Customizable in File -> Preferences -> Keybinds)
+--------------------------------------------------------------------
+All shortcuts below reflect your currently configured keybinds. You can click
+any action inside File -> Preferences -> Keybinds to assign your own keys or
+reset individual / all bindings to defaults.
+
+{keybind_table}
+
+FIXED / CONTEXTUAL KEYS
+-----------------------
+  Escape                  Cancel active Timer hold/inspection, or exit Full Screen
+  Any Key (Timer running) Immediately stops the running Timer and records solve
+  Ctrl+Shift+Z            Alternate Redo Cube Action shortcut
+  Enter / Double-click    Load highlighted item in Algorithm Browser or csTimer
+
+CLICKABLE MOVE TIMELINE
+-----------------------
+  • Click any move token in the Playback strip (Translation or Playback Mode)
+    to jump the 3D cube straight to that step.
+  • Drag the Timeline Scrubber in Playback Mode to scrub smoothly through solves.

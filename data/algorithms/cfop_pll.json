@@ -1,0 +1,432 @@
+{
+  "AI Searched (Standard)": [
+    {
+      "name": "T Perm",
+      "alg": "R U R' U'\nR' F R2 U'\nR' U' R U R' F'"
+    },
+    {
+      "name": "Y Perm",
+      "alg": "F R U' R' U'\nR U R' F'\nR U R' U'\nR' F R F'"
+    },
+    {
+      "name": "Ua Perm",
+      "alg": "R U' R U R U R U' R' U' R2"
+    },
+    {
+      "name": "Ub Perm",
+      "alg": "R2 U R U R' U' R' U' R' U R'"
+    },
+    {
+      "name": "H Perm",
+      "alg": "M2 U M2 U2 M2 U M2"
+    },
+    {
+      "name": "Z Perm",
+      "alg": "M' U M2 U M2 U M' U2 M2"
+    },
+    {
+      "name": "Aa Perm",
+      "alg": "x R' U R' D2 R U' R' D2 R2 x'"
+    },
+    {
+      "name": "Ab Perm",
+      "alg": "x R2 D2 R U R' D2 R U' R x'"
+    },
+    {
+      "name": "F Perm",
+      "alg": "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"
+    },
+    {
+      "name": "Ja Perm",
+      "alg": "x R2 F R F' R U2 r' U r U2 x'"
+    },
+    {
+      "name": "Jb Perm",
+      "alg": "R U R' F' R U R' U' R' F R2 U' R'"
+    },
+    {
+      "name": "Ra Perm",
+      "alg": "R U' R' U' R U R D R' U' R D' R' U2 R'"
+    },
+    {
+      "name": "Rb Perm",
+      "alg": "R' U2 R U2 R' F R U R' U' R' F' R2"
+    },
+    {
+      "name": "Ga Perm",
+      "alg": "R2 U R' U R' U' R U' R2 U' D R' U R D'"
+    },
+    {
+      "name": "Gb Perm",
+      "alg": "R' U' R U D' R2 U R' U R U' R U' R2 D"
+    },
+    {
+      "name": "Gc Perm",
+      "alg": "R2 U' R U' R U R' U R2 U D' R U' R' D"
+    },
+    {
+      "name": "Gd Perm",
+      "alg": "R U R' U' D R2 U' R U' R' U R' U R2 D'"
+    },
+    {
+      "name": "E Perm",
+      "alg": "x' R U' R' D R U R' D' R U R' D R U' R' D' x"
+    },
+    {
+      "name": "Na Perm",
+      "alg": "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"
+    },
+    {
+      "name": "Nb Perm",
+      "alg": "R' U R U' R' F' U' F R U R' F R' F' R U' R"
+    },
+    {
+      "name": "V Perm",
+      "alg": "R' U R' U' R D' R' D R' U D' R2 U' R2 D R2"
+    }
+  ],
+  "J Perm": [
+    {
+      "name": "T Perm",
+      "alg": "R U R' U'\nR' F R2 U'\nR' U' R U R' F'"
+    },
+    {
+      "name": "Y Perm",
+      "alg": "F R U' R' U'\nR U R' F'\nR U R' U'\nR' F R F'"
+    },
+    {
+      "name": "Ua Perm",
+      "alg": "R U' R U R U R U' R' U' R2"
+    },
+    {
+      "name": "Ub Perm",
+      "alg": "R2 U R U R' U' R' U' R' U R'"
+    },
+    {
+      "name": "H Perm",
+      "alg": "M2 U' M2 U2 M2 U' M2"
+    },
+    {
+      "name": "Z Perm",
+      "alg": "M' U' M2 U' M2 U' M' U2 M2"
+    },
+    {
+      "name": "Aa Perm",
+      "alg": "l' U R' D2 R U' R' D2 R2"
+    },
+    {
+      "name": "Ab Perm",
+      "alg": "x R2 D2 R U R' D2 R U' R x'"
+    },
+    {
+      "name": "F Perm",
+      "alg": "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"
+    },
+    {
+      "name": "Ja Perm",
+      "alg": "x R2 F R F' R U2 r' U r U2 x'"
+    },
+    {
+      "name": "Jb Perm",
+      "alg": "R U R' F' R U R' U' R' F R2 U' R'"
+    },
+    {
+      "name": "Ra Perm",
+      "alg": "R U' R2 D' R U R' D R U' R U' R' U R U R'"
+    },
+    {
+      "name": "Rb Perm",
+      "alg": "R' U2 R U2 R' F R U R' U' R' F' R2"
+    },
+    {
+      "name": "Ga Perm",
+      "alg": "R2 U R' U R' U' R U' R2 U' D R' U R D'"
+    },
+    {
+      "name": "Gb Perm",
+      "alg": "R' U' R U D' R2 U R' U R U' R U' R2 D"
+    },
+    {
+      "name": "Gc Perm",
+      "alg": "R2 U' R U' R U R' U R2 U D' R U' R' D"
+    },
+    {
+      "name": "Gd Perm",
+      "alg": "R U R' U' D R2 U' R U' R' U R' U R2 D'"
+    },
+    {
+      "name": "E Perm",
+      "alg": "x' R U' R' D R U R' D' R U R' D R U' R' D' x"
+    },
+    {
+      "name": "Na Perm",
+      "alg": "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"
+    },
+    {
+      "name": "Nb Perm",
+      "alg": "R' U R U' R' F' U' F R U R' F R' F' R U' R"
+    },
+    {
+      "name": "V Perm",
+      "alg": "R' U R' U' R D' R' D R' U D' R2 U' R2 D R2"
+    }
+  ],
+  "CubeHead": [
+    {
+      "name": "T Perm",
+      "alg": "R U R' U'\nR' F R2 U'\nR' U' R U R' F'"
+    },
+    {
+      "name": "Y Perm",
+      "alg": "F R U' R' U'\nR U R' F'\nR U R' U'\nR' F R F'"
+    },
+    {
+      "name": "Ua Perm",
+      "alg": "R U R' U R' U' R2 U' R' U R' U R"
+    },
+    {
+      "name": "Ub Perm",
+      "alg": "R' U R' U' R' U' R' U R U R2"
+    },
+    {
+      "name": "H Perm",
+      "alg": "M2 U' M2 U2 M2 U' M2"
+    },
+    {
+      "name": "Z Perm",
+      "alg": "M' U' M2 U' M2 U' M' U2 M2"
+    },
+    {
+      "name": "Aa Perm",
+      "alg": "x R' U R' D2 R U' R' D2 R2 x'"
+    },
+    {
+      "name": "Ab Perm",
+      "alg": "x R2 D2 R U R' D2 R U' R x'"
+    },
+    {
+      "name": "F Perm",
+      "alg": "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"
+    },
+    {
+      "name": "Ja Perm",
+      "alg": "x R2 F R F' R U2 r' U r U2 x'"
+    },
+    {
+      "name": "Jb Perm",
+      "alg": "R U R' F' R U R' U' R' F R2 U' R'"
+    },
+    {
+      "name": "Ra Perm",
+      "alg": "R U' R' U' R U R D R' U' R D' R' U2 R'"
+    },
+    {
+      "name": "Rb Perm",
+      "alg": "R' U2 R U2 R' F R U R' U' R' F' R2"
+    },
+    {
+      "name": "Ga Perm",
+      "alg": "R2 U R' U R' U' R U' R2 D U' R' U R D'"
+    },
+    {
+      "name": "Gb Perm",
+      "alg": "R' U' R U D' R2 U R' U R U' R U' R2 D"
+    },
+    {
+      "name": "Gc Perm",
+      "alg": "R2 F2 R U2 R U2 R' F R U R' U' R' F R2"
+    },
+    {
+      "name": "Gd Perm",
+      "alg": "D' R U R' U' D R2 U' R U' R' U R' U R2"
+    },
+    {
+      "name": "E Perm",
+      "alg": "x' R U' R' D R U R' D' R U R' D R U' R' D' x"
+    },
+    {
+      "name": "Na Perm",
+      "alg": "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"
+    },
+    {
+      "name": "Nb Perm",
+      "alg": "R' U R U' R' F' U' F R U R' U' R U' f R f'"
+    },
+    {
+      "name": "V Perm",
+      "alg": "R' U R' U' R D' R' D R' U D' R2 U' R2 D R2"
+    }
+  ],
+  "CubeSkills (Feliks Zemdegs)": [
+    {
+      "name": "T Perm",
+      "alg": "R U R' U'\nR' F R2 U'\nR' U' R U R' F'"
+    },
+    {
+      "name": "Y Perm",
+      "alg": "F R U' R' U'\nR U R' F'\nR U R' U'\nR' F R F'"
+    },
+    {
+      "name": "Ua Perm",
+      "alg": "R U' R U R U R U' R' U' R2"
+    },
+    {
+      "name": "Ub Perm",
+      "alg": "R2 U R U R' U' R' U' R' U R'"
+    },
+    {
+      "name": "H Perm",
+      "alg": "M2 U M2 U2 M2 U M2"
+    },
+    {
+      "name": "Z Perm",
+      "alg": "M' U M2 U M2 U M' U2 M2"
+    },
+    {
+      "name": "Aa Perm",
+      "alg": "x R' U R' D2 R U' R' D2 R2 x'"
+    },
+    {
+      "name": "Ab Perm",
+      "alg": "x R2 D2 R U R' D2 R U' R x'"
+    },
+    {
+      "name": "F Perm",
+      "alg": "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"
+    },
+    {
+      "name": "Ja Perm",
+      "alg": "R' U L' U2 R U' R' U2 R L"
+    },
+    {
+      "name": "Jb Perm",
+      "alg": "R U R' F' R U R' U' R' F R2 U' R'"
+    },
+    {
+      "name": "Ra Perm",
+      "alg": "R U' R' U' R U R D R' U' R D' R' U2 R'"
+    },
+    {
+      "name": "Rb Perm",
+      "alg": "R' U2 R U2 R' F R U R' U' R' F' R2"
+    },
+    {
+      "name": "Ga Perm",
+      "alg": "R2 u R' U R' U' R u' R2 y' R' U R"
+    },
+    {
+      "name": "Gb Perm",
+      "alg": "F' U' F R2 u R' U R U' R u' R2"
+    },
+    {
+      "name": "Gc Perm",
+      "alg": "R2 U' R U' R U R' U R2 D' U R U' R' D"
+    },
+    {
+      "name": "Gd Perm",
+      "alg": "R U R' y' R2 u' R U' R' U R' u R2"
+    },
+    {
+      "name": "E Perm",
+      "alg": "x' R U' R' D R U R' D' R U R' D R U' R' D' x"
+    },
+    {
+      "name": "Na Perm",
+      "alg": "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"
+    },
+    {
+      "name": "Nb Perm",
+      "alg": "R' U L' U2 R U' L R' U L' U2 R U' L"
+    },
+    {
+      "name": "V Perm",
+      "alg": "R' U R' U' y R' F' R2 U' R' U R' F R F"
+    }
+  ],
+  "Yiheng Wang (Modern Pro)": [
+    {
+      "name": "T Perm",
+      "alg": "R U R' U'\nR' F R2 U'\nR' U' R U R' F'"
+    },
+    {
+      "name": "Y Perm",
+      "alg": "F R U' R' U'\nR U R' F'\nR U R' U'\nR' F R F'"
+    },
+    {
+      "name": "Ua Perm",
+      "alg": "R U R' U R' U' R2 U' R' U R' U R"
+    },
+    {
+      "name": "Ub Perm",
+      "alg": "R' U R' U' R' U' R' U R U R2"
+    },
+    {
+      "name": "H Perm",
+      "alg": "M2 U2 M2 U M2 U2 M2"
+    },
+    {
+      "name": "Z Perm",
+      "alg": "M' U M2 U M2 U M' U2 M2"
+    },
+    {
+      "name": "Aa Perm",
+      "alg": "x R' U R' D2 R U' R' D2 R2 x'"
+    },
+    {
+      "name": "Ab Perm",
+      "alg": "x R2 D2 R U R' D2 R U' R x'"
+    },
+    {
+      "name": "F Perm",
+      "alg": "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"
+    },
+    {
+      "name": "Ja Perm",
+      "alg": "L' U' L F L' U' L U L F' L2 U L"
+    },
+    {
+      "name": "Jb Perm",
+      "alg": "R U R' F' R U R' U' R' F R2 U' R'"
+    },
+    {
+      "name": "Ra Perm",
+      "alg": "R U' R' U' R U R D R' U' R D' R' U2 R'"
+    },
+    {
+      "name": "Rb Perm",
+      "alg": "R' U2 R U2 R' F R U R' U' R' F' R2"
+    },
+    {
+      "name": "Ga Perm",
+      "alg": "R2 U R' U R' U' R U' R2 U' D R' U R D'"
+    },
+    {
+      "name": "Gb Perm",
+      "alg": "F' U' F R2 u R' U R U' R u' R2"
+    },
+    {
+      "name": "Gc Perm",
+      "alg": "R2 F2 R U2 R U2 R' F R U R' U' R' F R2"
+    },
+    {
+      "name": "Gd Perm",
+      "alg": "D' R U R' U' D R2 U' R U' R' U R' U R2"
+    },
+    {
+      "name": "E Perm",
+      "alg": "x' R U' R' D R U R' D' R U R' D R U' R' D' x"
+    },
+    {
+      "name": "Na Perm",
+      "alg": "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"
+    },
+    {
+      "name": "Nb Perm",
+      "alg": "R' U R U' R' F' U' F R U R' U' R U' f R f'"
+    },
+    {
+      "name": "V Perm",
+      "alg": "R' U R' U' R D' R' D R' U D' R2 U' R2 D R2"
+    }
+  ]
+}

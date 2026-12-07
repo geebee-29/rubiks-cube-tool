@@ -1,0 +1,20 @@
+CUBE SKIN MENU (Static Images, Animated GIFs & Looping Videos)
+• Cube Skin -> Select Cube Skin... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.
+• Supported media types:
+  - Static images: .jpg, .jpeg, .png, .bmp (1024×1024)
+  - Animated images: .gif, .webp (full animation with true per-frame timing & disposal)
+  - Videos (muted, looping): .mp4, .webm, .mov, .mkv, .avi, .m4v
+• Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png), or drag-and-drop media files / skin folders directly onto the Skins dialog or Main Window.
+• Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.
+• Picture Cube spans one image/video across the NxN face; Repeat Sticker repeats it on every sticker.
+• Use Cube Skin -> Pause / Resume Animated Skins (or the dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.
+
+GPU RENDERING ACCELERATION (Preferences -> Animation & Performance)
+• Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7×7×7 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.
+
+TIMER MODE 2D NET & SKINS
+-------------------------
+  • The flattened 6-face 2D net in Timer Mode reflects any active Cube Skin
+    (static images, animated GIFs/WebP, videos, Picture Cube tile rotation,
+    and gapped/gapless borders) alongside the Mini 3D Scrambled Cube.
+  • Use Cube Skin -> Clear All Skins anytime to return to standard WCA colors.

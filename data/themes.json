@@ -1,0 +1,137 @@
+{
+  "Classic Light": {
+    "bg": "#ECEFF4",
+    "panel": "#F7F9FC",
+    "fg": "#1B1E28",
+    "input_bg": "#FFFFFF",
+    "input_fg": "#11131A",
+    "border": "#C5CCD6",
+    "accent": "#2563EB"
+  },
+  "Classic Dark": {
+    "bg": "#161822",
+    "panel": "#1F2230",
+    "fg": "#E6EAF2",
+    "input_bg": "#272B3B",
+    "input_fg": "#F5F7FC",
+    "border": "#3A4058",
+    "accent": "#60A5FA"
+  },
+  "Obsidian High-Contrast": {
+    "bg": "#0D0E12",
+    "panel": "#16181F",
+    "fg": "#F8FAFC",
+    "input_bg": "#1E212B",
+    "input_fg": "#FFFFFF",
+    "border": "#475569",
+    "accent": "#38BDF8"
+  },
+  "Warm Paper": {
+    "bg": "#D9C3A5",
+    "panel": "#E4D2B9",
+    "fg": "#2C1D11",
+    "input_bg": "#EDE0CC",
+    "input_fg": "#22150B",
+    "border": "#AD8F69",
+    "accent": "#8B4E24"
+  },
+  "Beach": {
+    "bg": "#F3E6AE",
+    "panel": "#F7EDC1",
+    "fg": "#10374F",
+    "input_bg": "#FAF3D4",
+    "input_fg": "#0B283A",
+    "border": "#CBB976",
+    "accent": "#008B9A"
+  },
+  "Sky Daydream": {
+    "bg": "#A6CEEE",
+    "panel": "#BCDCF5",
+    "fg": "#0D2740",
+    "input_bg": "#D1E8FA",
+    "input_fg": "#091E33",
+    "border": "#6EA3CE",
+    "accent": "#155FA0"
+  },
+  "Mocha": {
+    "bg": "#241A15",
+    "panel": "#31241E",
+    "fg": "#F3E6D8",
+    "input_bg": "#3E2E26",
+    "input_fg": "#FFF7EE",
+    "border": "#6F5243",
+    "accent": "#D49B6A"
+  },
+  "Evening": {
+    "bg": "#1D172B",
+    "panel": "#28203B",
+    "fg": "#EFE9FA",
+    "input_bg": "#33294B",
+    "input_fg": "#FAF7FF",
+    "border": "#5A4A80",
+    "accent": "#F49D6E"
+  },
+  "Bubblegum": {
+    "bg": "#FBCFE8",
+    "panel": "#FCE7F3",
+    "fg": "#500724",
+    "input_bg": "#FFF5FA",
+    "input_fg": "#3B071C",
+    "border": "#F472B6",
+    "accent": "#DB2777"
+  },
+  "Retro Synthwave": {
+    "bg": "#120924",
+    "panel": "#1C1033",
+    "fg": "#F5F3FF",
+    "input_bg": "#281748",
+    "input_fg": "#FFFFFF",
+    "border": "#7C3AED",
+    "accent": "#F43F5E"
+  },
+  "Hacker Terminal": {
+    "bg": "#050A05",
+    "panel": "#0B140C",
+    "fg": "#86EFAC",
+    "input_bg": "#101E12",
+    "input_fg": "#BBF7D0",
+    "border": "#166534",
+    "accent": "#22C55E"
+  },
+  "Mint Cream": {
+    "bg": "#D1FAE5",
+    "panel": "#ECFDF5",
+    "fg": "#064E3B",
+    "input_bg": "#F6FFFA",
+    "input_fg": "#022C22",
+    "border": "#6EE7B7",
+    "accent": "#059669"
+  },
+  "Lavender Haze": {
+    "bg": "#E9D5FF",
+    "panel": "#F3E8FF",
+    "fg": "#3B0764",
+    "input_bg": "#FAF5FF",
+    "input_fg": "#2E054E",
+    "border": "#C084FC",
+    "accent": "#7C3AED"
+  },
+  "Crimson": {
+    "bg": "#1B0B0E",
+    "panel": "#291116",
+    "fg": "#FFF1F2",
+    "input_bg": "#38181F",
+    "input_fg": "#FFFFFF",
+    "border": "#881337",
+    "accent": "#E11D48"
+  },
+  "Nordic Frost": {
+    "bg": "#2E3440",
+    "panel": "#3B4252",
+    "fg": "#ECEFF4",
+    "input_bg": "#434C5E",
+    "input_fg": "#F8FAFC",
+    "border": "#4C566A",
+    "accent": "#88C0D0"
+  }
+}

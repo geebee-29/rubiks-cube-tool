@@ -1,0 +1,18 @@
+[
+  {
+    "name": "Sexy Move",
+    "alg": "R U R' U'"
+  },
+  {
+    "name": "Sune",
+    "alg": "R U R' U R U2 R'"
+  },
+  {
+    "name": "Sledgehammer",
+    "alg": "R' F R F'"
+  },
+  {
+    "name": "Niklas",
+    "alg": "U R U' L' U R' U' L"
+  }
+]

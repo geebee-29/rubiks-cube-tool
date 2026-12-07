@@ -1,0 +1,9 @@
+2x2x2 TO 7x7x7 MOVE NOTATION
+• Face Turns: R, L, U, D, F, B (clockwise 90° looking directly at that face).
+• Modifiers: ' = counter-clockwise 90° | 2 = 180° double turn.
+• Wide Turns (2 outer layers): Rw, Lw, Uw, Dw, Fw, Bw (or lowercase r, l, u, d, f, b).
+• Big Cube Layered Turns (4x4–7x7):
+  - Numbered inner slice: 2R, 3R (turns ONLY the 2nd or 3rd slice from the R face).
+  - Numbered wide turns: 2Rw, 3Rw (turns the outer 2 or 3 layers together).
+• Middle Slices (3x3, 5x5, 7x7): M (follows L), E (follows D), S (follows F).
+• Whole-Cube Rotations: x (follows R), y (follows U), z (follows F).

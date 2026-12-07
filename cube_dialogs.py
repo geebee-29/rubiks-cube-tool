@@ -1,4 +1,4 @@
-# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.0)
+# cube_dialogs.py — Rubik's Cube Algorithm Translator & Solve Playback Machine 9000 (v9.1)
 # Section 6: Secondary Dialogs (Algorithm Browser, Cube Skin, Preferences + Keybinds, Cube View, csTimer, Welcome, Help, About)
 # and Platform Window Helpers.
 
@@ -80,6 +80,7 @@ from cube_data import (
     ZZ_OCLL,
     ZZ_ZBLL_STARTER,
     build_shortcuts_help_text,
+    load_help_text,
 )
 from cube_io import count_alg_moves, is_color_dark, parse_cstimer_bt_moves
 from cube_renderer import HAS_PYOPENGL, HAS_QT_OPENGL, PYOPENGL_VERSION
@@ -1874,13 +1875,13 @@ class WelcomeDialog(QDialog):
         feats = [
             "• 3 Dedicated Working Modes (Mode Menu): Switch cleanly between Translation Mode, "
             "Playback Mode (large 3D cube + timeline scrubber, clickable moves, TPS presets & csTimer solve player), "
-            "and Timer / Stopwatch Mode (WCA hold-to-ready timer, 15s inspection, live 3D scramble preview, Ao5/Ao12 stats).",
-            "• 629+ Built-In Algorithms & 5-Field Search (Ctrl+K): Combine Case/Name, Category, Cuber Set, "
-            "Moves (14, <=12, 10-14), and Algorithm simultaneously across Basics, OLL, PLL, Roux, ZZ, Custom & ★ Favorites.",
+            "and Timer / Stopwatch Mode (giant WCA timer stage, 15s inspection, hideable 2D skinned 6-face net & mini 3D scrambled cube, Ao5/Ao12 stats).",
+            "• 629+ Built-In Algorithms & 5-Field Search (Ctrl+K): Built-in method packs live in data/algorithms/*.json "
+            "while your personal Custom & Basics stay separate; search Case, Category, Cuber Set, Moves, and Algorithm simultaneously.",
             "• Stepped TPS Speed (0.25–20.0 TPS) & Custom Keybinds: Dial in exact Turns Per Second, "
             "or remap any keyboard shortcut in File -> Preferences -> Keybinds.",
-            "• 15 UI Themes, Custom Cube Skins & Snapshots: Apply static images, animated GIFs/WebPs, "
-            "and looping muted videos per face via Cube Skin or drag-and-drop, and export timestamped PNG snapshots.",
+            "• Editable UI Themes, Custom Cube Skins & External Help: Edit data/themes.json and click UI Themes -> Reload Themes "
+            "to apply live, apply image/GIF/video Cube Skins across 3D & 2D Net views, and export PNG snapshots.",
         ]
         for line in feats:
             lbl = QLabel(line)
@@ -1929,14 +1930,14 @@ class HelpDialog(QDialog):
         shortcuts_text = (
             build_shortcuts_help_text(app.settings.get("keybinds"))
             if app is not None
-            else HELP_SHORTCUTS
+            else build_shortcuts_help_text()
         )
         tabs = [
-            ("Cube Control and View", HELP_CONTROLS),
-            ("Move Notation (2x2–7x7)", HELP_NOTATION),
-            ("Translation Explanation", HELP_TRANSLATION),
-            ("Custom Algorithms and Playback", HELP_LIBRARY_PLAYBACK),
-            ("Cube Skin", HELP_SKINS),
+            ("Cube Control and View", load_help_text("controls", HELP_CONTROLS)),
+            ("Move Notation (2x2–7x7)", load_help_text("notation", HELP_NOTATION)),
+            ("Translation Explanation", load_help_text("translation", HELP_TRANSLATION)),
+            ("Custom Algorithms and Playback", load_help_text("library_playback", HELP_LIBRARY_PLAYBACK)),
+            ("Cube Skin", load_help_text("cube_skins", HELP_SKINS)),
             ("Keyboard Shortcuts", shortcuts_text),
         ]
         for title, body in tabs:

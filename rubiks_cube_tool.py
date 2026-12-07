@@ -1,8 +1,8 @@
-# rubiks_cube_tool_v90.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.0 — Modular PySide6 + OpenGL)
+# rubiks_cube_tool_v91.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.1 — Modular PySide6 + OpenGL)
 #
-# Launch this file with all 8 sibling modules in the same directory:
-#   rubiks_cube_tool_v90.py  (this launcher)
+# Launch this file with all 8 sibling modules and the data/ folder in the same directory:
+#   rubiks_cube_tool_v91.py  (this launcher)
 #   cube_data.py
 #   cube_engine.py
 #   cube_io.py
@@ -10,6 +10,7 @@
 #   cube_renderer.py
 #   cube_dialogs.py
 #   cube_modes.py
+#   data/                    (algorithms/*.json, help/*.txt, themes.json)
 #
 # Dependencies:
 #   Required:  pip install PySide6
@@ -69,7 +70,7 @@ try:
     )
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 9.0.\n"
+        "PySide6 is required to run Version 9.1.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
@@ -101,7 +102,9 @@ from cube_data import (
     SKIN_MEDIA_EXTS,
     TPS_STEPS,
     format_tps_label,
+    get_default_theme_name,
     nearest_tps_index,
+    reload_themes,
 )
 from cube_engine import (
     NxNCubeState,
@@ -147,7 +150,7 @@ from cube_dialogs import (
     WelcomeDialog,
     set_windows_titlebar_dark,
 )
-from cube_modes import ClickableTokenView, PlaybackStudioPanel, TimerStudioPanel
+from cube_modes import ClickableTokenView, PlaybackStudioPanel, TimerStageWidget, TimerStudioPanel
 
 # ==============================================================================
 # SECTION 7: main (PySide6 Main Application Window & Event Coordinator)
@@ -210,9 +213,9 @@ class RubiksCubeApp(QMainWindow):
         self.view_front_dir = mat_vec(self.view_base_mat, (0.0, 0.0, 1.0))
         self.view_top_dir = mat_vec(self.view_base_mat, (0.0, 1.0, 0.0))
 
-        self.theme_name = self.settings.get("theme", DEFAULT_THEME)
+        self.theme_name = self.settings.get("theme", get_default_theme_name())
         if self.theme_name not in BUILTIN_SCHEMES:
-            self.theme_name = DEFAULT_THEME
+            self.theme_name = get_default_theme_name()
 
         self.output_visible = {
             k: bool(self.settings["output_visible"].get(k, True))
@@ -478,9 +481,11 @@ class RubiksCubeApp(QMainWindow):
 
     # --- UI Themes (QSS) & Dynamic Algorithm Fonts ---
     def get_active_scheme(self):
-        return BUILTIN_SCHEMES.get(self.theme_name, BUILTIN_SCHEMES[DEFAULT_THEME])
+        return BUILTIN_SCHEMES.get(self.theme_name, BUILTIN_SCHEMES[get_default_theme_name()])
 
     def _set_theme(self, name):
+        if name not in BUILTIN_SCHEMES:
+            name = get_default_theme_name()
         self.theme_name = name
         self.settings["theme"] = name
         if name in self.theme_actions:
@@ -489,7 +494,45 @@ class RubiksCubeApp(QMainWindow):
         self.apply_active_theme()
 
     def reset_default_theme(self):
-        self._set_theme(DEFAULT_THEME)
+        self._set_theme(get_default_theme_name())
+
+    def _populate_themes_menu(self):
+        self.themes_menu.clear()
+        self.themes_menu.addAction("Reset to Default", self.reset_default_theme)
+        self.themes_menu.addSeparator()
+        self.theme_action_group = QActionGroup(self)
+        self.theme_action_group.setExclusive(True)
+        self.theme_actions = {}
+        for name in BUILTIN_SCHEMES:
+            act = QAction(name, self, checkable=True)
+            act.setChecked(name == self.theme_name)
+            act.triggered.connect(lambda _chk=False, n=name: self._set_theme(n))
+            self.theme_action_group.addAction(act)
+            self.themes_menu.addAction(act)
+            self.theme_actions[name] = act
+        self.themes_menu.addSeparator()
+        self.themes_menu.addAction("Reload Themes", self._reload_themes_from_disk)
+
+    def _reload_themes_from_disk(self):
+        count, err = reload_themes()
+        if self.theme_name not in BUILTIN_SCHEMES:
+            self.theme_name = get_default_theme_name()
+        self._populate_themes_menu()
+        self.apply_active_theme()
+        self.save_settings()
+        if err:
+            QMessageBox.warning(
+                self,
+                "Reload Themes Warning",
+                f"Could not read data/themes.json cleanly ({err}).\n"
+                f"Active theme list now has {count} theme(s).",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "Themes Reloaded",
+                f"Reloaded {count} UI theme(s) from data/themes.json.",
+            )
 
     def _change_alg_font_size(self, delta):
         new_sz = max(MIN_ALG_FONT, min(MAX_ALG_FONT, self.alg_font_size + delta))
@@ -831,6 +874,8 @@ class RubiksCubeApp(QMainWindow):
         self._update_token_display()
         if hasattr(self, "playback_studio"):
             self.playback_studio.sync_from_app()
+        if hasattr(self, "timer_studio"):
+            self.timer_studio.sync_from_app()
         self._schedule_render()
 
     # --------------------------------------------------------------------------
@@ -885,20 +930,9 @@ class RubiksCubeApp(QMainWindow):
         self.act_setup_case = puzzle_menu.addAction("Apply Inverse Setup (Play Solves Cube)", self._apply_inverse_setup)
         self.act_reset_cube = puzzle_menu.addAction("Reset Cube to Solved", self._reset_cube_playback)
 
-        # 4. UI THEMES (Reset to Default first -> Classic Dark, then all 15 themes)
+        # 4. UI THEMES (Reset to Default -> editable themes from data/themes.json -> Reload Themes)
         self.themes_menu = mb.addMenu("UI Themes")
-        self.themes_menu.addAction("Reset to Default", self.reset_default_theme)
-        self.themes_menu.addSeparator()
-        self.theme_action_group = QActionGroup(self)
-        self.theme_action_group.setExclusive(True)
-        self.theme_actions = {}
-        for name in BUILTIN_SCHEMES:
-            act = QAction(name, self, checkable=True)
-            act.setChecked(name == self.theme_name)
-            act.triggered.connect(lambda _chk=False, n=name: self._set_theme(n))
-            self.theme_action_group.addAction(act)
-            self.themes_menu.addAction(act)
-            self.theme_actions[name] = act
+        self._populate_themes_menu()
 
         # 5. CUBE SKIN (Select Cube Skin... first, then all skin actions)
         self.cube_skin_menu = mb.addMenu("Cube Skin")
@@ -937,11 +971,19 @@ class RubiksCubeApp(QMainWindow):
         self.main_splitter.setChildrenCollapsible(False)
         root_lay.addWidget(self.main_splitter, 1)
 
-        # --- VIEWPORT PANE (3D OpenGL Viewport + Playback Controls) ---
+        # --- VIEWPORT PANE (Stacked: 3D Cube Viewport OR Timer Stage + Playback Controls) ---
         self.viewport_pane = QWidget()
         vp_lay = QVBoxLayout(self.viewport_pane)
         vp_lay.setContentsMargins(0, 0, 0, 0)
         vp_lay.setSpacing(6)
+
+        self.left_stack = QStackedWidget()
+
+        # Left Index 0: 3D OpenGL Cube Viewport + Drag Hint (Translation & Playback Modes)
+        self.cube_vp_container = QWidget()
+        cvp_lay = QVBoxLayout(self.cube_vp_container)
+        cvp_lay.setContentsMargins(0, 0, 0, 0)
+        cvp_lay.setSpacing(6)
 
         vp_frame = QFrame()
         vp_frame.setObjectName("viewportFrame")
@@ -952,14 +994,21 @@ class RubiksCubeApp(QMainWindow):
         self.viewport.mouse_dragged.connect(self._on_mouse_drag)
         self.viewport.mouse_released.connect(self._on_mouse_release)
         vpf_lay.addWidget(self.viewport)
-        vp_lay.addWidget(vp_frame, 1)
+        cvp_lay.addWidget(vp_frame, 1)
 
         drag_hint = QLabel(
             "Main Cube (1 axis, snaps on release): Left/Right = Y Spin  |  "
             "Left-Half Up/Down = X Tilt  |  Right-Half Up/Down = Z Roll"
         )
         drag_hint.setFont(QFont("Segoe UI", 9))
-        vp_lay.addWidget(drag_hint)
+        cvp_lay.addWidget(drag_hint)
+
+        # Left Index 1: Dedicated Timer Stage (Giant Digits + Hideable 2D Net & Mini 3D Cube)
+        self.timer_stage = TimerStageWidget(self)
+
+        self.left_stack.addWidget(self.cube_vp_container)
+        self.left_stack.addWidget(self.timer_stage)
+        vp_lay.addWidget(self.left_stack, 1)
 
         # Playback Box
         self.play_box = QGroupBox("Algorithm Playback && Step Controls")
@@ -1280,7 +1329,7 @@ class RubiksCubeApp(QMainWindow):
 
         # Add all 3 working modes into right_stack
         self.playback_studio = PlaybackStudioPanel(self)
-        self.timer_studio = TimerStudioPanel(self)
+        self.timer_studio = TimerStudioPanel(self, stage=self.timer_stage)
         self.right_stack.addWidget(self.workspace_pane)   # index 0: Translation Mode
         self.right_stack.addWidget(self.playback_studio)  # index 1: Playback Mode
         self.right_stack.addWidget(self.timer_studio)     # index 2: Timer / Stopwatch Mode
@@ -1358,6 +1407,7 @@ class RubiksCubeApp(QMainWindow):
             self.mode_actions[mode_key].setChecked(True)
 
         idx_map = {"translation": 0, "playback": 1, "timer": 2}
+        self.left_stack.setCurrentIndex(1 if mode_key == "timer" else 0)
         self.right_stack.setCurrentIndex(idx_map[mode_key])
         self.play_box.setVisible(mode_key == "translation")
 
@@ -1366,6 +1416,7 @@ class RubiksCubeApp(QMainWindow):
         elif mode_key == "timer":
             self.timer_studio.sync_from_app()
             self.timer_studio.ensure_scramble_ready()
+            QTimer.singleShot(45, self.timer_stage.time_lbl._refit_font)
         else:
             self._update_token_display()
 
@@ -1385,13 +1436,15 @@ class RubiksCubeApp(QMainWindow):
                 return
             self._apply_default_splitter_sizes()
             return
-        # Dedicated Playback & Timer modes give the 3D cube a generous viewport share
-        cube_w = max(520, int(w * 0.56))
+        # Dedicated Playback & Timer modes give the main stage a generous viewport share
+        cube_w = max(560, int(w * (0.58 if self.app_mode == "timer" else 0.56)))
         side_w = max(440, w - cube_w)
         if self.controls_on_left:
             self.main_splitter.setSizes([side_w, cube_w])
         else:
             self.main_splitter.setSizes([cube_w, side_w])
+        if self.app_mode == "timer" and hasattr(self, "timer_stage"):
+            QTimer.singleShot(0, self.timer_stage.time_lbl._refit_font)
 
     def _restore_or_default_splitter_sizes(self):
         if self.app_mode != "translation":
@@ -1482,6 +1535,10 @@ class RubiksCubeApp(QMainWindow):
             self.playback_studio.chk_letters.blockSignals(True)
             self.playback_studio.chk_letters.setChecked(self.show_letters)
             self.playback_studio.chk_letters.blockSignals(False)
+        if hasattr(self, "timer_studio") and self.timer_studio.chk_letters.isChecked() != self.show_letters:
+            self.timer_studio.chk_letters.blockSignals(True)
+            self.timer_studio.chk_letters.setChecked(self.show_letters)
+            self.timer_studio.chk_letters.blockSignals(False)
         self._schedule_render()
 
     def _set_status_text(self, msg):
@@ -2146,7 +2203,10 @@ class RubiksCubeApp(QMainWindow):
             return
         if not path.lower().endswith(".png"):
             path += ".png"
-        img = self.viewport.capture_snapshot_image()
+        if self.app_mode == "timer" and hasattr(self, "timer_stage"):
+            img = self.timer_stage.grab().toImage()
+        else:
+            img = self.viewport.capture_snapshot_image()
         if img is not None and not img.isNull() and img.save(path, "PNG"):
             self._set_status_text(f"Saved snapshot: {os.path.basename(path)}")
             QMessageBox.information(self, "Snapshot Saved", f"Saved cube snapshot to:\n{path}")
@@ -2793,8 +2853,10 @@ class RubiksCubeApp(QMainWindow):
         self.drag_axis = None
         self.drag_angle = 0.0
         self.is_dragging = True
-        eff_ref = self.show_ref_cube and (self.app_mode != "timer")
-        main_cx = self.viewport.main_center_x(width, eff_ref)
+        if self.app_mode == "timer":
+            main_cx = width * 0.5
+        else:
+            main_cx = self.viewport.main_center_x(width, self.show_ref_cube)
         self.drag_side = "left" if x < main_cx else "right"
 
     def _on_mouse_drag(self, x, y):
@@ -2913,7 +2975,20 @@ class RubiksCubeApp(QMainWindow):
             self.view_facing_lbl.setText(f"Front: {FACE_DEFS[trans_f]['name']}  |  Top: {FACE_DEFS[trans_t]['name']}")
 
         sc = self.get_active_scheme()
-        eff_ref = self.show_ref_cube and (self.app_mode != "timer")
+        if self.app_mode == "timer" and hasattr(self, "timer_stage"):
+            if not self.timer_stage.net_2d.isHidden():
+                self.timer_stage.net_2d.set_state(
+                    self.nxn_cube, self.skins, self.show_letters,
+                    sc["bg"], sc["fg"], sc["border"],
+                )
+            if not self.timer_stage.mini_3d.isHidden():
+                self.timer_stage.mini_3d.set_state(
+                    self.nxn_cube, self.rot_matrix, trans_f, trans_t,
+                    self.projection, self.show_labels, self.show_letters,
+                    self.skins, sc["bg"], sc["fg"], sc["border"],
+                )
+            return
+
         self.viewport.set_render_state(
             main_cube=self.nxn_cube,
             ref_cube=self.ref_cube,
@@ -2933,7 +3008,7 @@ class RubiksCubeApp(QMainWindow):
             pip_bg_hex=sc["bg"],
             border_hex=sc["border"],
             pref_backend=self.settings.get("render_backend", "auto"),
-            show_ref_cube=eff_ref,
+            show_ref_cube=self.show_ref_cube,
         )
 
 
