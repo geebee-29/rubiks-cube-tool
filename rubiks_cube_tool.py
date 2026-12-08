@@ -1,8 +1,15 @@
-# rubiks_cube_tool_v92_basic.py
-# Rubik's Cube Algorithm Translator 9000 — Basic Edition (v9.2 Basic — Single-File Kivy for Android & Desktop)
+# rubiks_cube_tool_v93.py
+# Rubik's Cube Algorithm Translator 9000 — Basic Edition (v9.3 — Responsive PC & Android Kivy)
 #
-# Standalone single-file Android-compatible edition featuring:
-#   - Compact 3D NxN Cube Viewport (2x2x2 to 7x7x7, OpenGL ES 2.0 via Kivy Canvas Mesh)
+# Standalone single-file PC & Android compatible edition featuring:
+#   - PC-focused widescreen opening window (1280x800, resizable) + Fullscreen toggle (F11 / Esc / button)
+#   - Automatic Responsive Layout:
+#       * Wide / Landscape (PC, Fullscreen, Android Landscape & Tablets):
+#         Side-by-side 2-column split (3D Cube + Full Playback Bar on left, 3 Tabs on right)
+#         with draggable divider + presets/slider from 30/70 to 70/30 (default 50/50)
+#       * Portrait (Android Phones vertical or narrow desktop window):
+#         Compact 3D Cube on top + Full Playback Bar pinned below + 3 bottom tabs
+#   - 2x2x2 to 7x7x7 3D NxN Cube (OpenGL ES 2.0 via Kivy Canvas Mesh)
 #   - Full Playback Bar (Play Source, clickable move strip, Reset / Step / Play Back / Pause /
 #     Play Fwd / Step Fwd, Setup Case Inverse, Loop, and stepped 0.25–20.0 TPS speed slider)
 #   - Live 5-Way Algorithm Translation (Re-oriented, Swapped L/R, True Undo/Inverse in both
@@ -17,8 +24,8 @@
 #   Optional (HEIC/HEIF phone camera images): pip install pillow-heif
 #
 # Android:
-#   - Instant run on phone: copy rubiks_cube_tool_v92_basic.py to your phone and run in Pydroid 3
-#   - Standalone APK: package with Buildozer (requirements = python3,kivy,pillow)
+#   - Instant run on phone (portrait & landscape): copy rubiks_cube_tool_v93.py to your phone and run in Pydroid 3
+#   - Standalone APK: package with Buildozer (requirements = python3,kivy,pillow, orientation = all)
 
 import csv
 import io
@@ -32,13 +39,16 @@ import sys
 import time
 from collections import deque
 
-# Configure Kivy window before importing Window/App (desktop phone-preview ergonomics only)
+# Configure Kivy window before importing Window/App (desktop PC defaults; ignored automatically on Android)
 _IS_ANDROID_ENV = ("ANDROID_ARGUMENT" in os.environ) or ("P4A_BOOTSTRAP" in os.environ)
 if not _IS_ANDROID_ENV:
     os.environ.setdefault("KIVY_NO_ARGS", "1")
     from kivy.config import Config
-    Config.set("graphics", "width", "470")
-    Config.set("graphics", "height", "880")
+    Config.set("kivy", "exit_on_escape", "0")
+    Config.set("graphics", "width", "1280")
+    Config.set("graphics", "height", "800")
+    Config.set("graphics", "minimum_width", "420")
+    Config.set("graphics", "minimum_height", "600")
     Config.set("graphics", "resizable", "1")
     Config.set("input", "mouse", "mouse,multitouch_on_demand")
 
@@ -111,23 +121,33 @@ _EMBEDDED_HELP = {
         "  • Drag UP / DOWN on RIGHT half -> Roll clockwise / counter-clockwise around Z\n\n"
         "When you lift your finger, the cube smoothly snaps to the nearest exact 90°\n"
         "face-aligned orientation and updates all 5 Translated Algorithms live.\n\n"
-        "PHONE-FIRST WORKSPACE LAYOUT (v9.2 Basic)\n"
-        "-----------------------------------------\n"
-        "  1. Compact 3D Cube Viewport (Top)\n"
+        "RESPONSIVE PC & ANDROID WORKSPACE LAYOUT (v9.3)\n"
+        "-----------------------------------------------\n"
+        "  • Wide / Landscape Mode (PC, Fullscreen, Android Landscape & Tablets):\n"
+        "    Splits cleanly side-by-side — the 3D Cube + Full Playback Bar sit on the\n"
+        "    left while the 3 Tabs sit on the right.\n"
+        "    - Drag the vertical divider handle between the two panes to resize anywhere\n"
+        "      from 30/70 to 70/30 (double-click / double-tap the handle to reset 50/50).\n"
+        "    - Or pick a preset (30/70, 40/60, 50/50, 60/40, 70/30) or drag the Split\n"
+        "      slider inside the View, Skins & Theme tab.\n"
+        "    - On PC, click 'Full' in the top bar or press F11 for Fullscreen (Esc exits).\n\n"
+        "  • Portrait Mode (Android Phones held vertically or narrow PC windows):\n"
+        "    Automatically stacks the 3D Cube on top, the Full Playback Bar right\n"
+        "    underneath, and the 3 Tabs below—preserving your cube & playback live.\n\n"
+        "  1. 3D Cube Viewport\n"
         "     Renders 2x2x2 through 7x7x7 cubes using OpenGL ES 2.0 (Kivy GPU Mesh),\n"
         "     with optional Original Position corner inset cube, FRONT / TOP labels,\n"
         "     and Center Letters.\n\n"
-        "  2. Full Playback Bar (Pinned Directly Below the Cube)\n"
-        "     Always within thumb reach:\n"
+        "  2. Full Playback Bar (Always Pinned Below the Cube)\n"
         "     • Play Source selector (Original or any of the 5 Translated outputs)\n"
         "     • Clickable horizontal Move Token strip (tap any move to jump there)\n"
-        "     • Full transport buttons: |< Reset, < Step, ◀ Back, ⏸ Pause, Fwd ▶, Step >\n"
+        "     • Full transport buttons: |< Reset, < Step, ◀ Back, ⏸ Pause, Play ▶, Step >\n"
         "     • Setup Case (Apply Inverse), Loop toggle, and stepped TPS slider (0.25–20 TPS)\n\n"
-        "  3. Three Bottom Tabs\n"
+        "  3. Three Workspace Tabs\n"
         "     • Translated   — Live Rotation / Face Mapping + all 5 Translated Algorithm cards\n"
         "     • Algorithm    — Original Position (Front / Top), 629+ Algorithm Browser,\n"
         "                      Favorites, multi-line editor, and Custom library save/delete\n"
-        "     • View & Skins — Puzzle size (2x2–7x7), Perspective/Isometric & View Angles,\n"
+        "     • View & Skins — Puzzle size (2x2–7x7), Wide Split (30/70–70/30), View Angles,\n"
         "                      Animation mode, Drag Sensitivity, Image Cube Skins, and 15 Themes"
     ),
     "translation": (
@@ -196,8 +216,8 @@ _EMBEDDED_HELP = {
     "cube_skins": (
         "CUBE SKINS (Expanded Static Images & Animated GIF / WebP)\n"
         "---------------------------------------------------------\n"
-        "v9.2 Basic uses lightweight GPU-textured image skins with no video codecs,\n"
-        "keeping Android startup fast and reliable.\n\n"
+        "v9.3 uses lightweight GPU-textured image skins with no video codecs,\n"
+        "keeping startup fast and reliable on both PC and Android.\n\n"
         "SUPPORTED IMAGE FORMATS\n"
         "  • Static images: .png, .jpg, .jpeg, .jpe, .jfif, .bmp, .dib, .tif, .tiff,\n"
         "    .tga, .ico, .ppm, .pgm, .pbm, .pnm, .pcx, .dds\n"
@@ -216,24 +236,29 @@ _EMBEDDED_HELP = {
         "    (and automatically pauses when the Android app moves to the background)."
     ),
     "android_tips": (
-        "ANDROID & VS CODE TIPS (v9.2 Basic)\n"
-        "-----------------------------------\n"
-        "• Running on Android Right Away (No APK Build Needed):\n"
+        "PC, ANDROID & VS CODE TIPS (v9.3)\n"
+        "---------------------------------\n"
+        "• Running on Windows / PC in VS Code:\n"
+        "  Opens at a spacious 1280×800 widescreen window with Fullscreen support\n"
+        "  (click 'Full' in the top bar or press F11; press Esc to exit Fullscreen).\n"
+        "  Narrow the window anytime to preview Portrait phone layout live.\n"
+        "  Tip: Use Python 3.12 with a local .venv (py -3.12 -m venv .venv) so\n"
+        "  'pip install kivy pillow' installs pre-built Windows packages cleanly.\n\n"
+        "• Running on Android Right Away (Portrait & Landscape, No APK Needed):\n"
         "  Install 'Pydroid 3' on your Android phone, install Kivy & Pillow via\n"
-        "  Pydroid's Pip menu, copy rubiks_cube_tool_v92_basic.py onto your phone,\n"
-        "  and press Play.\n\n"
+        "  Pydroid's Pip menu, copy rubiks_cube_tool_v93.py onto your phone, and\n"
+        "  press Play. Rotate your phone freely to switch between Portrait and\n"
+        "  side-by-side Landscape layouts.\n\n"
         "• Packaging a Standalone Android .apk:\n"
-        "  Use Buildozer with: requirements = python3,kivy,pillow\n"
+        "  Use Buildozer with:\n"
+        "    requirements = python3,kivy,pillow\n"
+        "    orientation = all\n"
         "  (via WSL in VS Code or Google Colab).\n\n"
         "• Data Storage:\n"
-        "  Your settings, ★ Favorites, and Custom algorithms are saved safely inside\n"
-        "  Kivy's user data folder so Android storage permissions never block saving.\n"
-        "  If an optional data/ folder (themes.json, algorithms/*.json, help/*.txt)\n"
-        "  is placed beside the script, those files override the embedded defaults.\n\n"
-        "• Desktop Testing in VS Code:\n"
-        "  Run 'python rubiks_cube_tool_v92_basic.py' in VS Code's terminal. The window\n"
-        "  opens in a resizable phone-sized frame (470×880) so you can preview the\n"
-        "  exact mobile layout."
+        "  Your settings (including Wide Split ratio), ★ Favorites, and Custom\n"
+        "  algorithms are saved safely inside Kivy's user data folder so Android\n"
+        "  storage permissions never block saving. Optional data/ overrides beside\n"
+        "  the script (themes.json, algorithms/*.json, help/*.txt) also work."
     ),
 }
 
@@ -243,8 +268,13 @@ _EMBEDDED_HELP = {
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator 9000 — Basic"
-APP_SHORT_TITLE = "Cube Translator v9.2 Basic"
-APP_VERSION = "9.2 Basic"
+APP_SHORT_TITLE = "Cube Translator v9.3"
+APP_VERSION = "9.3"
+
+DEFAULT_SPLIT_RATIO = 0.50
+MIN_SPLIT_RATIO = 0.30
+MAX_SPLIT_RATIO = 0.70
+SPLIT_PRESETS = [30, 40, 50, 60, 70]
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(APP_DIR, "data")
@@ -1037,6 +1067,7 @@ def default_settings_dict(user_dir):
         "loop_playback": False,
         "show_welcome": True,
         "play_tps": DEFAULT_TPS,
+        "split_ratio": DEFAULT_SPLIT_RATIO,
         "skins": {
             "global_gaps": "gapped",
             "crop_mode": "crop",
@@ -1094,6 +1125,11 @@ def load_settings_file(path, user_dir):
             d["view_angle_deg"] = elev if 0.0 <= elev <= 360.0 else DEFAULT_VIEW_ELEV
             yaw = float(d.get("view_yaw_deg", DEFAULT_VIEW_YAW))
             d["view_yaw_deg"] = yaw if -180.0 <= yaw <= 180.0 else DEFAULT_VIEW_YAW
+            try:
+                sr = float(d.get("split_ratio", DEFAULT_SPLIT_RATIO))
+            except Exception:
+                sr = DEFAULT_SPLIT_RATIO
+            d["split_ratio"] = max(MIN_SPLIT_RATIO, min(MAX_SPLIT_RATIO, sr))
             d["settings_version"] = APP_VERSION
         except Exception:
             pass
@@ -1333,7 +1369,7 @@ class SkinManager:
 
         ext = os.path.splitext(path)[1].lower()
         if ext not in SKIN_IMAGE_EXTS:
-            return False, f"Unsupported image format ({ext}). Video files are not supported in v9.2 Basic."
+            return False, f"Unsupported image format ({ext}). Video files are not supported in v{APP_VERSION}."
 
         self._stop_face_anim(fkey)
         info = self.faces[fkey]
@@ -2155,6 +2191,102 @@ def make_wrapped_label(text, scheme, font_size=12, bold=False, accent=False, hal
     return lbl
 
 
+def popup_size_hint(wide_w=0.68, wide_h=0.84, port_w=0.94, port_h=0.86):
+    """Return balanced popup proportions for wide desktop/landscape vs narrow portrait screens."""
+    if Window.width >= Window.height and Window.width >= dp(760):
+        return (wide_w, wide_h)
+    return (port_w, port_h)
+
+
+class SplitDividerWidget(Widget):
+    """Draggable vertical pane divider (30/70 to 70/30) with double-tap reset to 50/50."""
+
+    def __init__(self, get_host_cb, on_ratio_cb, on_reset_cb, **kwargs):
+        super().__init__(size_hint=(None, 1), width=dp(12), **kwargs)
+        self._get_host_cb = get_host_cb
+        self._on_ratio_cb = on_ratio_cb
+        self._on_reset_cb = on_reset_cb
+        self._dragging = False
+        self._bg_hex = "#1F2230"
+        self._grip_hex = "#475569"
+        self._accent_hex = "#60A5FA"
+        self._last_ratio = DEFAULT_SPLIT_RATIO
+        self.bind(pos=self._redraw, size=self._redraw)
+
+    def apply_scheme(self, sc):
+        self._bg_hex = sc["bg"]
+        self._grip_hex = sc["border"]
+        self._accent_hex = sc["accent"]
+        self._redraw()
+
+    def _redraw(self, *_args):
+        self.canvas.clear()
+        if self.width <= 0 or self.height <= 0:
+            return
+        with self.canvas:
+            Color(*hex_to_rgba(self._bg_hex))
+            Rectangle(pos=self.pos, size=self.size)
+            cx = self.x + self.width * 0.5
+            cy = self.y + self.height * 0.5
+            bar_w = dp(3) if self._dragging else dp(2)
+            bar_h = min(dp(54), max(dp(24), self.height * 0.14))
+            col = self._accent_hex if self._dragging else self._grip_hex
+            Color(*hex_to_rgba(col))
+            RoundedRectangle(
+                pos=(cx - bar_w * 0.5, cy - bar_h * 0.5),
+                size=(bar_w, bar_h),
+                radius=[bar_w * 0.5],
+            )
+            # Subtle top/bottom grip dots
+            dot = dp(3.5)
+            for dy in (-bar_h * 0.5 - dp(8), bar_h * 0.5 + dp(8)):
+                RoundedRectangle(
+                    pos=(cx - dot * 0.5, cy + dy - dot * 0.5),
+                    size=(dot, dot),
+                    radius=[dot * 0.5],
+                )
+
+    def _ratio_from_x(self, tx):
+        host = self._get_host_cb() if callable(self._get_host_cb) else None
+        if host is None or host.width <= 0:
+            return self._last_ratio
+        raw = (tx - host.x) / float(host.width)
+        return max(MIN_SPLIT_RATIO, min(MAX_SPLIT_RATIO, raw))
+
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return super().on_touch_down(touch)
+        if getattr(touch, "is_double_tap", False):
+            if callable(self._on_reset_cb):
+                self._on_reset_cb()
+            return True
+        self._dragging = True
+        touch.grab(self)
+        self._redraw()
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is not self or not self._dragging:
+            return super().on_touch_move(touch)
+        ratio = self._ratio_from_x(touch.x)
+        self._last_ratio = ratio
+        if callable(self._on_ratio_cb):
+            self._on_ratio_cb(ratio, False)
+        return True
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is not self:
+            return super().on_touch_up(touch)
+        touch.ungrab(self)
+        self._dragging = False
+        ratio = self._ratio_from_x(touch.x)
+        self._last_ratio = ratio
+        self._redraw()
+        if callable(self._on_ratio_cb):
+            self._on_ratio_cb(ratio, True)
+        return True
+
+
 def show_message_popup(title, message, scheme):
     content = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(12))
     paint_bg(content, scheme["bg"])
@@ -2163,10 +2295,11 @@ def show_message_popup(title, message, scheme):
     sc.add_widget(lbl)
     content.add_widget(sc)
 
+    pop_w, _ = popup_size_hint(wide_w=0.48, port_w=0.90)
     pop = Popup(
         title=title,
         content=content,
-        size_hint=(0.90, None),
+        size_hint=(pop_w, None),
         height=min(dp(340), Window.height * 0.55),
         auto_dismiss=True,
         title_color=hex_to_rgba(scheme["fg"]),
@@ -2182,10 +2315,11 @@ def show_confirm_popup(title, message, scheme, on_yes):
     lbl = make_wrapped_label(message, scheme, font_size=13)
     content.add_widget(lbl)
 
+    pop_w, _ = popup_size_hint(wide_w=0.44, port_w=0.88)
     pop = Popup(
         title=title,
         content=content,
-        size_hint=(0.88, None),
+        size_hint=(pop_w, None),
         height=dp(210),
         auto_dismiss=True,
         title_color=hex_to_rgba(scheme["fg"]),
@@ -2257,7 +2391,7 @@ def open_file_browser_popup(
     pop = Popup(
         title=title,
         content=root,
-        size_hint=(0.95, 0.88),
+        size_hint=popup_size_hint(wide_w=0.68, wide_h=0.84, port_w=0.95, port_h=0.88),
         title_color=hex_to_rgba(scheme["fg"]),
     )
 
@@ -2302,7 +2436,7 @@ def open_welcome_popup(app):
 
     hdr = make_wrapped_label(APP_NAME, sc, font_size=15, bold=True, halign="center")
     sub = make_wrapped_label(
-        f"Version {APP_VERSION} — Single-File Kivy Edition (Android & Desktop)",
+        f"Version {APP_VERSION} — Responsive PC & Android Kivy Edition",
         sc, font_size=11, bold=True, accent=True, halign="center",
     )
     root.add_widget(hdr)
@@ -2314,24 +2448,26 @@ def open_welcome_popup(app):
 
     intro = make_wrapped_label(
         "Rotate the 3D Rubik's Cube to any of the 24 orientations and translate any algorithm "
-        "live into Re-oriented, Swapped L/R, and True Undo / Inverse moves—with a full Playback "
-        "Bar pinned right underneath the cube for effortless step-by-step practice on Android phones.",
+        "live into Re-oriented, Swapped L/R, and True Undo / Inverse moves—with a responsive "
+        "PC widescreen + Fullscreen layout that adapts automatically to Android portrait & landscape.",
         sc, font_size=12,
     )
     body.add_widget(intro)
 
     feats = [
-        "• Compact 3D Cube + Full Playback Bar: Play Original or any of the 5 Translated outputs, "
+        "• PC Widescreen, Fullscreen & Responsive Android Split: Opens at 1280×800 on PC with "
+        "F11 / Full button Fullscreen support. In Wide / Landscape mode, drag the center divider "
+        "(or use the 30/70–70/30 presets & slider in View) to resize the Cube vs Tabs panes; "
+        "double-click/tap the divider to snap back to 50/50. Automatically stacks in Portrait.",
+        "• 3D Cube + Pinned Full Playback Bar: Play Original or any of the 5 Translated outputs, "
         "tap any move in the token strip to jump there, step forward/backward, apply Setup Case (Inverse), "
         "Loop, and tune playback speed from 0.25 to 20.0 TPS.",
         "• 629+ Built-In Algorithms & 5-Field Search: Browse Basics, 2-Look & Full 57 OLL, 5 PLL sets, "
         "Roux (2-Look CMLL, LSE & 5 Full CMLL sets), and ZZ (OCLL, EPLL, ZBLL Starter & 5 Full COLL sets), "
         "plus ★ Favorites and your own editable Custom library.",
-        "• Expanded Image Cube Skins: Apply static images (.png, .jpg, .bmp, .webp, .tif, .tga, .ico, "
-        ".ppm, .pcx, .dds, plus optional .heic) or animated .gif/.webp skins in Picture Cube or Repeat "
-        "Sticker mode with Gapped or Seamless borders.",
-        "• 15 UI Themes & 2x2x2–7x7x7 Puzzles: Switch themes or reload custom data/themes.json live, "
-        "and adjust Perspective/Isometric view angles anytime.",
+        "• Expanded Image Cube Skins & 15 UI Themes: Apply static images (.png, .jpg, .bmp, .webp, "
+        ".tif, .tga, .ico, .ppm, .pcx, .dds, optional .heic) or animated .gif/.webp skins, switch "
+        "among 15 UI themes, and practice on 2x2x2–7x7x7 cubes.",
     ]
     for line in feats:
         card = BoxLayout(orientation="vertical", size_hint_y=None, padding=dp(8))
@@ -2356,7 +2492,7 @@ def open_welcome_popup(app):
     pop = Popup(
         title=f"Welcome — v{APP_VERSION}",
         content=root,
-        size_hint=(0.94, 0.84),
+        size_hint=popup_size_hint(wide_w=0.64, wide_h=0.82, port_w=0.94, port_h=0.84),
         title_color=hex_to_rgba(sc["fg"]),
     )
 
@@ -2411,7 +2547,7 @@ def open_help_popup(app, initial_tab=0):
     pop = Popup(
         title=f"All Help — v{APP_VERSION}",
         content=root,
-        size_hint=(0.95, 0.88),
+        size_hint=popup_size_hint(wide_w=0.68, wide_h=0.86, port_w=0.95, port_h=0.88),
         title_color=hex_to_rgba(sc["fg"]),
     )
     root.add_widget(make_btn("Close", sc, on_release=pop.dismiss, accent=True, size_hint_y=None, height=dp(40)))
@@ -2459,7 +2595,7 @@ def open_about_popup(app):
     pop = Popup(
         title=f"About — v{APP_VERSION}",
         content=root,
-        size_hint=(0.92, 0.78),
+        size_hint=popup_size_hint(wide_w=0.58, wide_h=0.78, port_w=0.92, port_h=0.78),
         title_color=hex_to_rgba(sc["fg"]),
     )
     root.add_widget(make_btn("OK", sc, on_release=pop.dismiss, accent=True, size_hint_y=None, height=dp(40)))
@@ -2649,7 +2785,7 @@ def open_algorithm_browser_popup(app):
     pop = Popup(
         title="Algorithm Browser (629+ Cases)",
         content=root,
-        size_hint=(0.96, 0.92),
+        size_hint=popup_size_hint(wide_w=0.76, wide_h=0.88, port_w=0.96, port_h=0.92),
         title_color=hex_to_rgba(sc["fg"]),
     )
 
@@ -3118,7 +3254,7 @@ def open_skins_popup(app):
     pop = Popup(
         title="Cube Skins (Static & Animated Images)",
         content=root,
-        size_hint=(0.96, 0.92),
+        size_hint=popup_size_hint(wide_w=0.72, wide_h=0.88, port_w=0.96, port_h=0.92),
         title_color=hex_to_rgba(sc["fg"]),
     )
     root.add_widget(make_btn("Close", sc, on_release=pop.dismiss, accent=True, size_hint_y=None, height=dp(40)))
@@ -3136,7 +3272,7 @@ class RubiksCubeBasicApp(App):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.user_dir = APP_DIR
-        self.settings_path = os.path.join(APP_DIR, ".rubiks_cube_tool_v92_settings.json")
+        self.settings_path = os.path.join(APP_DIR, ".rubiks_cube_tool_v93_settings.json")
         self.settings = {}
         self.favorites = set()
         self.custom_algs = []
@@ -3206,6 +3342,10 @@ class RubiksCubeBasicApp(App):
         self._snap_ev = None
         self._loop_ev = None
         self._active_bottom_tab = "translated"
+        self.split_ratio = DEFAULT_SPLIT_RATIO
+        self._layout_mode = None
+        self.is_fullscreen = False
+        self.split_preset_btns = {}
 
     # --------------------------------------------------------------------------
     # Kivy App Lifecycle
@@ -3220,7 +3360,14 @@ class RubiksCubeBasicApp(App):
         except Exception:
             self.user_dir = APP_DIR
 
-        self.settings_path = os.path.join(self.user_dir, "rubiks_cube_tool_v92_settings.json")
+        self.settings_path = os.path.join(self.user_dir, "rubiks_cube_tool_v93_settings.json")
+        if not os.path.exists(self.settings_path):
+            legacy_v92 = os.path.join(self.user_dir, "rubiks_cube_tool_v92_settings.json")
+            if os.path.exists(legacy_v92):
+                try:
+                    shutil.copy2(legacy_v92, self.settings_path)
+                except Exception:
+                    pass
         self.settings = load_settings_file(self.settings_path, self.user_dir)
 
         self.favorites = set(self.settings.get("favorites", []))
@@ -3238,6 +3385,10 @@ class RubiksCubeBasicApp(App):
         self.view_yaw_deg = float(self.settings.get("view_yaw_deg", DEFAULT_VIEW_YAW))
         self.play_tps = TPS_STEPS[nearest_tps_index(self.settings.get("play_tps", DEFAULT_TPS))]
         self.loop_playback = bool(self.settings.get("loop_playback", False))
+        self.split_ratio = max(
+            MIN_SPLIT_RATIO,
+            min(MAX_SPLIT_RATIO, float(self.settings.get("split_ratio", DEFAULT_SPLIT_RATIO))),
+        )
         self.theme_name = self.settings.get("theme", get_default_theme_name())
         if self.theme_name not in BUILTIN_SCHEMES:
             self.theme_name = get_default_theme_name()
@@ -3261,8 +3412,10 @@ class RubiksCubeBasicApp(App):
         self._restore_last_session_alg()
         self._sync_orig_position_combos()
         self._update_outputs()
+        self._apply_responsive_layout(force=True)
         self.apply_active_theme()
 
+        Window.bind(size=self._on_window_resize, on_keyboard=self._on_window_keyboard)
         Clock.schedule_once(lambda _dt: self._render_cubes(), 0.08)
         if self.settings.get("show_welcome", True):
             Clock.schedule_once(lambda _dt: open_welcome_popup(self), 0.25)
@@ -3276,9 +3429,14 @@ class RubiksCubeBasicApp(App):
 
     def on_resume(self):
         self.skins.set_app_paused(False)
+        self._apply_responsive_layout()
         self._schedule_render()
 
     def on_stop(self):
+        try:
+            Window.unbind(size=self._on_window_resize, on_keyboard=self._on_window_keyboard)
+        except Exception:
+            pass
         self._cancel_all_timers()
         self.skins.shutdown()
         self.save_settings()
@@ -3318,6 +3476,7 @@ class RubiksCubeBasicApp(App):
         self.settings["orig_front"] = self.orig_front
         self.settings["orig_top"] = self.orig_top
         self.settings["loop_playback"] = self.loop_playback
+        self.settings["split_ratio"] = round(float(self.split_ratio), 3)
         ref = getattr(self, "active_alg_ref", None)
         if ref and ref[0] in ("custom", "user_basic", "locked"):
             self.settings["last_alg_ref"] = list(ref)
@@ -3375,24 +3534,24 @@ class RubiksCubeBasicApp(App):
             show_message_popup("Save Error", f"Could not save algorithms:\n{err}", self.get_active_scheme())
 
     # --------------------------------------------------------------------------
-    # UI Construction (Compact 3D Cube + Full Playback Bar + 3-Tab Bottom)
+    # UI Construction (Responsive Wide/Landscape 2-Pane + Portrait Stack)
     # --------------------------------------------------------------------------
 
     def _build_ui(self):
         sc = self.get_active_scheme()
-        self.root_box = BoxLayout(orientation="vertical", spacing=dp(4), padding=[dp(6), dp(6), dp(6), dp(6)])
+        self.root_box = BoxLayout(orientation="vertical", spacing=dp(5), padding=[dp(6), dp(6), dp(6), dp(6)])
         paint_bg(self.root_box, sc["bg"])
         Window.clearcolor = hex_to_rgba(sc["bg"])
 
         # 1. Slim Top Header Bar
-        self.header_bar = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(4))
+        self.header_bar = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(5))
         paint_bg(self.header_bar, sc["panel"], border_hex=sc["border"], radius=dp(4))
-        self.header_bar.padding = [dp(6), dp(3), dp(4), dp(3)]
+        self.header_bar.padding = [dp(8), dp(3), dp(5), dp(3)]
 
         self.title_lbl = Label(
             text=APP_SHORT_TITLE,
             color=hex_to_rgba(sc["accent"]),
-            font_size=sp(12),
+            font_size=sp(13),
             bold=True,
             halign="left",
             valign="middle",
@@ -3409,22 +3568,43 @@ class RubiksCubeBasicApp(App):
         )
         self.header_bar.add_widget(self.top_puzzle_spn)
 
-        self.btn_hdr_skins = make_btn("Skins", sc, on_release=lambda: open_skins_popup(self), font_size=11, size_hint_x=None, width=dp(52))
-        self.btn_hdr_help = make_btn("Help", sc, on_release=lambda: open_help_popup(self, self.last_help_tab), font_size=11, size_hint_x=None, width=dp(48))
+        self.btn_hdr_full = None
+        if not IS_ANDROID:
+            self.btn_hdr_full = make_btn(
+                "Full (F11)", sc,
+                on_release=self._toggle_fullscreen,
+                font_size=11,
+                size_hint_x=None, width=dp(74),
+            )
+            self.header_bar.add_widget(self.btn_hdr_full)
+
+        self.btn_hdr_skins = make_btn("Skins", sc, on_release=lambda: open_skins_popup(self), font_size=11, size_hint_x=None, width=dp(54))
+        self.btn_hdr_help = make_btn("Help", sc, on_release=lambda: open_help_popup(self, self.last_help_tab), font_size=11, size_hint_x=None, width=dp(50))
         self.header_bar.add_widget(self.btn_hdr_skins)
         self.header_bar.add_widget(self.btn_hdr_help)
         self.root_box.add_widget(self.header_bar)
 
-        # 2. Compact 3D Cube Viewport (prioritizing Full Playback Bar space below)
+        # 2. Main Responsive Host (Horizontal 2-Pane in Wide/Landscape; Vertical Stack in Portrait)
+        self.main_area = BoxLayout(orientation="horizontal", spacing=dp(4))
+        self.root_box.add_widget(self.main_area)
+
+        self.left_pane = BoxLayout(orientation="vertical", spacing=dp(5))
+        self.right_pane = BoxLayout(orientation="vertical", spacing=dp(5))
+        self.split_divider = SplitDividerWidget(
+            get_host_cb=lambda: self.main_area,
+            on_ratio_cb=self._set_split_ratio,
+            on_reset_cb=lambda: self._set_split_ratio(DEFAULT_SPLIT_RATIO, save=True),
+        )
+
+        # 3D Cube Viewport
         self.viewport = Cube3DWidget(
             on_press=self._on_left_press,
             on_drag=self._on_mouse_drag,
             on_release=self._on_mouse_release,
-            size_hint_y=0.30,
+            size_hint=(1, 1),
         )
-        self.root_box.add_widget(self.viewport)
 
-        # 3. FULL PLAYBACK BAR (Pinned Directly Below Cube — Always Visible)
+        # FULL PLAYBACK BAR (Pinned Directly Below Cube — Always Visible)
         self.play_box = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(156), spacing=dp(4), padding=dp(6))
         paint_bg(self.play_box, sc["panel"], border_hex=sc["border"], radius=dp(5))
 
@@ -3444,7 +3624,7 @@ class RubiksCubeBasicApp(App):
             font_size=sp(11),
             bold=True,
             size_hint_x=None,
-            width=dp(84),
+            width=dp(80),
             halign="right",
             valign="middle",
         )
@@ -3464,18 +3644,26 @@ class RubiksCubeBasicApp(App):
         self.token_scroll_frame.add_widget(self.token_scroll)
         self.play_box.add_widget(self.token_scroll_frame)
 
-        # Row 3: Full 6-Button Transport Controls
+        # Row 3: Full 6-Button Transport Controls (adaptive compact labels when pane is narrow at 30/70)
         pb_r3 = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(4))
         self.transport_btns = []
-        for lbl, cb, is_acc in [
-            ("|<", self._reset_cube_playback, False),
-            ("< Step", self._step_backward, False),
-            ("◀ Back", self._play_backward, False),
-            ("⏸", self._pause_playback, False),
-            ("Play ▶", self._play_forward, True),
-            ("Step >", self._step_forward, False),
+        self._transport_label_pairs = [
+            ("|<", "|<"),
+            ("< Step", "<"),
+            ("◀ Back", "◀"),
+            ("⏸", "⏸"),
+            ("Play ▶", "▶"),
+            ("Step >", ">"),
+        ]
+        for (full_lbl, _short_lbl), cb, is_acc in [
+            (self._transport_label_pairs[0], self._reset_cube_playback, False),
+            (self._transport_label_pairs[1], self._step_backward, False),
+            (self._transport_label_pairs[2], self._play_backward, False),
+            (self._transport_label_pairs[3], self._pause_playback, False),
+            (self._transport_label_pairs[4], self._play_forward, True),
+            (self._transport_label_pairs[5], self._step_forward, False),
         ]:
-            b = make_btn(lbl, sc, on_release=cb, accent=is_acc, font_size=11)
+            b = make_btn(full_lbl, sc, on_release=cb, accent=is_acc, font_size=11)
             self.transport_btns.append(b)
             pb_r3.add_widget(b)
         self.play_box.add_widget(pb_r3)
@@ -3515,10 +3703,9 @@ class RubiksCubeBasicApp(App):
         pb_r4.add_widget(self.tps_slider)
         pb_r4.add_widget(self.speed_lbl)
         self.play_box.add_widget(pb_r4)
+        self.play_box.bind(width=lambda _i, _w: self._update_playback_compactness())
 
-        self.root_box.add_widget(self.play_box)
-
-        # 4. Bottom Tab Bar (Translated | Algorithm | View & Skins)
+        # Tab Bar (Translated | Algorithm | View & Skins)
         self.tab_bar = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(4))
         self.bottom_tab_btns = {}
         for tkey, tlabel in [
@@ -3529,11 +3716,9 @@ class RubiksCubeBasicApp(App):
             b = make_btn(tlabel, sc, on_release=lambda k=tkey: self._switch_bottom_tab(k), accent=(tkey == self._active_bottom_tab), font_size=11)
             self.bottom_tab_btns[tkey] = b
             self.tab_bar.add_widget(b)
-        self.root_box.add_widget(self.tab_bar)
 
-        # 5. Active Bottom Tab Content Area
-        self.tab_content_host = BoxLayout(orientation="vertical", size_hint_y=0.70)
-        self.root_box.add_widget(self.tab_content_host)
+        # Active Tab Content Area
+        self.tab_content_host = BoxLayout(orientation="vertical", size_hint=(1, 1))
 
         self.tab_views = {
             "translated": self._build_translated_tab(sc),
@@ -3542,6 +3727,133 @@ class RubiksCubeBasicApp(App):
         }
         self._switch_bottom_tab("translated")
         return self.root_box
+
+    # --------------------------------------------------------------------------
+    # Responsive Wide / Portrait Layout, Split Ratio (30/70–70/30) & Fullscreen
+    # --------------------------------------------------------------------------
+
+    def _is_wide_layout(self):
+        return Window.width >= Window.height and Window.width >= dp(640)
+
+    def _detach_widget(self, w):
+        if w is not None and w.parent is not None:
+            w.parent.remove_widget(w)
+
+    def _apply_responsive_layout(self, force=False):
+        want_mode = "wide" if self._is_wide_layout() else "portrait"
+        if want_mode != self._layout_mode or force:
+            self._layout_mode = want_mode
+            self.main_area.clear_widgets()
+            self.left_pane.clear_widgets()
+            self.right_pane.clear_widgets()
+            for w in (self.viewport, self.play_box, self.tab_bar, self.tab_content_host, self.split_divider):
+                self._detach_widget(w)
+
+            if want_mode == "wide":
+                self.main_area.orientation = "horizontal"
+                self.main_area.spacing = dp(2)
+                self.viewport.size_hint = (1, 1)
+                self.tab_content_host.size_hint = (1, 1)
+                self.left_pane.add_widget(self.viewport)
+                self.left_pane.add_widget(self.play_box)
+                self.right_pane.add_widget(self.tab_bar)
+                self.right_pane.add_widget(self.tab_content_host)
+                self.left_pane.size_hint = (self.split_ratio, 1)
+                self.right_pane.size_hint = (1.0 - self.split_ratio, 1)
+                self.main_area.add_widget(self.left_pane)
+                self.main_area.add_widget(self.split_divider)
+                self.main_area.add_widget(self.right_pane)
+            else:
+                self.main_area.orientation = "vertical"
+                self.main_area.spacing = dp(4)
+                self.viewport.size_hint = (1, 0.30)
+                self.tab_content_host.size_hint = (1, 0.70)
+                self.main_area.add_widget(self.viewport)
+                self.main_area.add_widget(self.play_box)
+                self.main_area.add_widget(self.tab_bar)
+                self.main_area.add_widget(self.tab_content_host)
+
+        elif want_mode == "wide":
+            self.left_pane.size_hint = (self.split_ratio, 1)
+            self.right_pane.size_hint = (1.0 - self.split_ratio, 1)
+
+        self._sync_split_controls()
+        Clock.schedule_once(lambda _dt: self._update_playback_compactness(), 0)
+        self._schedule_render()
+
+    def _on_window_resize(self, *_args):
+        self._apply_responsive_layout()
+
+    def _on_window_keyboard(self, _window, key, *_args):
+        # F11 = 292 (toggle fullscreen on desktop); Esc = 27 (exit fullscreen if active)
+        if not IS_ANDROID:
+            if key == 292:
+                self._toggle_fullscreen()
+                return True
+            if key == 27 and self.is_fullscreen:
+                self._set_fullscreen(False)
+                return True
+        return False
+
+    def _toggle_fullscreen(self):
+        self._set_fullscreen(not self.is_fullscreen)
+
+    def _set_fullscreen(self, enabled):
+        if IS_ANDROID:
+            return
+        self.is_fullscreen = bool(enabled)
+        try:
+            Window.fullscreen = "auto" if self.is_fullscreen else False
+        except Exception:
+            self.is_fullscreen = False
+        if self.btn_hdr_full is not None:
+            self.btn_hdr_full.text = "Exit Full" if self.is_fullscreen else "Full (F11)"
+            style_btn(self.btn_hdr_full, self.get_active_scheme(), accent=self.is_fullscreen)
+        Clock.schedule_once(lambda _dt: self._apply_responsive_layout(), 0.05)
+
+    def _update_playback_compactness(self):
+        if not hasattr(self, "play_box") or not hasattr(self, "transport_btns"):
+            return
+        compact = self.play_box.width > 0 and self.play_box.width < dp(390)
+        for btn, (full_lbl, short_lbl) in zip(self.transport_btns, self._transport_label_pairs):
+            want = short_lbl if compact else full_lbl
+            if btn.text != want:
+                btn.text = want
+        self.btn_setup_case.text = "⟲" if compact else "⟲ Setup"
+        self.btn_setup_case.width = dp(38) if compact else dp(68)
+        self.btn_loop.width = dp(60) if compact else dp(72)
+        self.speed_lbl.width = dp(52) if compact else dp(62)
+
+    def _set_split_ratio(self, ratio, save=True):
+        clamped = max(MIN_SPLIT_RATIO, min(MAX_SPLIT_RATIO, float(ratio)))
+        self.split_ratio = round(clamped, 3)
+        if self._layout_mode == "wide":
+            self.left_pane.size_hint = (self.split_ratio, 1)
+            self.right_pane.size_hint = (1.0 - self.split_ratio, 1)
+        self._sync_split_controls()
+        Clock.schedule_once(lambda _dt: self._update_playback_compactness(), 0)
+        self._schedule_render()
+        if save:
+            self.save_settings()
+
+    def _on_split_slider_changed(self, _inst, val):
+        if self._syncing_ui:
+            return
+        self._set_split_ratio(float(val) / 100.0, save=True)
+
+    def _sync_split_controls(self):
+        pct = int(round(self.split_ratio * 100))
+        right_pct = 100 - pct
+        if hasattr(self, "lbl_split"):
+            mode_note = "" if self._layout_mode == "wide" else " (Landscape/Wide)"
+            self.lbl_split.text = f"Wide Split: Cube {pct}% / Panels {right_pct}%{mode_note}"
+        if hasattr(self, "split_slider"):
+            self._syncing_ui = True
+            self.split_slider.value = pct
+            self._syncing_ui = False
+        sc = self.get_active_scheme()
+        for preset_pct, btn in self.split_preset_btns.items():
+            style_btn(btn, sc, accent=(abs(pct - preset_pct) <= 1))
 
     def _switch_bottom_tab(self, tab_key):
         self._active_bottom_tab = tab_key
@@ -3715,11 +4027,11 @@ class RubiksCubeBasicApp(App):
         box = BoxLayout(orientation="vertical", spacing=dp(8), size_hint_y=None, padding=[dp(2), dp(4), dp(2), dp(12)])
         box.bind(minimum_height=box.setter("height"))
 
-        # Card 1: Puzzle & Cube View
+        # Card 1: Puzzle, 3D Cube View & Wide Layout Split (30/70–70/30)
         self.view_card = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6), padding=dp(8))
         self.view_card.bind(minimum_height=self.view_card.setter("height"))
         paint_bg(self.view_card, sc["panel"], border_hex=sc["border"], radius=dp(5))
-        self.lbl_view_hdr = make_wrapped_label("Puzzle & 3D Cube View", sc, font_size=12, bold=True, accent=True)
+        self.lbl_view_hdr = make_wrapped_label("Puzzle, 3D View & Wide Layout Split", sc, font_size=12, bold=True, accent=True)
         self.view_card.add_widget(self.lbl_view_hdr)
 
         r_puz = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(6))
@@ -3761,6 +4073,34 @@ class RubiksCubeBasicApp(App):
         r_proj.add_widget(self.proj_spn)
         r_proj.add_widget(self.anim_spn)
         self.view_card.add_widget(r_proj)
+
+        # Wide / Landscape Split Controls (30/70 to 70/30, synced with draggable divider)
+        init_pct = int(round(self.split_ratio * 100))
+        self.lbl_split = make_wrapped_label(
+            f"Wide Split: Cube {init_pct}% / Panels {100 - init_pct}%",
+            sc, font_size=11, bold=True,
+        )
+        self.view_card.add_widget(self.lbl_split)
+
+        r_split_presets = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(4))
+        self.split_preset_btns = {}
+        for p in SPLIT_PRESETS:
+            b = make_btn(
+                f"{p}/{100 - p}",
+                sc,
+                on_release=lambda val=p: self._set_split_ratio(val / 100.0, save=True),
+                accent=(abs(init_pct - p) <= 1),
+                font_size=10,
+            )
+            self.split_preset_btns[p] = b
+            r_split_presets.add_widget(b)
+        self.view_card.add_widget(r_split_presets)
+
+        r_split_slider = BoxLayout(size_hint_y=None, height=dp(28), spacing=dp(6))
+        self.split_slider = Slider(min=30, max=70, step=1, value=init_pct)
+        self.split_slider.bind(value=self._on_split_slider_changed)
+        r_split_slider.add_widget(self.split_slider)
+        self.view_card.add_widget(r_split_slider)
 
         # Vertical & Horizontal Angle Sliders
         r_elev = BoxLayout(size_hint_y=None, height=dp(30), spacing=dp(6))
@@ -3927,7 +4267,7 @@ class RubiksCubeBasicApp(App):
             lbl.color = acc_rgba
         for lbl in (self.lbl_play_src, self.speed_lbl, self.orient_info_lbl, self.alg_font_lbl,
                     self.lbl_front, self.lbl_top, self.lbl_name, self.status_lbl,
-                    self.lbl_puz2, self.lbl_elev, self.lbl_yaw, self.lbl_sens, self.lbl_ares):
+                    self.lbl_puz2, self.lbl_split, self.lbl_elev, self.lbl_yaw, self.lbl_sens, self.lbl_ares):
             lbl.color = fg_rgba
         self.warn_lbl.color = warn_rgba
 
@@ -3945,6 +4285,11 @@ class RubiksCubeBasicApp(App):
                   self.btn_all_help, self.btn_welcome, self.btn_about):
             style_btn(b, sc, accent=False)
 
+        if self.btn_hdr_full is not None:
+            style_btn(self.btn_hdr_full, sc, accent=self.is_fullscreen)
+        if hasattr(self, "split_divider"):
+            self.split_divider.apply_scheme(sc)
+
         for b in (self.alg_menu_btn, self.btn_open_skins):
             style_btn(b, sc, accent=True)
 
@@ -3956,6 +4301,9 @@ class RubiksCubeBasicApp(App):
         style_btn(self.btn_tog_letters, sc, accent=self.show_letters)
         style_btn(self.btn_tog_ref, sc, accent=self.show_ref_cube)
         style_btn(self.btn_tog_welcome, sc, accent=bool(self.settings.get("show_welcome", True)))
+        cur_pct = int(round(self.split_ratio * 100))
+        for p, b in self.split_preset_btns.items():
+            style_btn(b, sc, accent=(abs(cur_pct - p) <= 1))
         for k, b in self.bottom_tab_btns.items():
             style_btn(b, sc, accent=(k == self._active_bottom_tab))
 
