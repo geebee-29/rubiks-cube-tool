@@ -1,11 +1,33 @@
-# rubiks_cube_tool_v91_single_file.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.1 — Single-File PySide6 + OpenGL)
+# rubiks_cube_tool_v91b.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.1b — Single-File PySide6 + OpenGL)
+#
+# Version 9.1b — revised by Claude Sonnet 5.5 (Anthropic) from v9.1.
+# Target environment: PySide6 6.12.1 (also intended to run on other PySide6 6.x releases).
 #
 # Standalone single-file edition combining all 8 v9.1 modules and embedded default data
 # (629+ built-in algorithms, 15 UI themes, and all 6 Help pages).
 # If an optional data/ folder (data/themes.json, data/algorithms/*.json, data/help/*.txt)
-# is placed beside this script, those external files automatically take priority and can be
-# edited live (use UI Themes -> Reload Themes to reload data/themes.json without restarting).
+# is placed beside this script (or beside the .exe when packaged), those external files
+# automatically take priority and can be edited live (use UI Themes -> Reload Themes to reload
+# data/themes.json without restarting).
+#
+# What's new in 9.1b (revised by Claude Sonnet 5.5)
+#   * Cube Skins accept every image format the installed Qt can decode. The list is detected at
+#     startup from Qt's image plugins: JPEG/PNG/BMP/GIF/WebP always, plus (with the plugins that ship
+#     in the PySide6 wheels) TIFF, ICO/CUR, ICNS, SVG/SVGZ, TGA, WBMP, PBM/PGM/PPM/PNM, XBM and XPM,
+#     and AVIF, HEIC/HEIF, JP2, JXL, DDS, EXR, etc. whenever a matching Qt plugin is installed.
+#     Any animated format reported by Qt (GIF, WebP, ...) plays as an animated skin.
+#   * Photos honour EXIF orientation; SVG skins are rasterised sharply at skin resolution; Qt's default
+#     256 MB image allocation limit is raised so very large TIFF/PNG/JPEG skins can load.
+#   * Cube snapshots can be saved as PNG, JPEG, WebP, TIFF or BMP (whatever Qt can write).
+#   * Settings and algorithm-library files are saved atomically (temp file + replace), and a corrupt
+#     settings file is copied to "<name>.corrupt-<timestamp>" instead of being silently discarded.
+#   * Frozen-exe aware: the optional data/ folder is looked up beside the .exe when packaged.
+#   * Fixed the string-based settings version comparison; library import now reports unrecognised
+#     JSON files instead of silently "succeeding" with nothing; per-value validation of view angles.
+#   * Performance: PyOpenGL error-checking/logging disabled by default (set RUBIKS_GL_DEBUG=1 to turn it
+#     back on), animated-GIF frames throttled to the skin FPS setting, cached fonts and colour parsing.
+#   * About / Help / welcome text updated with the new version number and credits.
 #
 # Dependencies:
 #   Required:  pip install PySide6
@@ -15,6 +37,7 @@
 import csv
 import ctypes
 import datetime
+import functools
 import json
 import math
 import os
@@ -28,7 +51,7 @@ from collections import deque
 
 try:
     import PySide6
-    from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
+    from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
     from PySide6.QtGui import (
         QAction,
         QActionGroup,
@@ -37,6 +60,8 @@ try:
         QFont,
         QFontMetrics,
         QImage,
+        QImageReader,
+        QImageWriter,
         QKeySequence,
         QMovie,
         QPainter,
@@ -83,7 +108,7 @@ try:
     )
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 9.1.\n"
+        "PySide6 is required to run Version 9.1b.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
@@ -103,8 +128,13 @@ except Exception:
     HAS_QT_OPENGL = False
 
 try:
-    from OpenGL import GL
     import OpenGL as _pyopengl_pkg
+    # PyOpenGL performs a glGetError() round-trip after every GL call by default. Turning that off is a
+    # large CPU saving for the immediate-mode renderer. Set RUBIKS_GL_DEBUG=1 to re-enable while debugging.
+    if not os.environ.get("RUBIKS_GL_DEBUG"):
+        _pyopengl_pkg.ERROR_CHECKING = False
+        _pyopengl_pkg.ERROR_LOGGING = False
+    from OpenGL import GL
     HAS_PYOPENGL = True
     PYOPENGL_VERSION = getattr(_pyopengl_pkg, "__version__", "Installed")
 except Exception:
@@ -129,7 +159,7 @@ _EMBEDDED_THEMES = json.loads("{\"Classic Light\": {\"bg\": \"#ECEFF4\", \"panel
 
 _EMBEDDED_ALGORITHMS = json.loads("{\"basics.json\": [{\"name\": \"Sexy Move\", \"alg\": \"R U R' U'\"}, {\"name\": \"Sune\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"Sledgehammer\", \"alg\": \"R' F R F'\"}, {\"name\": \"Niklas\", \"alg\": \"U R U' L' U R' U' L\"}], \"cfop_2look_oll.json\": [{\"name\": \"2-Look: Line (OLL 45)\", \"alg\": \"F R U R' U' F'\"}, {\"name\": \"2-Look: Corner / L-Shape (OLL 44)\", \"alg\": \"f R U R' U' f'\"}, {\"name\": \"2-Look: Dot (Line + Corner)\", \"alg\": \"F R U R' U' F'\\nf R U R' U' f'\"}, {\"name\": \"OLL 27 \u2014 Sune\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"OLL 26 \u2014 Anti-Sune\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"OLL 21 \u2014 H (Double Sune)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"OLL 22 \u2014 Pi (Bruno)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"OLL 25 \u2014 L (Bowtie)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"OLL 24 \u2014 T (Chameleon)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"OLL 23 \u2014 U (Headlights)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}], \"cfop_oll.json\": [{\"group\": \"Dot Cases (1\u20134, 17\u201320)\", \"algorithms\": [{\"name\": \"OLL 1 \u2014 Runway\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}, {\"name\": \"OLL 2 \u2014 Zamboni\", \"alg\": \"F R U R' U' F' f R U R' U' f'\"}, {\"name\": \"OLL 3 \u2014 Anti-Mouse\", \"alg\": \"f R U R' U' f' U' F R U R' U' F'\"}, {\"name\": \"OLL 4 \u2014 Mouse\", \"alg\": \"f R U R' U' f' U F R U R' U' F'\"}, {\"name\": \"OLL 17 \u2014 Slash\", \"alg\": \"R U R' U R' F R F' U2 R' F R F'\"}, {\"name\": \"OLL 18 \u2014 Crown\", \"alg\": \"r U R' U R U2 r2 U' R U' R' U2 r\"}, {\"name\": \"OLL 19 \u2014 Bunny\", \"alg\": \"M U R U R' U' M' R' F R F'\"}, {\"name\": \"OLL 20 \u2014 X-Checkers\", \"alg\": \"r U R' U' M2 U R U' R' U' M'\"}]}, {\"group\": \"T, C & W Shapes\", \"algorithms\": [{\"name\": \"OLL 33 \u2014 T Key\", \"alg\": \"R U R' U' R' F R F'\"}, {\"name\": \"OLL 45 \u2014 T Suit Up\", \"alg\": \"F R U R' U' F'\"}, {\"name\": \"OLL 34 \u2014 C City\", \"alg\": \"R U R2 U' R' F R U R U' F'\"}, {\"name\": \"OLL 46 \u2014 C Seesaw\", \"alg\": \"R' U' R' F R F' U R\"}, {\"name\": \"OLL 36 \u2014 W Sea Weed\", \"alg\": \"L' U' L U' L' U L U L F' L' F\"}, {\"name\": \"OLL 38 \u2014 W Mario\", \"alg\": \"R U R' U R U' R' U' R' F R F'\"}]}, {\"group\": \"Squares & Lightning\", \"algorithms\": [{\"name\": \"OLL 5 \u2014 Lefty Square\", \"alg\": \"l' U2 L U L' U l\"}, {\"name\": \"OLL 6 \u2014 Righty Square\", \"alg\": \"r U2 R' U' R U' r'\"}, {\"name\": \"OLL 7 \u2014 Wide Sune\", \"alg\": \"r U R' U R U2 r'\"}, {\"name\": \"OLL 8 \u2014 Left Wide Sune\", \"alg\": \"l' U' L U' L' U2 l\"}, {\"name\": \"OLL 11 \u2014 Downstairs\", \"alg\": \"r U R' U R' F R F' R U2 r'\"}, {\"name\": \"OLL 12 \u2014 Upstairs\", \"alg\": \"M' R' U' R U' R' U2 R U' M\"}, {\"name\": \"OLL 39 \u2014 Fung\", \"alg\": \"L F' L' U' L U F U' L'\"}, {\"name\": \"OLL 40 \u2014 Anti-Fung\", \"alg\": \"R' F R U R' U' F' U R\"}]}, {\"group\": \"Fish & Knight Shapes\", \"algorithms\": [{\"name\": \"OLL 9 \u2014 Kite\", \"alg\": \"R U R' U' R' F R2 U R' U' F'\"}, {\"name\": \"OLL 10 \u2014 Anti-Kite\", \"alg\": \"R U R' U R' F R F' R U2 R'\"}, {\"name\": \"OLL 35 \u2014 Fish Salad\", \"alg\": \"R U2 R2 F R F' R U2 R'\"}, {\"name\": \"OLL 37 \u2014 Mounted Fish\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"OLL 13 \u2014 Gun\", \"alg\": \"r U' r' U' r U r' F' U F\"}, {\"name\": \"OLL 14 \u2014 Anti-Gun\", \"alg\": \"R' F R U R' F' R F U' F'\"}, {\"name\": \"OLL 15 \u2014 Squeegee\", \"alg\": \"r' U' r R' U' R U r' U r\"}, {\"name\": \"OLL 16 \u2014 Anti-Squeegee\", \"alg\": \"r U r' R U R' U' r U' r'\"}]}, {\"group\": \"P & Awkward Shapes\", \"algorithms\": [{\"name\": \"OLL 31 \u2014 Couch\", \"alg\": \"R' U' F U R U' R' F' R\"}, {\"name\": \"OLL 32 \u2014 Anti-Couch\", \"alg\": \"S R U R' U' R' F R f'\"}, {\"name\": \"OLL 43 \u2014 Anti-P\", \"alg\": \"f' L' U' L U f\"}, {\"name\": \"OLL 44 \u2014 P Shape\", \"alg\": \"f R U R' U' f'\"}, {\"name\": \"OLL 29 \u2014 Awkward 1\", \"alg\": \"M U R U R' U' R' F R F' M'\"}, {\"name\": \"OLL 30 \u2014 Awkward 2\", \"alg\": \"F U R U2 R' U' R U2 R' U' F'\"}, {\"name\": \"OLL 41 \u2014 Awkward 3\", \"alg\": \"R U R' U R U2 R' F R U R' U' F'\"}, {\"name\": \"OLL 42 \u2014 Awkward 4\", \"alg\": \"R' U' R U' R' U2 R F R U R' U' F'\"}]}, {\"group\": \"Line & L Shapes\", \"algorithms\": [{\"name\": \"OLL 51 \u2014 Bottlecap\", \"alg\": \"f R U R' U' R U R' U' f'\"}, {\"name\": \"OLL 52 \u2014 Rice Cooker\", \"alg\": \"R' F' U' F U' R U R' U R\"}, {\"name\": \"OLL 55 \u2014 Highway\", \"alg\": \"R U2 R2 U' R U' R' U2 F R F'\"}, {\"name\": \"OLL 56 \u2014 Streetlights\", \"alg\": \"r' U' r U' R' U R U' R' U R r' U r\"}, {\"name\": \"OLL 47 \u2014 Anti-Breakneck\", \"alg\": \"F' L' U' L U L' U' L U F\"}, {\"name\": \"OLL 48 \u2014 Breakneck\", \"alg\": \"F R U R' U' R U R' U' F'\"}, {\"name\": \"OLL 49 \u2014 Right Squeezy\", \"alg\": \"r U' r2 U r2 U r2 U' r\"}, {\"name\": \"OLL 50 \u2014 Left Squeezy\", \"alg\": \"r' U r2 U' r2 U' r2 U r'\"}, {\"name\": \"OLL 53 \u2014 Frying Pan\", \"alg\": \"r' U' R U' R' U R U' R' U2 r\"}, {\"name\": \"OLL 54 \u2014 Anti-Frying Pan\", \"alg\": \"r U R' U R U' R' U R U2 r'\"}]}, {\"group\": \"All Corners Oriented\", \"algorithms\": [{\"name\": \"OLL 28 \u2014 Stealth\", \"alg\": \"r U R' U' M U R U' R'\"}, {\"name\": \"OLL 57 \u2014 Mummy (H-EO)\", \"alg\": \"R U R' U' M' U R U' r'\"}]}], \"cfop_pll.json\": {\"AI Searched (Standard)\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"Ub Perm\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U M2 U2 M2 U M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U M2 U M2 U M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"x R2 F R F' R U2 r' U r U2 x'\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 U' D R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"R' U' R U D' R2 U R' U R U' R U' R2 D\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 U' R U' R U R' U R2 U D' R U' R' D\"}, {\"name\": \"Gd Perm\", \"alg\": \"R U R' U' D R2 U' R U' R' U R' U R2 D'\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' F R' F' R U' R\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}], \"J Perm\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"Ub Perm\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U' M2 U2 M2 U' M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U' M2 U' M2 U' M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"l' U R' D2 R U' R' D2 R2\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"x R2 F R F' R U2 r' U r U2 x'\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R2 D' R U R' D R U' R U' R' U R U R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 U' D R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"R' U' R U D' R2 U R' U R U' R U' R2 D\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 U' R U' R U R' U R2 U D' R U' R' D\"}, {\"name\": \"Gd Perm\", \"alg\": \"R U R' U' D R2 U' R U' R' U R' U R2 D'\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' F R' F' R U' R\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}], \"CubeHead\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U R' U R' U' R2 U' R' U R' U R\"}, {\"name\": \"Ub Perm\", \"alg\": \"R' U R' U' R' U' R' U R U R2\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U' M2 U2 M2 U' M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U' M2 U' M2 U' M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"x R2 F R F' R U2 r' U r U2 x'\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 D U' R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"R' U' R U D' R2 U R' U R U' R U' R2 D\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 F2 R U2 R U2 R' F R U R' U' R' F R2\"}, {\"name\": \"Gd Perm\", \"alg\": \"D' R U R' U' D R2 U' R U' R' U R' U R2\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' U' R U' f R f'\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}], \"CubeSkills (Feliks Zemdegs)\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"Ub Perm\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U M2 U2 M2 U M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U M2 U M2 U M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"R' U L' U2 R U' R' U2 R L\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 u R' U R' U' R u' R2 y' R' U R\"}, {\"name\": \"Gb Perm\", \"alg\": \"F' U' F R2 u R' U R U' R u' R2\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 U' R U' R U R' U R2 D' U R U' R' D\"}, {\"name\": \"Gd Perm\", \"alg\": \"R U R' y' R2 u' R U' R' U R' u R2\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U L' U2 R U' L R' U L' U2 R U' L\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' y R' F' R2 U' R' U R' F R F\"}], \"Yiheng Wang (Modern Pro)\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U R' U R' U' R2 U' R' U R' U R\"}, {\"name\": \"Ub Perm\", \"alg\": \"R' U R' U' R' U' R' U R U R2\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U2 M2 U M2 U2 M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U M2 U M2 U M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"L' U' L F L' U' L U L F' L2 U L\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 U' D R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"F' U' F R2 u R' U R U' R u' R2\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 F2 R U2 R U2 R' F R U R' U' R' F R2\"}, {\"name\": \"Gd Perm\", \"alg\": \"D' R U R' U' D R2 U' R U' R' U R' U R2\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' U' R U' f R f'\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}]}, \"roux.json\": {\"twolook_cmll\": [{\"name\": \"1. Sune (OCLL)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"2. Anti-Sune (OCLL)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"3. H / Double Sune (OCLL)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"4. Pi / Bruno (OCLL)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"5. U / Headlights (OCLL)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"6. T / Chameleon (OCLL)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"7. L / Bowtie (OCLL)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"8. Adjacent Corner Swap (Jb)\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"9. Diagonal Corner Swap (Y)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}], \"lse_essentials\": [{\"name\": \"EO: Arrow (3U + 1D)\", \"alg\": \"M' U M'\"}, {\"name\": \"EO: Good Arrow (DF + 3U)\", \"alg\": \"M' U' M\"}, {\"name\": \"EO: 2-Flip Opposite\", \"alg\": \"M' U M' U2 M' U M'\"}, {\"name\": \"EO: 2-Flip Adjacent\", \"alg\": \"M' U M U' M' U M'\"}, {\"name\": \"EO: 4-Flip (All U Bad)\", \"alg\": \"M' U2 M' U2 M' U M'\"}, {\"name\": \"EO: 6-Flip (All LSE Bad)\", \"alg\": \"R U' r' U' M' U r U r'\"}, {\"name\": \"4b: UL/UR Insert (Top Pair)\", \"alg\": \"U2 M2 U2\"}, {\"name\": \"4c: 3-Cycle (Front / Back)\", \"alg\": \"M' U2 M U2\"}, {\"name\": \"4c: Opposite Bars (M2 U2 M2)\", \"alg\": \"U2 M2 U2 M2\"}, {\"name\": \"4c: Dots / 4-Edge Swap\", \"alg\": \"E2 M E2 M'\"}], \"cmll_sets\": {\"Kian Mansour\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"r U' r2 U r2 U r2 U' r\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' F R U F U' R U R' U' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U2 R' F R2 U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U' R' U R U2 R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' F' U' F U' R U R' U R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U' F' U F R\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"F R2 D R' U R D' R2 U' F'\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"l' U' L U l F' L' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"r' U r U2 R2 F R F' R\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U2 R' U' R U' R2 U2 R U R' U R\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R2 D' R U' R' D R U' R U R' U R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"r U' r' U' r U r' F' U F\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R' U' R U' R' U2 R\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 R' F R F'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U2 R' F R' F' R U' R U' R'\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F R U' R' U' R U2 R' U' F'\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}]}], \"Sean Patrick Villanueva\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R' U' R U' R' U R U' R' U2 R\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R' F' R U2 R U2 R' F U' R U' R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 R' F R F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' U2 R U R' U' R U2 R f' U' f\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U R' U R U' B U' B' R'\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U' L' U R' U L U L' U L\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"F R2 D R' U R D' R2 U' F'\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R' U' R' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' U' R' D' R U R' D R2\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"F R' F R2 U' R' U' R U R' F2\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R U' R2 D' r U2 r' D R2 U R'\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"L' U2 L U L' U L\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"L' U2 L U2 L F' L' F\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"F R' U2 R F' R' F U2 F' R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R' U R U2 R' U R U2 R D R' U' R D' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 r' F R F' M'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R' U' R U' R' U R' D' R U R' D R2\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R' F' R U R' U' R' F R2 U' R' U2 R\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"R' U' R U R' F' R U R' U' R' F R2\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U2 R' U' R U R' U' R U R' U' R U' R'\"}]}], \"Alexander Lau (Alex Lau)\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R U R' U' R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R' F R2 U' R' U' R U R' F' R U R' U' F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"R' F2 R2 U2 R' F2 R U2 R2 F2 R\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"L' U' L U' L' U' R U' L U R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R' F R2 B' R2 F' R2 B R'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 r' F R F' M'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' F' U' F U' R U S' R' U R S\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U R' U F' R U2 R' U2 R' F R\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R U' R' U' R U R D R' U R D' R2\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R D R' U' R D' R2\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"F U R U2 R' U R U R' F'\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"L U' L' U2 L R U' L' U R'\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R' U2 R U R' U R2 U2 R' U' R U' R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"R U R' U' R U' R' F' U' F R U R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R' U2 R U2 R B' R' B\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R U R' U' R' F R F' R U R' U R U2 R'\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"L' U' L U' L' U2 L\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R' U' R U' R2 D' R U2 R' D R2\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"F' L U2 L' F L F' U2 F L'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R' U' R U' R' U2 R F' L' U' L U F\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"R' F R B' R' F' R B\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R U R' U' R' F R2 U' R' U R U R' F'\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U2 R U R' U' R U R' U' R U R' U R\"}]}], \"CriticalCubing\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"L' U' L F L' U' L U L F' L2 U L\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"F U R U' R' U R U' R' F'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' F R U F U' R U R' U' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F U R U' R' U R U' R2 F' R U R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R2 D' R U R' D R U R U' R' U' R\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U' R U' R' U2 R U' R' U2 R U R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R' F R U' R' U' R U R' F' R U R' U' R' F R F' R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' F' r U R U' r' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' F R U R' U' R' F' R2 U' R' U2 R\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"L' U' L U' L' U2 L R U R' U R U2 R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"r U R' U' r' F R F' R U R' U R U2 R'\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"r U' r' U' r U r' F' U F\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U2 R' F R' F' R U' R U' R'\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"R' U L U' R U L'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"F R U R' U' F' R U R' U R U2 R'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U2 R' U' R U' R' U2 R U R' U R U2 R'\"}]}], \"Gilles Roux (Classic)\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R U R' U' R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R' U2 R2 U R2 U R2 U2 R'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 R' F R F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' U' R U' R' U F' U F R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"L' U' L U' L' U2 L U2 R U' L' U R' U' L\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R U R' U R U2 R' U2 L' U R U' L U R'\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"F R U R' U' F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"F R2 D R' U R D' R2 U' F'\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R' U' R' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R2 F2 R U2 R U2 R' F2 R U' R' U R\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U R' U R U2 R' L' U' L U' L' U2 L\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"L' U2 L U2 L F' L' F\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"R2 D' R U2 R' D R U2 R U R U R' U R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R U R' U R U' R D R' U' R D' R2\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"L U' R' U L' U' R\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R U' L' U R' U' L U R U R' U R U2 R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U2 R' F R' F' R U' R U' R'\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"L' U R U' L U R' U R U R' U R U2 R'\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U' R U' R' U R U' R' U R U' R' U2 R\"}]}]}}, \"zz.json\": {\"ocll\": [{\"name\": \"OCLL: Sune\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"OCLL: Anti-Sune\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"OCLL: H (Double Sune)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"OCLL: Pi (Bruno)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"OCLL: U (Headlights)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"OCLL: T (Chameleon)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"OCLL: L (Bowtie)\", \"alg\": \"F' r U R' U' r' F R\"}], \"epll\": [{\"name\": \"EPLL: Ua Perm (2-Gen RU)\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"EPLL: Ub Perm (2-Gen RU)\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"EPLL: H Perm (MU)\", \"alg\": \"M2 U M2 U2 M2 U M2\"}, {\"name\": \"EPLL: Z Perm (MU)\", \"alg\": \"M2 U M2 U M' U2 M2 U2 M' U2\"}], \"coll_sets\": {\"Phil Yu (asmallkitten)\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F U R U' R' U R U' R2 F' R U R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U R' U F' R U2 R' U2 R' F R\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R2 D' R U R' D R U R U' R' U' R\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R D R' U' R D' R2\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' U' R' D' R U R' D R2\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"L U' L' U2 L R U' L' U R'\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R' U2 R U R' U R2 U2 R' U' R U' R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F R U' R' U' R U2 R' U' F'\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R2 D' R U' R' D R U' R U R' U R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R' U' R U' R' U2 R\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"Zbigniew Zborowski (Classic)\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R' U' R U' R' U R U' R' U2 R\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"R' F2 R2 U2 R' F2 R U2 R2 F2 R\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"L' U' L U' L' U' R U' L U R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R' U2 R2 U R2 U R2 U2 R'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U' L' U R' U L U L' U L\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"L' U' L U' L' U2 L U2 R U' L' U R' U' L\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R U R' U R U2 R' U2 L' U R U' L U R'\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U' R U' R' U2 R U' R' U2 R U R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R2 F2 R U2 R U2 R' F2 R U' R' U R\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"L' U' L U' L' U2 L R U R' U R U2 R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R U' R2 D' r U2 r' D R2 U R'\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"R' F R B' R' F' R B\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"L' U R U' L U R' U R U R' U R U2 R'\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U' R U' R' U R U' R' U R U' R' U2 R\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"L' U2 L U L' U L\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"R2 D' R U2 R' D R U2 R U R U R' U R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R U R' U R U' R D R' U' R D' R2\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"L U' R' U L' U' R\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"L' U' L U' L' U2 L\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R U' L' U R' U' L U R U R' U R U2 R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"R' U L U' R U L'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"Conrad Rider\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R' F' R U2 R U2 R' F U' R U' R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R2 U' R U' R' U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 r' F R F' M'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' F' U' F U' R U S' R' U R S\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R U' R' U' R U R D R' U R D' R2\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R' F R U' R' U' R U R' F' R U R' U' R' F R F' R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"F U R U2 R' U R U R' F'\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' F R U R' U' R' F' R2 U' R' U2 R\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U R' U R U2 R' L' U' L U' L' U2 L\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R' F' R U R' U' R' F R2 U' R' U2 R\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"R' U' R U R' F' R U R' U' R' F R2\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U2 R U R' U' R U R' U' R U R' U R\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"F R' U2 R F' R' F U2 F' R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R' U R U2 R' U R U2 R D R' U' R D' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 r' F R F' M'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"F' L U2 L' F L F' U2 F L'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"Tao Yu\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R' F' R U2 R U2 R' F U' R U' R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 r' F R F' M'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U R U R' U' R' D' R U' R' D R2\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' F' r U R U' r' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U2 R' U' R U' R2 U2 R U R' U R\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R U' R2 D' r U2 r' D R2 U R'\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F R U' R' U' R U2 R' U' F'\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U2 R' U' R U' R' U2 R U R' U R U2 R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"r U R' U' r' F R F' R U R' U R U2 R'\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R' U R U2 R' U R U2 R D R' U' R D' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 r' F R F' M'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R' U' R U' R' U R' D' R U R' D R2\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"J Perm / CubeSkills (Feliks Zemdegs)\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F U R U' R' U R U' R2 F' R U R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' F' r U R U' r' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U R' U R U2 R' U' R U2 R' U' R U' R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R2 D' R U' R' D R U' R U R' U R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}]}, \"zbll_starter\": [{\"group\": \"H-ZBLL (5)\", \"algorithms\": [{\"name\": \"H-ZBLL 1 (2-Gen Double Sune)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H-ZBLL 2 (2-Gen Anti-Double Sune)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H-ZBLL 3 (2-Gen Back Double Sune)\", \"alg\": \"R' U' R U' R' U R U' R' U2 R\"}, {\"name\": \"H-ZBLL 4 (Triple Sexy F-Trigger)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H-ZBLL 5 (RUL Sune-Niklas)\", \"alg\": \"R U R' U R U L' U R' U' L\"}]}, {\"group\": \"T-ZBLL (5)\", \"algorithms\": [{\"name\": \"T-ZBLL 1 (2-Gen Sune-AntiSune)\", \"alg\": \"R U2 R' U' R U' R2 U2 R U R' U R\"}, {\"name\": \"T-ZBLL 2 (2-Gen Back Sune-AntiSune)\", \"alg\": \"R' U2 R U R' U R2 U2 R' U' R U' R'\"}, {\"name\": \"T-ZBLL 3 (Fat Sledge / Chameleon)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T-ZBLL 4 (RUD Wide-r Commutator)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T-ZBLL 5 (RUL Niklas T)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}]}, {\"group\": \"U-ZBLL (5)\", \"algorithms\": [{\"name\": \"U-ZBLL 1 (2-Gen Back-Sune Combo)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U-ZBLL 2 (2-Gen Front-Sune Combo)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U-ZBLL 3 (RUD Headlights Front)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U-ZBLL 4 (RUD Headlights Back)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U-ZBLL 5 (RUF Antisune-F)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}]}, {\"group\": \"L-ZBLL (5)\", \"algorithms\": [{\"name\": \"L-ZBLL 1 (2-Gen Triple Sune)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}, {\"name\": \"L-ZBLL 2 (2-Gen Double-U L-Combo)\", \"alg\": \"R U2 R' U' R U' R' U2 R U R' U R U2 R'\"}, {\"name\": \"L-ZBLL 3 (Inverse Fat Sledge)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L-ZBLL 4 (RUD Bowtie Front)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L-ZBLL 5 (RUD Bowtie Back)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}]}]}}")
 
-_EMBEDDED_HELP = json.loads("{\"controls\": \"3D MAIN CUBE DRAG CONTROLS (1 Axis at a Time, Smooth Snap on Release)\\n--------------------------------------------------------------------\\nDrag directly on the Main 3D Cube with the LEFT mouse button:\\n  \u2022 Drag LEFT / RIGHT anywhere   ->  Spin horizontally around the vertical Y axis\\n  \u2022 Drag UP / DOWN on LEFT half  ->  Tilt forward / backward around the X axis\\n  \u2022 Drag UP / DOWN on RIGHT half ->  Roll clockwise / counter-clockwise around Z\\n\\nWhen you release the mouse button, the cube smoothly snaps to the nearest exact\\n90\u00b0 face-aligned orientation.\\n\\nTHREE DEDICATED WORKING MODES (Mode menu or Ctrl+1 / Ctrl+2 / Ctrl+3)\\n---------------------------------------------------------------------\\n  1. Translation Mode (Ctrl+1)\\n     Full 3-column workspace with the 3D Main Cube, optional Original Position\\n     inset cube, live Face Mapping, Original Algorithm editor (with built-in\\n     Generate Random Scramble), and all 5 Translated Algorithm outputs.\\n     Use Cube View..., Reset View, FRONT / TOP Labels, Center Letters, and\\n     Show Original Position Cube directly inside the Puzzle & View card.\\n\\n  2. Playback Mode (Ctrl+2)\\n     Hides the Translated Algorithms column so the 3D Cube and Playback Studio\\n     have maximum room. Includes a clickable Move Timeline, Timeline Scrubber\\n     slider, stepped TPS slider + 1-click TPS presets (0.5\u201316 TPS), Real Pace\\n     elapsed solve clock, multi-solve csTimer dropdown, Setup Case, and Loop.\\n\\n  3. Timer / Stopwatch Mode (Ctrl+3)\\n     Dedicated WCA-style speedcubing stage:\\n     \u2022 Extra-large auto-scaling Timer Digits fill the main left viewport with\\n       a large Current Scramble banner above and OK / +2 / DNF / Delete Last\\n       controls right underneath.\\n     \u2022 Side-by-side 2D Flattened 6-Face Net (+ with Back on the right) and\\n       Mini 3D Scrambled Cube docked along the bottom\u2014both reflect any custom\\n       Cube Skin applied and can be individually shown or hidden.\\n     \u2022 Hold Spacebar (~0.30s) until digits turn green, release to start, and\\n       press any key to stop. Supports optional 15s WCA Inspection (+2 / DNF),\\n       custom or file-loaded scrambles, live Best / Mean / Ao5 / Ao12 stats,\\n       and csTimer JSON / CSV session export.\\n\\nMENU BAR OVERVIEW\\n-----------------\\n  File       \u2014 Preferences (Files, Performance, Custom Keybinds), Load Playback\\n               File, Save Cube Snapshot (PNG), Import / Export / Reset Algorithms\\n  Mode       \u2014 Switch between Translation, Playback, and Timer / Stopwatch Modes,\\n               plus Toggle Full Screen\\n  Puzzle     \u2014 Choose 2x2x2 through 7x7x7, Random Scramble, Inverse Setup, Reset\\n  UI Themes  \u2014 15 editable themes loaded from data/themes.json, Reset to Default,\\n               and Reload Themes for live editing without restarting\\n  Cube Skin  \u2014 Apply images, animated GIFs/WebP, or videos to any cube face\\n  Help       \u2014 All Help (6 tabs loaded from data/help/*.txt) and About\\n\\nDRAG-AND-DROP SUPPORT\\n---------------------\\n  \u2022 Drop a csTimer .json or algorithm file (.txt / .csv / .md) -> loads into Playback\\n  \u2022 Drop an image, GIF, or video onto the window -> applies it as a Cube Skin\\n  \u2022 Drop a folder containing face media files -> loads the entire Cube Skin\", \"translation\": \"ORIGINAL POSITION vs TRANSLATED POSITION\\n\u2022 Original Position (shown in the top-right corner inset cube) defines the starting orientation for your Original Algorithm. Changing it updates the inset cube and recalculates translations\u2014it does not rotate the Main Cube.\\n\u2022 Rotating the Main Cube selects the Translated Position (for example, turning the cube upside down or rotating to any of the 24 orientations). As Current View updates during rotation, Translated Position and Translated Algorithms update live.\\n\u2022 Dedicated Translated Algorithms Column (in Translation Mode):\\n  - Translated Position (Current View):\\n    1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.\\n    2. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.\\n    3. True Undo / Inverse (Translated Position): Reverses order AND inverts every turn in the Main Cube's view.\\n  - Original Position:\\n    4. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.\\n    5. True Undo / Inverse (Original Position): Reverses order AND inverts every turn in Original Position.\\n\u2022 Click the \u25b6 button next to any Translated Algorithm to switch Play Source and play it immediately.\", \"notation\": \"2x2x2 TO 7x7x7 MOVE NOTATION\\n\u2022 Face Turns: R, L, U, D, F, B (clockwise 90\u00b0 looking directly at that face).\\n\u2022 Modifiers: ' = counter-clockwise 90\u00b0 | 2 = 180\u00b0 double turn.\\n\u2022 Wide Turns (2 outer layers): Rw, Lw, Uw, Dw, Fw, Bw (or lowercase r, l, u, d, f, b).\\n\u2022 Big Cube Layered Turns (4x4\u20137x7):\\n  - Numbered inner slice: 2R, 3R (turns ONLY the 2nd or 3rd slice from the R face).\\n  - Numbered wide turns: 2Rw, 3Rw (turns the outer 2 or 3 layers together).\\n\u2022 Middle Slices (3x3, 5x5, 7x7): M (follows L), E (follows D), S (follows F).\\n\u2022 Whole-Cube Rotations: x (follows R), y (follows U), z (follows F).\", \"library_playback\": \"LIBRARY & 5-FIELD SEARCH\\n\u2022 Built-in Basics, OLL (with 2-Look OLL listed first), PLL (5 sets), Roux (2-Look CMLL, LSE Essentials, and 5 Full CMLL sets), and ZZ (OCLL + EPLL, ZBLL Starter, and 5 Full COLL sets) are locked references. Click 'Save Copy to Custom' to save variations.\\n\u2022 Click the Original Algorithm selector (or press Ctrl+K) to open the Popup Algorithm Browser with 5 simultaneous filters (Case/Name, Category, Cuber Set, Moves, and Algorithm) plus \u2605 Favorites.\\n\u2022 Generate Random Scramble lives right inside the Original Algorithm card (and inside Playback & Timer Modes), producing clean WCA-style non-redundant scrambles for 2x2x2\u20137x7x7.\\n\\nPLAYBACK SPEED (TPS), TIMELINE & FILES\\n\u2022 Playback speed is measured directly in Turns Per Second (0.25 TPS to 20.0 TPS, default 3.0 TPS).\\n\u2022 Playback Mode adds a scrubbable timeline slider, clickable move tokens, 1-click TPS presets, and multi-solve csTimer switching.\\n\u2022 Real Pace plays timestamped csTimer Bluetooth solves at their actual recorded pace.\\n\u2022 Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so pressing Play visibly solves the case.\\n\u2022 File -> Load Playback File (or Drag-and-Drop) supports csTimer JSON exports plus JSON/TXT/CSV/MD move files.\\n\u2022 File -> Save Cube Snapshot (PNG)... exports a timestamped screenshot of the current 3D cube view.\\n\\nTIMER / STOPWATCH MODE\\n\u2022 Hold the Timer key (Space by default) until the display turns green, then release to start; press any key to stop.\\n\u2022 Optional 15-second WCA Inspection tracks +2 / DNF automatically; use Load / Paste Own Scramble or Random Scramble and export your session to csTimer JSON or CSV.\\n\\nEXTERNAL DATA FILES (v9.1)\\n--------------------------\\n  \u2022 Built-in algorithms live as 6 method JSON files under data/algorithms/.\\n  \u2022 Your personal Custom & user Basics stay separate in rubiks_algorithms.json\\n    (stored in your Preferences folder so updates never overwrite them).\\n  \u2022 UI Themes live in data/themes.json \u2014 edit names or hex colors anytime and\\n    click UI Themes -> Reload Themes to apply them immediately.\\n  \u2022 All 6 Help pages live as plain text files under data/help/.\", \"cube_skins\": \"CUBE SKIN MENU (Static Images, Animated GIFs & Looping Videos)\\n\u2022 Cube Skin -> Select Cube Skin... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.\\n\u2022 Supported media types:\\n  - Static images: .jpg, .jpeg, .png, .bmp (1024\u00d71024)\\n  - Animated images: .gif, .webp (full animation with true per-frame timing & disposal)\\n  - Videos (muted, looping): .mp4, .webm, .mov, .mkv, .avi, .m4v\\n\u2022 Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png), or drag-and-drop media files / skin folders directly onto the Skins dialog or Main Window.\\n\u2022 Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.\\n\u2022 Picture Cube spans one image/video across the NxN face; Repeat Sticker repeats it on every sticker.\\n\u2022 Use Cube Skin -> Pause / Resume Animated Skins (or the dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.\\n\\nGPU RENDERING ACCELERATION (Preferences -> Animation & Performance)\\n\u2022 Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7\u00d77\u00d77 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.\\n\\nTIMER MODE 2D NET & SKINS\\n-------------------------\\n  \u2022 The flattened 6-face 2D net in Timer Mode reflects any active Cube Skin\\n    (static images, animated GIFs/WebP, videos, Picture Cube tile rotation,\\n    and gapped/gapless borders) alongside the Mini 3D Scrambled Cube.\\n  \u2022 Use Cube Skin -> Clear All Skins anytime to return to standard WCA colors.\", \"shortcuts\": \"KEYBOARD SHORTCUTS (Customizable in File -> Preferences -> Keybinds)\\n--------------------------------------------------------------------\\nAll shortcuts below reflect your currently configured keybinds. You can click\\nany action inside File -> Preferences -> Keybinds to assign your own keys or\\nreset individual / all bindings to defaults.\\n\\n{keybind_table}\\n\\nFIXED / CONTEXTUAL KEYS\\n-----------------------\\n  Escape                  Cancel active Timer hold/inspection, or exit Full Screen\\n  Any Key (Timer running) Immediately stops the running Timer and records solve\\n  Ctrl+Shift+Z            Alternate Redo Cube Action shortcut\\n  Enter / Double-click    Load highlighted item in Algorithm Browser or csTimer\\n\\nCLICKABLE MOVE TIMELINE\\n-----------------------\\n  \u2022 Click any move token in the Playback strip (Translation or Playback Mode)\\n    to jump the 3D cube straight to that step.\\n  \u2022 Drag the Timeline Scrubber in Playback Mode to scrub smoothly through solves.\"}")
+_EMBEDDED_HELP = json.loads("{\"controls\": \"3D MAIN CUBE DRAG CONTROLS (1 Axis at a Time, Smooth Snap on Release)\\n--------------------------------------------------------------------\\nDrag directly on the Main 3D Cube with the LEFT mouse button:\\n  \\u2022 Drag LEFT / RIGHT anywhere   ->  Spin horizontally around the vertical Y axis\\n  \\u2022 Drag UP / DOWN on LEFT half  ->  Tilt forward / backward around the X axis\\n  \\u2022 Drag UP / DOWN on RIGHT half ->  Roll clockwise / counter-clockwise around Z\\n\\nWhen you release the mouse button, the cube smoothly snaps to the nearest exact\\n90\\u00b0 face-aligned orientation.\\n\\nTHREE DEDICATED WORKING MODES (Mode menu or Ctrl+1 / Ctrl+2 / Ctrl+3)\\n---------------------------------------------------------------------\\n  1. Translation Mode (Ctrl+1)\\n     Full 3-column workspace with the 3D Main Cube, optional Original Position\\n     inset cube, live Face Mapping, Original Algorithm editor (with built-in\\n     Generate Random Scramble), and all 5 Translated Algorithm outputs.\\n     Use Cube View..., Reset View, FRONT / TOP Labels, Center Letters, and\\n     Show Original Position Cube directly inside the Puzzle & View card.\\n\\n  2. Playback Mode (Ctrl+2)\\n     Hides the Translated Algorithms column so the 3D Cube and Playback Studio\\n     have maximum room. Includes a clickable Move Timeline, Timeline Scrubber\\n     slider, stepped TPS slider + 1-click TPS presets (0.5\\u201316 TPS), Real Pace\\n     elapsed solve clock, multi-solve csTimer dropdown, Setup Case, and Loop.\\n\\n  3. Timer / Stopwatch Mode (Ctrl+3)\\n     Dedicated WCA-style speedcubing stage:\\n     \\u2022 Extra-large auto-scaling Timer Digits fill the main left viewport with\\n       a large Current Scramble banner above and OK / +2 / DNF / Delete Last\\n       controls right underneath.\\n     \\u2022 Side-by-side 2D Flattened 6-Face Net (+ with Back on the right) and\\n       Mini 3D Scrambled Cube docked along the bottom\\u2014both reflect any custom\\n       Cube Skin applied and can be individually shown or hidden.\\n     \\u2022 Hold Spacebar (~0.30s) until digits turn green, release to start, and\\n       press any key to stop. Supports optional 15s WCA Inspection (+2 / DNF),\\n       custom or file-loaded scrambles, live Best / Mean / Ao5 / Ao12 stats,\\n       and csTimer JSON / CSV session export.\\n\\nMENU BAR OVERVIEW\\n-----------------\\n  File       \\u2014 Preferences (Files, Performance, Custom Keybinds), Load Playback\\n               File, Save Cube Snapshot (PNG/JPEG/WebP/TIFF/BMP), Import / Export / Reset Algorithms\\n  Mode       \\u2014 Switch between Translation, Playback, and Timer / Stopwatch Modes,\\n               plus Toggle Full Screen\\n  Puzzle     \\u2014 Choose 2x2x2 through 7x7x7, Random Scramble, Inverse Setup, Reset\\n  UI Themes  \\u2014 15 editable themes loaded from data/themes.json, Reset to Default,\\n               and Reload Themes for live editing without restarting\\n  Cube Skin  \\u2014 Apply any supported image, animated GIF/WebP, or video to any cube face\\n  Help       \\u2014 All Help (6 tabs loaded from data/help/*.txt) and About\\n\\nDRAG-AND-DROP SUPPORT\\n---------------------\\n  \\u2022 Drop a csTimer .json or algorithm file (.txt / .csv / .md) -> loads into Playback\\n  \\u2022 Drop an image, GIF, or video onto the window -> applies it as a Cube Skin\\n  \\u2022 Drop a folder containing face media files -> loads the entire Cube Skin\\n\\nABOUT THIS BUILD\\n----------------\\n  Version 9.1b \\u2014 revised by Claude Sonnet 5.5 (Anthropic). Target: PySide6 6.12.1.\\n  \\u2022 Cube Skins accept all Qt-supported image formats (detected at startup), honour photo EXIF\\n    orientation and render SVG sharply.\\n  \\u2022 Snapshots can be saved as PNG, JPEG, WebP, TIFF or BMP.\\n  \\u2022 Safer saving (atomic writes + corrupt-settings recovery), exe-friendly data folder and\\n    performance tuning.\", \"translation\": \"ORIGINAL POSITION vs TRANSLATED POSITION\\n\\u2022 Original Position (shown in the top-right corner inset cube) defines the starting orientation for your Original Algorithm. Changing it updates the inset cube and recalculates translations\\u2014it does not rotate the Main Cube.\\n\\u2022 Rotating the Main Cube selects the Translated Position (for example, turning the cube upside down or rotating to any of the 24 orientations). As Current View updates during rotation, Translated Position and Translated Algorithms update live.\\n\\u2022 Dedicated Translated Algorithms Column (in Translation Mode):\\n  - Translated Position (Current View):\\n    1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.\\n    2. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.\\n    3. True Undo / Inverse (Translated Position): Reverses order AND inverts every turn in the Main Cube's view.\\n  - Original Position:\\n    4. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.\\n    5. True Undo / Inverse (Original Position): Reverses order AND inverts every turn in Original Position.\\n\\u2022 Click the \\u25b6 button next to any Translated Algorithm to switch Play Source and play it immediately.\", \"notation\": \"2x2x2 TO 7x7x7 MOVE NOTATION\\n\\u2022 Face Turns: R, L, U, D, F, B (clockwise 90\\u00b0 looking directly at that face).\\n\\u2022 Modifiers: ' = counter-clockwise 90\\u00b0 | 2 = 180\\u00b0 double turn.\\n\\u2022 Wide Turns (2 outer layers): Rw, Lw, Uw, Dw, Fw, Bw (or lowercase r, l, u, d, f, b).\\n\\u2022 Big Cube Layered Turns (4x4\\u20137x7):\\n  - Numbered inner slice: 2R, 3R (turns ONLY the 2nd or 3rd slice from the R face).\\n  - Numbered wide turns: 2Rw, 3Rw (turns the outer 2 or 3 layers together).\\n\\u2022 Middle Slices (3x3, 5x5, 7x7): M (follows L), E (follows D), S (follows F).\\n\\u2022 Whole-Cube Rotations: x (follows R), y (follows U), z (follows F).\", \"library_playback\": \"LIBRARY & 5-FIELD SEARCH\\n\\u2022 Built-in Basics, OLL (with 2-Look OLL listed first), PLL (5 sets), Roux (2-Look CMLL, LSE Essentials, and 5 Full CMLL sets), and ZZ (OCLL + EPLL, ZBLL Starter, and 5 Full COLL sets) are locked references. Click 'Save Copy to Custom' to save variations.\\n\\u2022 Click the Original Algorithm selector (or press Ctrl+K) to open the Popup Algorithm Browser with 5 simultaneous filters (Case/Name, Category, Cuber Set, Moves, and Algorithm) plus \\u2605 Favorites.\\n\\u2022 Generate Random Scramble lives right inside the Original Algorithm card (and inside Playback & Timer Modes), producing clean WCA-style non-redundant scrambles for 2x2x2\\u20137x7x7.\\n\\nPLAYBACK SPEED (TPS), TIMELINE & FILES\\n\\u2022 Playback speed is measured directly in Turns Per Second (0.25 TPS to 20.0 TPS, default 3.0 TPS).\\n\\u2022 Playback Mode adds a scrubbable timeline slider, clickable move tokens, 1-click TPS presets, and multi-solve csTimer switching.\\n\\u2022 Real Pace plays timestamped csTimer Bluetooth solves at their actual recorded pace.\\n\\u2022 Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so pressing Play visibly solves the case.\\n\\u2022 File -> Load Playback File (or Drag-and-Drop) supports csTimer JSON exports plus JSON/TXT/CSV/MD move files.\\n\\u2022 File -> Save Cube Snapshot (PNG)... exports a timestamped screenshot of the current 3D cube view.\\n\\nTIMER / STOPWATCH MODE\\n\\u2022 Hold the Timer key (Space by default) until the display turns green, then release to start; press any key to stop.\\n\\u2022 Optional 15-second WCA Inspection tracks +2 / DNF automatically; use Load / Paste Own Scramble or Random Scramble and export your session to csTimer JSON or CSV.\\n\\nEXTERNAL DATA FILES (v9.1b)\\n--------------------------\\n  \\u2022 Built-in algorithms live as 6 method JSON files under data/algorithms/.\\n  \\u2022 Your personal Custom & user Basics stay separate in rubiks_algorithms.json\\n    (stored in your Preferences folder so updates never overwrite them).\\n  \\u2022 UI Themes live in data/themes.json \\u2014 edit names or hex colors anytime and\\n    click UI Themes -> Reload Themes to apply them immediately.\\n  \\u2022 All 6 Help pages live as plain text files under data/help/.\\n  \\u2022 In a packaged .exe the optional data/ folder is looked up beside the .exe.\\n  \\u2022 Settings and algorithm files are saved atomically. If your settings file ever fails to parse,\\n    it is copied to <settings file>.corrupt-<timestamp> before defaults are loaded.\", \"cube_skins\": \"CUBE SKIN MENU (All Qt-Supported Images, Animated GIFs & Looping Videos)\\n\\u2022 Cube Skin -> Select Cube Skin... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.\\n\\u2022 Supported media types:\\n  - Static images: every format your Qt installation can decode (1024\\u00d71024 skin resolution).\\n    Always available: .jpg, .jpeg, .png, .bmp. The plugins that ship with the PySide6 wheels add\\n    .tif/.tiff, .ico, .cur, .icns, .svg/.svgz, .tga, .wbmp, .ppm/.pgm/.pbm/.pnm, .xbm and .xpm.\\n    Formats such as .avif, .heic/.heif, .jp2, .jxl, .dds and .exr appear automatically when the\\n    matching Qt image plugin (for example KImageFormats) is installed.\\n  - Animated images: .gif, .webp (full animation with true per-frame timing & disposal), plus any\\n    other animated format that a Qt plugin reports (for example animated PNG/AVIF).\\n  - Videos (muted, looping): .mp4, .webm, .mov, .mkv, .avi, .m4v\\n\\u2022 Photos are auto-rotated using their EXIF orientation. SVG skins are rasterised sharply at skin\\n  resolution. Multi-page TIFFs use their first page. Very large images are allowed.\\n\\u2022 Any file can also be chosen with the 'All Files' filter: if Qt recognises its contents it loads\\n  even when the file extension is unusual.\\n\\u2022 Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png), or drag-and-drop media files / skin folders directly onto the Skins dialog or Main Window.\\n\\u2022 Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.\\n\\u2022 Picture Cube spans one image/video across the NxN face; Repeat Sticker repeats it on every sticker.\\n\\u2022 Use Cube Skin -> Pause / Resume Animated Skins (or the dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.\\n\\nGPU RENDERING ACCELERATION (Preferences -> Animation & Performance)\\n\\u2022 Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7\\u00d77\\u00d77 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.\\n\\nTIMER MODE 2D NET & SKINS\\n-------------------------\\n  \\u2022 The flattened 6-face 2D net in Timer Mode reflects any active Cube Skin\\n    (static images, animated GIFs/WebP, videos, Picture Cube tile rotation,\\n    and gapped/gapless borders) alongside the Mini 3D Scrambled Cube.\\n  \\u2022 Use Cube Skin -> Clear All Skins anytime to return to standard WCA colors.\\n\\nPACKAGING NOTE (.exe builds)\\n----------------------------\\n  \\u2022 Formats are detected from the Qt image plugins present at startup. If you package the app\\n    with PyInstaller, keep PySide6's 'imageformats' plugin folder (the default hook does) -\\n    formats missing from the detected list below are simply unavailable in that build.\", \"shortcuts\": \"KEYBOARD SHORTCUTS (Customizable in File -> Preferences -> Keybinds)\\n--------------------------------------------------------------------\\nAll shortcuts below reflect your currently configured keybinds. You can click\\nany action inside File -> Preferences -> Keybinds to assign your own keys or\\nreset individual / all bindings to defaults.\\n\\n{keybind_table}\\n\\nFIXED / CONTEXTUAL KEYS\\n-----------------------\\n  Escape                  Cancel active Timer hold/inspection, or exit Full Screen\\n  Any Key (Timer running) Immediately stops the running Timer and records solve\\n  Ctrl+Shift+Z            Alternate Redo Cube Action shortcut\\n  Enter / Double-click    Load highlighted item in Algorithm Browser or csTimer\\n\\nCLICKABLE MOVE TIMELINE\\n-----------------------\\n  \\u2022 Click any move token in the Playback strip (Translation or Playback Mode)\\n    to jump the 3D cube straight to that step.\\n  \\u2022 Drag the Timeline Scrubber in Playback Mode to scrub smoothly through solves.\"}")
 
 
 # ==============================================================================
@@ -137,9 +167,14 @@ _EMBEDDED_HELP = json.loads("{\"controls\": \"3D MAIN CUBE DRAG CONTROLS (1 Axis
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "9.1"
+APP_VERSION = "9.1b"
+APP_REVISION_CREDIT = "Revised for v9.1b by: Claude Sonnet 5.5 (Anthropic)"
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, "frozen", False):
+    # PyInstaller & friends: __file__ points into a temp/_internal folder, so look beside the .exe instead.
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(APP_DIR, "data")
 ALG_DATA_DIR = os.path.join(DATA_DIR, "algorithms")
 HELP_DATA_DIR = os.path.join(DATA_DIR, "help")
@@ -219,11 +254,109 @@ DEFAULT_ALG_FONT = 15
 MIN_ALG_FONT = 9
 MAX_ALG_FONT = 21
 
-STATIC_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
-ANIM_IMAGE_EXTS = (".gif", ".webp")
+# --- Skin media formats -------------------------------------------------------------------
+# These are the guaranteed baseline. refresh_supported_media_formats() (called from main() once the
+# QApplication exists) replaces them with everything the installed Qt image plugins can decode.
+_CORE_STATIC_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
+_CORE_ANIM_EXTS = (".gif", ".webp")
 VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v")
+
+STATIC_IMAGE_EXTS = _CORE_STATIC_EXTS
+ANIM_IMAGE_EXTS = _CORE_ANIM_EXTS
 SKIN_IMAGE_EXTS = STATIC_IMAGE_EXTS + ANIM_IMAGE_EXTS
 SKIN_MEDIA_EXTS = STATIC_IMAGE_EXTS + ANIM_IMAGE_EXTS + VIDEO_EXTS
+
+# Qt format name -> every file extension that is decoded by that format.
+_IMAGE_FORMAT_ALIASES = {
+    "jpeg": (".jpg", ".jpeg", ".jpe", ".jfif", ".jif"),
+    "jpg": (".jpg", ".jpeg", ".jpe", ".jfif", ".jif"),
+    "tiff": (".tif", ".tiff"),
+    "tif": (".tif", ".tiff"),
+    "bmp": (".bmp", ".dib"),
+    "png": (".png", ".apng"),
+    "ppm": (".ppm", ".pnm"),
+    "pgm": (".pgm", ".pnm"),
+    "pbm": (".pbm", ".pnm"),
+    "svg": (".svg", ".svgz"),
+    "svgz": (".svg", ".svgz"),
+    "heif": (".heif", ".heic", ".hif"),
+    "heic": (".heif", ".heic", ".hif"),
+    "avif": (".avif", ".avifs"),
+    "jp2": (".jp2", ".j2k", ".jpf", ".jpx"),
+    "jxl": (".jxl",),
+}
+# Qt format names that are normally animated (anything else is loaded as a still image unless Qt's
+# reader reports animation support for the specific file; see SkinManager.load_face_file).
+_ANIM_FORMAT_NAMES = {"gif", "webp", "mng", "apng", "avifs", "heics"}
+
+
+def _detect_qt_image_exts():
+    """Return (static_exts, anim_exts) tuples built from Qt's installed image plugins."""
+    names = set()
+    try:
+        for raw in QImageReader.supportedImageFormats():
+            try:
+                names.add(bytes(raw).decode("ascii", "ignore").strip().lower())
+            except Exception:
+                continue
+    except Exception:
+        pass
+    names.discard("")
+
+    static_out = list(_CORE_STATIC_EXTS)
+    anim_out = list(_CORE_ANIM_EXTS)
+    seen = set(static_out) | set(anim_out)
+    for name in sorted(names):
+        target = anim_out if name in _ANIM_FORMAT_NAMES else static_out
+        for ext in _IMAGE_FORMAT_ALIASES.get(name, ("." + name,)):
+            if ext not in seen:
+                seen.add(ext)
+                target.append(ext)
+    return tuple(static_out), tuple(anim_out)
+
+
+def refresh_supported_media_formats():
+    """Re-detect the image formats Qt can decode and update the skin extension tuples in place."""
+    global STATIC_IMAGE_EXTS, ANIM_IMAGE_EXTS, SKIN_IMAGE_EXTS, SKIN_MEDIA_EXTS
+    static_x, anim_x = _detect_qt_image_exts()
+    STATIC_IMAGE_EXTS = static_x
+    ANIM_IMAGE_EXTS = anim_x
+    SKIN_IMAGE_EXTS = static_x + anim_x
+    SKIN_MEDIA_EXTS = SKIN_IMAGE_EXTS + VIDEO_EXTS
+    return len(SKIN_IMAGE_EXTS)
+
+
+def skin_format_summary_text(compact=False):
+    """Human-readable list of the skin formats available right now."""
+    stat = ", ".join(STATIC_IMAGE_EXTS)
+    anim = ", ".join(ANIM_IMAGE_EXTS)
+    vid = ", ".join(VIDEO_EXTS)
+    if compact:
+        return (
+            f"Supported media: Static images ({stat}); Animated ({anim}); "
+            f"and Looping Videos ({vid})."
+        )
+    return (
+        f"Static images ({len(STATIC_IMAGE_EXTS)}): {stat}\n"
+        f"Animated images ({len(ANIM_IMAGE_EXTS)}): {anim}\n"
+        f"Videos ({len(VIDEO_EXTS)}): {vid}"
+    )
+
+
+def _version_tuple(ver):
+    """'9.1b' -> (9, 1); '' -> (). Numeric comparison of dotted versions (string compare breaks at 10.x)."""
+    return tuple(int(p) for p in re.findall(r"\d+", str(ver)))[:3]
+
+
+def _log_once(msg, _seen=set()):
+    if msg in _seen:
+        return
+    _seen.add(msg)
+    try:
+        if sys.stderr is not None:
+            sys.stderr.write(msg + "\n")
+    except Exception:
+        pass
 
 FACE_DEFS = {
     "U": {"label": "White",  "name": "White (U)",  "color": "#F5F5F5", "normal": (0, 1, 0),  "u": (1, 0, 0),  "v": (0, 0, -1)},
@@ -304,7 +437,7 @@ def _sanitize_theme_dict(raw_entry):
 
 
 def reload_themes(path=THEMES_FILE):
-    """Load/reload UI themes from external data/themes.json if present, else embedded v9.1 themes.
+    """Load/reload UI themes from external data/themes.json if present, else embedded v9.1b themes.
     Updates BUILTIN_SCHEMES in-place and returns (theme_count, error_message_or_None).
     """
     err = None
@@ -428,7 +561,7 @@ ZZ_ZBLL_STARTER = _dicts_to_groups(_raw_zz.get("zbll_starter", [])) if isinstanc
 
 
 def load_help_text(name, fallback="Help file not found."):
-    """Read a help text file live from data/help/<name>.txt if present, else use embedded v9.1 help."""
+    """Read a help text file live from data/help/<name>.txt if present, else use embedded v9.1b help."""
     path = os.path.join(HELP_DATA_DIR, f"{name}.txt")
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -446,6 +579,12 @@ HELP_OUTPUTS = HELP_TRANSLATION
 HELP_NOTATION = load_help_text("notation", "Notation help file missing (data/help/notation.txt).")
 HELP_LIBRARY_PLAYBACK = load_help_text("library_playback", "Library & Playback help file missing (data/help/library_playback.txt).")
 HELP_SKINS = load_help_text("cube_skins", "Cube Skins help file missing (data/help/cube_skins.txt).")
+
+
+def get_skins_help_text():
+    """Cube Skin help page plus the exact formats Qt can decode on this computer."""
+    base = load_help_text("cube_skins", HELP_SKINS)
+    return base.rstrip() + "\n\nFORMATS DETECTED ON THIS COMPUTER\n----------------------------------\n" + skin_format_summary_text()
 
 
 def build_shortcuts_help_text(keybinds=None):
@@ -930,6 +1069,7 @@ class NxNCubeState:
 # UI-agnostic — zero Qt imports.
 # ==============================================================================
 
+@functools.lru_cache(maxsize=1024)
 def hex_to_rgb(h):
     h = h.lstrip("#")
     if len(h) == 3:
@@ -938,6 +1078,31 @@ def hex_to_rgb(h):
         return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
     except Exception:
         return (200, 200, 200)
+
+@functools.lru_cache(maxsize=64)
+def cached_font(family, size, bold=False):
+    """Shared QFont instances (creating fonts every frame is wasteful)."""
+    return QFont(family, size, QFont.Weight.Bold if bold else QFont.Weight.Normal)
+
+
+def snapshot_save_formats():
+    """Snapshot formats Qt can actually write: list of (label, suffixes, qt_format_name). PNG is always first."""
+    writable = set()
+    try:
+        for raw in QImageWriter.supportedImageFormats():
+            writable.add(bytes(raw).decode("ascii", "ignore").strip().lower())
+    except Exception:
+        pass
+    candidates = [
+        ("PNG Image", ("png",), "PNG"),
+        ("JPEG Image", ("jpg", "jpeg"), "JPG"),
+        ("WebP Image", ("webp",), "WEBP"),
+        ("TIFF Image", ("tif", "tiff"), "TIFF"),
+        ("BMP Image", ("bmp",), "BMP"),
+    ]
+    out = [c for c in candidates if c[0] == "PNG Image" or c[1][0] in writable or c[2].lower() in writable]
+    return out or [candidates[0]]
+
 
 def is_color_dark(hex_col):
     r, g, b = hex_to_rgb(hex_col)
@@ -1064,6 +1229,13 @@ def load_settings_file(path=SETTINGS_FILE):
         try:
             with open(path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
+            if not isinstance(loaded, dict):
+                raise ValueError("settings file root must be a JSON object")
+        except Exception:
+            # Keep a copy of the unreadable file so saved solves are never silently overwritten.
+            _quarantine_corrupt_file(path)
+            return d
+        try:
             for k in d:
                 if k in loaded:
                     if k == "output_visible" and isinstance(loaded[k], dict):
@@ -1103,7 +1275,7 @@ def load_settings_file(path=SETTINGS_FILE):
             except Exception:
                 fsize = DEFAULT_ALG_FONT
             prev_ver = str(loaded.get("settings_version", ""))
-            if (not prev_ver or prev_ver < "7.2") and fsize == 12:
+            if (not prev_ver or _version_tuple(prev_ver) < (7, 2)) and fsize == 12:
                 fsize = DEFAULT_ALG_FONT
             d["settings_version"] = APP_VERSION
             d["alg_font_size"] = max(MIN_ALG_FONT, min(MAX_ALG_FONT, fsize))
@@ -1147,18 +1319,59 @@ def load_settings_file(path=SETTINGS_FILE):
                 d["orig_top"] = valid_tops[0]
             d["loop_playback"] = bool(d.get("loop_playback", False))
             d["show_welcome"] = bool(d.get("show_welcome", True))
-            elev = float(d.get("view_angle_deg", DEFAULT_VIEW_ELEV))
-            d["view_angle_deg"] = elev if 0.0 <= elev <= 360.0 else DEFAULT_VIEW_ELEV
-            yaw = float(d.get("view_yaw_deg", DEFAULT_VIEW_YAW))
-            d["view_yaw_deg"] = yaw if -180.0 <= yaw <= 180.0 else DEFAULT_VIEW_YAW
+            for _key, _lo, _hi, _dflt in (
+                ("view_angle_deg", 0.0, 360.0, DEFAULT_VIEW_ELEV),
+                ("view_yaw_deg", -180.0, 180.0, DEFAULT_VIEW_YAW),
+            ):
+                try:
+                    _val = float(d.get(_key, _dflt))
+                    d[_key] = _val if _lo <= _val <= _hi else _dflt
+                except (TypeError, ValueError):
+                    d[_key] = _dflt
         except Exception:
             pass
     return d
 
+def _quarantine_corrupt_file(path):
+    """Copy an unparseable file to '<path>.corrupt-<timestamp>' (best effort)."""
+    try:
+        shutil.copy2(path, f"{path}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
+    except Exception:
+        pass
+
+
+def _atomic_write(path, write_fn, newline=None):
+    """Write via a temp file in the same folder, then os.replace() so a crash can never leave a
+    half-written file. write_fn(f) receives the open text file handle."""
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline=newline) as f:
+            write_fn(f)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        try:
+            os.replace(tmp, path)
+        except OSError:
+            # Some Windows setups (antivirus / indexers) briefly lock the target: fall back to a direct write.
+            with open(path, "w", encoding="utf-8", newline=newline) as f:
+                write_fn(f)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
 def save_settings_file(settings, path=SETTINGS_FILE):
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(settings, f, indent=2)
+        _atomic_write(path, lambda f: json.dump(settings, f, indent=2))
         return True, ""
     except Exception as exc:
         return False, str(exc)
@@ -1171,14 +1384,18 @@ def read_library_file(path):
         if ext == ".json":
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            if isinstance(data, dict) and "custom" in data:
+            if isinstance(data, dict) and ("custom" in data or "user_basics" in data):
                 return True, list(data.get("custom", [])), list(data.get("user_basics", [])), ""
             if isinstance(data, list):
                 for d in data:
-                    if "name" in d and "alg" in d:
+                    if isinstance(d, dict) and "name" in d and "alg" in d:
                         entry = {"name": d["name"], "alg": d["alg"]}
                         (basics_out if d.get("category") == "Basics" else custom_out).append(entry)
                 return True, custom_out, basics_out, ""
+            return False, [], [], (
+                "Unrecognised JSON structure: expected an object with 'custom' / 'user_basics' lists "
+                "or a list of {name, alg} entries."
+            )
         elif ext == ".csv":
             with open(path, "r", encoding="utf-8", newline="") as f:
                 for row in csv.DictReader(f):
@@ -1210,19 +1427,21 @@ def read_library_file(path):
 
 def write_library_file(path, custom_algs, user_basics):
     ext = os.path.splitext(path)[1].lower()
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     try:
         if ext == ".json":
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"custom": custom_algs, "user_basics": user_basics}, f, indent=2)
+            _atomic_write(
+                path,
+                lambda f: json.dump({"custom": custom_algs, "user_basics": user_basics}, f, indent=2),
+            )
         elif ext == ".csv":
-            with open(path, "w", encoding="utf-8", newline="") as f:
+            def _write_csv(f):
                 w = csv.writer(f)
                 w.writerow(["Category", "Name", "Algorithm"])
                 for item in custom_algs:
                     w.writerow(["Custom", item["name"], item["alg"].replace("\n", "\\n")])
                 for item in user_basics:
                     w.writerow(["Basics", item["name"], item["alg"].replace("\n", "\\n")])
+            _atomic_write(path, _write_csv, newline="")
         elif ext in (".txt", ".md"):
             chunks = []
             prefix = "## " if ext == ".md" else "# "
@@ -1230,8 +1449,8 @@ def write_library_file(path, custom_algs, user_basics):
                 chunks.append(f"{prefix}[Custom] {item['name']}\n{item['alg']}")
             for item in user_basics:
                 chunks.append(f"{prefix}[Basics] {item['name']}\n{item['alg']}")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("\n---\n".join(chunks) + ("\n" if chunks else ""))
+            payload = "\n---\n".join(chunks) + ("\n" if chunks else "")
+            _atomic_write(path, lambda f: f.write(payload))
         return True, ""
     except Exception as exc:
         return False, str(exc)
@@ -1411,12 +1630,12 @@ def export_timer_session(path, solves, fmt="json"):
 
 
 # ==============================================================================
-# SECTION 4: cube_skins (Static Images + Animated GIF/WebP + MP4 Video Skins)
+# SECTION 4: cube_skins (All Qt-Supported Images + Animated GIF/WebP + Video Skins)
 # Uses Qt native QImage, QMovie, and QMediaPlayer + QVideoSink.
 # ==============================================================================
 
 class SkinManager(QObject):
-    """Manages per-face static images, animated GIF/WebP (QMovie), and looping videos (QMediaPlayer)."""
+    """Manages per-face static images (any Qt-decodable format), animated images (QMovie), and looping videos (QMediaPlayer)."""
 
     frame_updated = Signal(str)  # Emits face key ("U", "D", "F", "B", "L", "R") when frame changes
 
@@ -1617,13 +1836,17 @@ class SkinManager(QObject):
                 self.clear_face(fkey)
                 return False, str(exc)
 
-        # 2. Potentially animated image (.gif, .webp)
-        if ext in ANIM_IMAGE_EXTS:
+        # 2. Potentially animated image (.gif, .webp, or any format whose Qt reader reports animation)
+        probe = QImageReader(path)
+        can_animate = ext in ANIM_IMAGE_EXTS or bool(probe.supportsAnimation())
+        del probe
+        if can_animate:
             movie = QMovie(path, parent=self)
             if movie.isValid() and movie.frameCount() != 1:
                 movie.setCacheMode(QMovie.CacheMode.CacheNone)
                 info["path"] = path
                 info["media_type"] = "gif"
+                info["last_video_ts"] = 0.0
                 info["movie"] = movie
                 info["version"] += 1
 
@@ -1639,11 +1862,15 @@ class SkinManager(QObject):
                 return True, "Loaded animated image"
             movie.deleteLater()
 
-        # 3. Static image (.jpg, .png, .bmp, single-frame .gif/.webp)
-        raw = QImage(path)
+        # 3. Static image (any format Qt can decode, plus single-frame .gif/.webp)
+        raw = self._read_static_qimage(path)
         if raw.isNull():
             self.clear_face(fkey)
-            return False, "Unsupported or corrupted image file."
+            detail = f" ({self._last_read_error})" if getattr(self, "_last_read_error", "") else ""
+            return False, (
+                f"Unsupported or corrupted image file{detail}. If this is an uncommon format, "
+                "the matching Qt image plugin may not be installed."
+            )
 
         info["path"] = path
         info["media_type"] = "image"
@@ -1654,11 +1881,35 @@ class SkinManager(QObject):
             return False, "Failed to prepare image."
         return True, "Loaded image"
 
+    def _read_static_qimage(self, path):
+        """Decode any Qt-supported image: honours EXIF orientation, renders SVG sharply, falls back to QImage."""
+        self._last_read_error = ""
+        try:
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            fmt_name = bytes(reader.format()).decode("ascii", "ignore").lower() if reader.format() else ""
+            if fmt_name in ("svg", "svgz"):
+                natural = reader.size()
+                if natural.isValid() and natural.width() > 0 and natural.height() > 0:
+                    k = (self.static_res * 2.0) / float(max(natural.width(), natural.height()))
+                    reader.setScaledSize(QSize(max(1, round(natural.width() * k)), max(1, round(natural.height() * k))))
+            img = reader.read()
+            if not img.isNull():
+                return img
+            self._last_read_error = reader.errorString()
+        except Exception as exc:
+            self._last_read_error = str(exc)
+        return QImage(path)
+
     def _on_gif_frame(self, fkey):
         info = self.faces[fkey]
         movie = info["movie"]
         if movie is None:
             return
+        now = time.perf_counter()
+        if info["qimage"] is not None and (now - info.get("last_video_ts", 0.0)) < (0.85 / max(1, self.anim_fps)):
+            return  # throttle fast GIF/WebP frames to the configured skin FPS (video frames already are)
+        info["last_video_ts"] = now
         img = movie.currentImage()
         if not img.isNull():
             self._store_frame_image(fkey, img, self.anim_res, smooth=True, check_alpha=True)
@@ -1797,6 +2048,7 @@ class CubeGLViewport(QOpenGLWidget):
         self._tex_seq = {}
         self._tex_size = {}
         self._active_backend_label = "OpenGL GPU (Initializing)"
+        self._gl_error = ""
 
         # Render state supplied by RubiksCubeApp
         self.main_cube = None
@@ -1934,9 +2186,11 @@ class CubeGLViewport(QOpenGLWidget):
             GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
             self._gl_ready = True
             self._gl_failed = False
-        except Exception:
+        except Exception as gl_exc:
             self._gl_ready = False
             self._gl_failed = True
+            self._gl_error = repr(gl_exc)
+            _log_once("OpenGL initialisation failed; using QPainter fallback: " + self._gl_error)
 
     def cleanup_gl(self):
         if not (HAS_QT_OPENGL and HAS_PYOPENGL and self._gl_ready and self._tex_ids):
@@ -2567,12 +2821,14 @@ class CubeGLViewport(QOpenGLWidget):
                 GL.glLoadIdentity()
                 painter.endNativePainting()
                 self._active_backend_label = "OpenGL GPU (Hardware)"
-            except Exception:
+            except Exception as gl_exc:
                 try:
                     painter.endNativePainting()
                 except Exception:
                     pass
                 self._gl_failed = True
+                self._gl_error = repr(gl_exc)
+                _log_once("OpenGL render failed; using QPainter fallback: " + self._gl_error)
                 self._draw_qpainter_scene(
                     painter, w, h, main_cx, main_cy, main_scale, ref_mat,
                     pip_box, ref_cx, ref_cy, ref_scale, is_persp, use_skins,
@@ -2586,7 +2842,7 @@ class CubeGLViewport(QOpenGLWidget):
             )
 
         # Crisp 2D Overlays (Center Letters, FRONT/TOP Badges, PiP Frame & Title)
-        main_letter_font = QFont("Segoe UI", max(7, int(main_scale * 0.085)), QFont.Weight.Bold)
+        main_letter_font = cached_font("Segoe UI", max(7, int(main_scale * 0.085)), True)
         for lx, ly, letter in main_letters:
             self._draw_shadow_text(painter, lx, ly, letter, main_letter_font)
         if self.show_labels:
@@ -2601,7 +2857,7 @@ class CubeGLViewport(QOpenGLWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(QRectF(x0 + 0.5, y0 + 0.5, (x1 - x0) - 1.0, (y1 - y0) - 1.0))
 
-            ref_letter_font = QFont("Segoe UI", max(6, int(ref_scale * 0.11)), QFont.Weight.Bold)
+            ref_letter_font = cached_font("Segoe UI", max(6, int(ref_scale * 0.11)), True)
             for lx, ly, letter in ref_letters:
                 self._draw_shadow_text(painter, lx, ly, letter, ref_letter_font)
             if self.show_labels:
@@ -2609,7 +2865,7 @@ class CubeGLViewport(QOpenGLWidget):
                     painter, ref_mat, self.orig_f, self.orig_t,
                     ref_cx, ref_cy, ref_scale, is_persp,
                 )
-            painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            painter.setFont(cached_font("Segoe UI", 9, True))
             painter.setPen(QColor(self.fg_hex))
             painter.drawText(QRectF(x0, y0 + 2, x1 - x0, 20), Qt.AlignmentFlag.AlignCenter, "Original Position")
 
@@ -3342,8 +3598,7 @@ class SkinsDialog(QDialog):
         top_lay.addLayout(r2)
 
         info_lbl = QLabel(
-            "Supported media: Static images (.jpg, .png, .bmp), Animated (.gif, .webp), "
-            "and Looping Videos (.mp4, .webm, .mov, .mkv, .avi, .m4v).\n"
+            skin_format_summary_text(compact=True) + "\n"
             "Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png). "
             "For Skin Folders, name files: White, Yellow, Green, Blue, Orange, Red.\n"
             "Tip: Drag-and-drop a skin folder or image/GIF/video files straight onto this dialog."
@@ -3470,7 +3725,7 @@ class SkinsDialog(QDialog):
             self,
             f"Select Image, GIF, or Video for {FACE_DEFS[fkey]['name']}",
             "",
-            f"All Skin Media ({all_pat});;Images & GIFs ({img_pat});;Videos ({vid_pat});;All Files (*.*)",
+            f"All Skin Media ({all_pat});;Images & GIFs ({img_pat});;Videos ({vid_pat});;All Files (*)",
         )
         if path:
             ok, msg = self.app.skins.load_face_file(fkey, path)
@@ -4802,7 +5057,7 @@ class HelpDialog(QDialog):
             ("Move Notation (2x2–7x7)", load_help_text("notation", HELP_NOTATION)),
             ("Translation Explanation", load_help_text("translation", HELP_TRANSLATION)),
             ("Custom Algorithms and Playback", load_help_text("library_playback", HELP_LIBRARY_PLAYBACK)),
-            ("Cube Skin", load_help_text("cube_skins", HELP_SKINS)),
+            ("Cube Skin", get_skins_help_text()),
             ("Keyboard Shortcuts", shortcuts_text),
         ]
         for title, body in tabs:
@@ -4870,8 +5125,11 @@ class AboutDialog(QDialog):
         p_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         c_lbl = QLabel("Coded by: Gemini 4 Neon / Claude")
         c_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        r_lbl = QLabel(APP_REVISION_CREDIT)
+        r_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(p_lbl)
         layout.addWidget(c_lbl)
+        layout.addWidget(r_lbl)
 
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.Shape.HLine)
@@ -4895,7 +5153,8 @@ class AboutDialog(QDialog):
         mm_status = "Installed" if HAS_MULTIMEDIA else "Not Installed"
         env_lbl = QLabel(
             f"Python {platform.python_version()}  •  PySide6 {PYSIDE6_VERSION}\n"
-            f"PyOpenGL: {PYOPENGL_VERSION}  •  Qt Multimedia: {mm_status}  •  NumPy: {NUMPY_VERSION}"
+            f"PyOpenGL: {PYOPENGL_VERSION}  •  Qt Multimedia: {mm_status}  •  NumPy: {NUMPY_VERSION}\n"
+            f"Skin image formats detected: {len(SKIN_IMAGE_EXTS)} extensions"
         )
         env_lbl.setFont(QFont("Consolas", 9))
         env_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -8109,25 +8368,30 @@ class RubiksCubeApp(QMainWindow):
             self._select_alg_entry("locked", "Basics", "Sexy Move", "R U R' U'")
 
     def _save_cube_snapshot(self):
+        fmts = snapshot_save_formats()
+        filters = [f"{label} ({' '.join('*.' + sfx for sfx in sfxs)})" for label, sfxs, _qt in fmts]
         default_name = os.path.join(
             self.settings.get("alg_dir", APP_DIR),
             f"rubiks_cube_{self.puzzle}_snapshot_{time.strftime('%Y%m%d_%H%M%S')}.png",
         )
-        path, _ = QFileDialog.getSaveFileName(
+        path, chosen_filter = QFileDialog.getSaveFileName(
             self,
-            "Save Cube Snapshot (PNG)",
+            "Save Cube Snapshot",
             default_name,
-            "PNG Image (*.png)",
+            ";;".join(filters),
         )
         if not path:
             return
-        if not path.lower().endswith(".png"):
-            path += ".png"
+        suffix = os.path.splitext(path)[1].lower().lstrip(".")
+        match = next((f for f in fmts if suffix in f[1]), None)
+        if match is None:
+            match = next((f for f, flt in zip(fmts, filters) if flt == chosen_filter), fmts[0])
+            path += "." + match[1][0]
         if self.app_mode == "timer" and hasattr(self, "timer_stage"):
             img = self.timer_stage.grab().toImage()
         else:
             img = self.viewport.capture_snapshot_image()
-        if img is not None and not img.isNull() and img.save(path, "PNG"):
+        if img is not None and not img.isNull() and img.save(path, match[2]):
             self._set_status_text(f"Saved snapshot: {os.path.basename(path)}")
             QMessageBox.information(self, "Snapshot Saved", f"Saved cube snapshot to:\n{path}")
         else:
@@ -8940,6 +9204,11 @@ def main():
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    try:
+        QImageReader.setAllocationLimit(1024)  # default 256 MB rejects very large TIFF/PNG/JPEG skins
+    except Exception:
+        pass
+    refresh_supported_media_formats()
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
 
