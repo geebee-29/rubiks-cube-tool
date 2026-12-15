@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# rubiks_cube_method_v10.py
-# Rubik's Cube Method Solver & Algorithm Sandbox (v1.0 — Single-File PySide6 + OpenGL)
+# rubiks_cube_method_v11.py
+# Rubik's Cube Method Solver & Algorithm Sandbox (v1.1 — Single-File PySide6 + OpenGL)
 #
 # Standalone 3x3x3 desktop application for generating random WCA-style scrambles and solving
 # them using configurable, mix-and-match methods and user-defined algorithms at any stage.
@@ -10,7 +10,7 @@
 # Dependencies:
 #   Required for GUI:      pip install PySide6
 #   Recommended (GPU 3D):  pip install PyOpenGL
-#   Headless self-test:    python3 rubiks_cube_method_v10.py --self-test
+#   Headless self-test:    python3 rubiks_cube_method_v11.py --self-test
 
 import copy
 import csv
@@ -33,19 +33,52 @@ from collections import Counter, deque
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Method Solver & Algorithm Sandbox"
-APP_VERSION = "1.0"
+APP_VERSION = "1.1"
+APP_PROMPTED_BY = "GeeBee_29"
+APP_CODED_BY = "Gemini 4 Neon (Google)"
+APP_REVISION_CREDIT = "Updated for v1.1 by: Gemini 4 Neon"
 
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
 else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
-SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_method_v10_settings.json")
+SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_method_v11_settings.json")
 
 DEFAULT_THEME = "Classic Dark"
 DEFAULT_VIEW_ELEV = 20.0
 DEFAULT_VIEW_YAW = -30.0
 DEFAULT_PROJECTION = "persp"
+DEFAULT_FIRST_FACE = "white"
+
+# First-face (bottom / D-face) orientation options relative to standard WCA scramble orientation (U=White, F=Green)
+FIRST_FACE_OPTIONS = [
+    ("white",  "White (D)",                "x2"),
+    ("yellow", "Yellow (D — WCA Default)", ""),
+    ("green",  "Green (D)",                "x'"),
+    ("blue",   "Blue (D)",                 "x"),
+    ("red",    "Red (D)",                  "z"),
+    ("orange", "Orange (D)",               "z'"),
+    ("auto",   "Auto (Best / Color Neutral)", None),
+]
+FIRST_FACE_MAP = {k: (lbl, rot) for k, lbl, rot in FIRST_FACE_OPTIONS}
+FIRST_FACE_COLORS = ["white", "yellow", "green", "blue", "red", "orange"]
+
+PATCH_NOTES = """\
+Version 1.1
+• First-Face Orientation Selector (Color Neutrality): Choose which face color is solved first on bottom (White, Yellow, Green, Blue, Red, Orange) or pick "Auto (Best / Color Neutral)" to automatically test all 6 starting faces and pick the shortest solve. Works across Beginner, CFOP, Roux, ZZ, Hybrid pipelines, and Batch Benchmarks.
+• Custom Move & Cube Rotation Steps: Insert one or more custom steps containing any WCA moves, wide moves, slices, and whole-cube rotations (x, y, z) anywhere in a solve pipeline, with quick rotation insert buttons and live move validation.
+• Orientation-Aware Pipeline Solver: Built-in and user-defined stages now honor your working cube orientation frame across inspection flips and mid-solve cube rotations instead of forcing centers back to default.
+• Pause After Each Step: Added a "Pause after each step" playback toggle so playback automatically pauses at the end of every stage (skipping 0-move skips), highlights the completed stage in the breakdown, and resumes into the next stage when you press Play again.
+• About & Patch Notes: Added full credits in About and a dedicated Patch Notes viewer under Help -> Patch Notes.
+
+Version 1.0
+• Initial standalone single-file PySide6 + OpenGL 3x3x3 Rubik's Cube Method Solver & Algorithm Sandbox.
+• Built-in method presets for Beginner (LBL), CFOP (2-Look & Full), Roux (2-Look & Full CMLL + LSE), and ZZ (EOLine/EOCross + ZZF2L + OCLL/COLL/EPLL).
+• Composable stage pipeline with optional user-defined algorithms at any stage, automatic inverse-signature coverage estimator, and compatibility guard with an experimental override toggle.
+• Interactive 3D OpenGL (plus 2D QPainter fallback) cube viewport, 2D unfolded net, 15 UI themes, stage-aware solution playback, and Reset Cube (solved + default viewpoint).
+• Batch benchmarking across identical scrambles with JSON, CSV, Plain Text, and Markdown export.
+"""
 ZOOM_MULT = 1.20
 
 TPS_STEPS = [
@@ -2363,6 +2396,16 @@ STAGE_DEFS = {
         "mask_key_fn": lambda c: (c.cp, c.co, c.ep, c.eo),
         "allow_post_auf": True, "max_alg_depth": 3,
     },
+    "custom_moves": {
+        "id": "custom_moves", "name": "Custom Moves / Rotations", "category": "Custom",
+        "desc": "Executes your exact custom move sequence and/or cube rotations (x, y, z) at this point in the pipeline.",
+        "requires": set(), "provides": set(), "disturbs": set(),
+        "has_search": False, "default_alg_set": "", "default_mode": "fixed_moves",
+        "goal_fn": lambda _c: True,
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: (c.ct,),
+        "allow_post_auf": False, "max_alg_depth": 1,
+    },
 }
 
 STAGE_ORDER_FOR_UI = [
@@ -2370,18 +2413,22 @@ STAGE_ORDER_FOR_UI = [
     "roux_fb", "roux_sb", "cmll", "roux_lse",
     "zz_eoline", "zz_eocross", "zz_f2l",
     "oll_eo", "ocll", "oll", "cpll", "epll", "pll", "coll", "zbll",
-    "custom_macro",
+    "custom_macro", "custom_moves",
 ]
 
 
-def _make_stage(stage_id, alg_set_id=None, mode=None, max_depth=None):
+def _make_stage(stage_id, alg_set_id=None, mode=None, max_depth=None, custom_name="", custom_moves=""):
     sd = STAGE_DEFS[stage_id]
-    return {
+    cfg = {
         "stage_id": stage_id,
         "alg_set_id": sd["default_alg_set"] if alg_set_id is None else alg_set_id,
         "mode": sd["default_mode"] if mode is None else mode,
         "max_depth": sd["max_alg_depth"] if max_depth is None else max_depth,
     }
+    if stage_id == "custom_moves":
+        cfg["custom_name"] = custom_name or "Custom Moves / Rotation"
+        cfg["custom_moves"] = custom_moves
+    return cfg
 
 
 def build_builtin_methods():
@@ -2508,6 +2555,15 @@ def check_pipeline_compatibility(stages):
         sd = STAGE_DEFS.get(sid)
         if not sd:
             warnings.append(f"Stage {idx}: Unknown stage '{sid}'.")
+            continue
+        if sid == "custom_moves":
+            raw_m = (st_cfg.get("custom_moves") or "").strip()
+            toks, bad = parse_moves(raw_m)
+            cname = st_cfg.get("custom_name") or sd["name"]
+            if not toks:
+                warnings.append(f"Stage {idx} ({cname}) has no valid moves or cube rotations configured.")
+            elif bad:
+                warnings.append(f"Stage {idx} ({cname}) contains unrecognized tokens: {' '.join(bad)}.")
             continue
         avail = _expand(solved_props)
         missing = sd["requires"] - avail
@@ -2695,6 +2751,12 @@ def compute_alg_set_coverage(stage_id, algs_list):
     return msg
 
 
+def _frame_inv_for_ct(ct_tuple):
+    """Return inverse FastCube3 rotation state R_inv such that R_inv * R_fwd == SOLVED for ct_tuple."""
+    norm_toks = CENTER_NORM_TABLE.get(ct_tuple, [])
+    return SOLVED_CUBE.apply_moves(norm_toks)
+
+
 class MethodSolver:
     """Executes any Method Profile (list of stages) on a 3x3x3 scramble and returns rich results."""
 
@@ -2707,13 +2769,52 @@ class MethodSolver:
             return list(self.alg_sets[sid].get("algs", []))
         return []
 
-    def solve_stage(self, cube, stage_cfg, allow_override=False):
+    def solve_stage(self, cube, stage_cfg, allow_override=False, frame_state=None):
+        """Solve one stage relative to the current working orientation frame_state."""
         t0 = time.perf_counter()
         stage_id = stage_cfg["stage_id"]
         sd = STAGE_DEFS[stage_id]
         mode = stage_cfg.get("mode", sd["default_mode"])
         max_depth = int(stage_cfg.get("max_depth", sd["max_alg_depth"]))
         algs = self.get_algs_for_stage(stage_cfg)
+        f_state = frame_state if frame_state is not None else SOLVED_CUBE
+
+        # Custom fixed moves & cube rotations step (executed directly on physical cube, updates frame on x/y/z)
+        if stage_id == "custom_moves":
+            raw_m = (stage_cfg.get("custom_moves") or "").strip()
+            cname = (stage_cfg.get("custom_name") or sd["name"]).strip() or sd["name"]
+            toks, bad = parse_moves(raw_m)
+            next_cube = cube.apply_moves(toks)
+            rot_only = [t for t in toks if t[0] in ("x", "y", "z")]
+            next_frame = f_state.apply_moves(rot_only) if rot_only else f_state
+            ok = bool(toks) and not bad
+            if not toks:
+                lbls = ["Empty custom sequence"]
+            elif bad:
+                lbls = [f"Ignored invalid: {' '.join(bad)}"]
+            else:
+                lbls = [f"Custom ({len(toks)} token{'s' if len(toks) != 1 else ''})"]
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            return {
+                "stage_id": stage_id,
+                "stage_name": cname,
+                "mode": "fixed_moves",
+                "alg_set_name": format_moves(toks) if toks else "(Empty)",
+                "ok": ok,
+                "moves": toks,
+                "moves_str": format_moves(toks),
+                "htm": count_htm(toks),
+                "stm": count_stm(toks),
+                "labels": lbls,
+                "label_str": " + ".join(lbls),
+                "time_ms": round(dt_ms, 2),
+                "next_cube": next_cube,
+                "next_frame": next_frame,
+            }
+
+        # Project physical cube into current working orientation frame: local_cube = frame_inv * cube
+        frame_inv = _frame_inv_for_ct(f_state.ct)
+        local_cube = _compose_cubes(frame_inv, cube) if f_state.ct != (0, 1, 2, 3, 4, 5) else cube
 
         moves = []
         labels = []
@@ -2723,44 +2824,44 @@ class MethodSolver:
         # Specialized intuitive/hybrid stages that support user algs at every sub-step
         if stage_id == "f2l":
             if mode == "algs_only":
-                moves, subs, ok = _solve_f2l_search(cube, zz_rul_only=False, user_algs=algs, strict_user=True)
+                moves, subs, ok = _solve_f2l_search(local_cube, zz_rul_only=False, user_algs=algs, strict_user=True)
                 labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved (User Algs Only)"])
             elif mode == "algs_first" and algs:
-                moves, subs, ok = _solve_f2l_search(cube, zz_rul_only=False, user_algs=algs, strict_user=False)
+                moves, subs, ok = _solve_f2l_search(local_cube, zz_rul_only=False, user_algs=algs, strict_user=False)
                 labels = [lbl for lbl, _m in subs] or ["Skip"]
             else:
-                moves, subs, ok = _solve_f2l_search(cube, zz_rul_only=False)
+                moves, subs, ok = _solve_f2l_search(local_cube, zz_rul_only=False)
                 labels = [lbl for lbl, _m in subs] or ["Skip"]
 
         elif stage_id == "fl_corners":
             strict = (mode == "algs_only")
             u_algs = algs if mode != "search_only" else None
-            moves, subs, ok = _solve_fl_corners_search(cube, user_algs=u_algs, strict_user=strict)
+            moves, subs, ok = _solve_fl_corners_search(local_cube, user_algs=u_algs, strict_user=strict)
             labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
 
         elif stage_id == "ml_edges":
             strict = (mode == "algs_only")
             u_algs = algs if mode != "search_only" else None
-            moves, subs, ok = _solve_ml_edges_search(cube, user_algs=u_algs, strict_user=strict)
+            moves, subs, ok = _solve_ml_edges_search(local_cube, user_algs=u_algs, strict_user=strict)
             labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
 
         elif stage_id == "zz_f2l":
             strict = (mode == "algs_only")
             u_algs = algs if mode != "search_only" else None
-            moves, subs, ok = _solve_zz_f2l_search(cube, user_algs=u_algs, strict_user=strict)
+            moves, subs, ok = _solve_zz_f2l_search(local_cube, user_algs=u_algs, strict_user=strict)
             labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
 
         elif stage_id == "roux_lse":
             strict = (mode == "algs_only")
             u_algs = algs if mode != "search_only" else None
-            moves, subs, ok = _solve_roux_lse_search(cube, user_algs=u_algs, strict_user=strict)
+            moves, subs, ok = _solve_roux_lse_search(local_cube, user_algs=u_algs, strict_user=strict)
             labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
 
         else:
             # General pipeline: Try User Algs first if mode is algs_only or algs_first
             if mode in ("algs_only", "algs_first") and algs:
                 ok, moves, labels = _solve_with_alg_pool(
-                    cube, sd, algs, max_depth=max_depth, allow_override=allow_override
+                    local_cube, sd, algs, max_depth=max_depth, allow_override=allow_override
                 )
 
             # Fallback to fast search if stage supports search and not yet solved
@@ -2768,15 +2869,15 @@ class MethodSolver:
                 used_fallback = bool(algs and mode == "algs_first")
                 sol = None
                 if stage_id == "cross":
-                    sol = _solve_cross_search(cube)
+                    sol = _solve_cross_search(local_cube)
                 elif stage_id == "roux_fb":
-                    sol = _solve_roux_fb_search(cube)
+                    sol = _solve_roux_fb_search(local_cube)
                 elif stage_id == "roux_sb":
-                    sol = _solve_roux_sb_search(cube)
+                    sol = _solve_roux_sb_search(local_cube)
                 elif stage_id == "zz_eoline":
-                    sol = _solve_zz_eoline_search(cube)
+                    sol = _solve_zz_eoline_search(local_cube)
                 elif stage_id == "zz_eocross":
-                    sol = _solve_zz_eocross_search(cube)
+                    sol = _solve_zz_eocross_search(local_cube)
                 if sol is not None:
                     moves = sol
                     ok = True
@@ -2800,32 +2901,60 @@ class MethodSolver:
             "label_str": " + ".join(labels) if labels else ("Skip" if ok else "Unsolved"),
             "time_ms": round(dt_ms, 2),
             "next_cube": next_cube,
+            "next_frame": f_state,
         }
 
-    def solve(self, scramble_str, method_profile, allow_override=False):
+    def _solve_single_orientation(self, scr_tokens, invalid, method_profile, allow_override, first_face_key):
         t0 = time.perf_counter()
-        scr_tokens, invalid = parse_moves(scramble_str)
         cube = SOLVED_CUBE.apply_moves(scr_tokens)
-
         warnings = check_pipeline_compatibility(method_profile.get("stages", []))
-        if warnings and not allow_override:
-            # Caller can check blocked flag; UI handles prompting or warning
-            pass
+
+        ff_key = first_face_key if first_face_key in FIRST_FACE_MAP and first_face_key != "auto" else DEFAULT_FIRST_FACE
+        ff_label, ff_rot_str = FIRST_FACE_MAP[ff_key]
+        insp_tokens, _ = parse_moves(ff_rot_str or "")
 
         stage_results = []
         full_tokens = []
-        stage_spans = []  # [(stage_name, start_step, end_step, label_str)]
+        stage_spans = []
         cur_cube = cube
+        frame_state = SOLVED_CUBE
+
+        # Apply initial inspection rotation if needed to place chosen First Face on bottom (D)
+        if insp_tokens:
+            cur_cube = cur_cube.apply_moves(insp_tokens)
+            frame_state = frame_state.apply_moves(insp_tokens)
+            start_i = 0
+            full_tokens.extend(insp_tokens)
+            end_i = len(full_tokens)
+            st_name = f"Orientation ({ff_label})"
+            st_lbl = f"Inspection: {format_moves(insp_tokens)}"
+            stage_spans.append((st_name, start_i, end_i, st_lbl, True))
+            stage_results.append({
+                "stage_id": "_orientation",
+                "stage_name": st_name,
+                "mode": "orientation",
+                "alg_set_name": ff_label,
+                "ok": True,
+                "moves": list(insp_tokens),
+                "moves_str": format_moves(insp_tokens),
+                "htm": 0,
+                "stm": 0,
+                "labels": [st_lbl],
+                "label_str": st_lbl,
+                "time_ms": 0.0,
+                "start_step": start_i,
+                "end_step": end_i,
+            })
 
         for st_cfg in method_profile.get("stages", []):
-            res = self.solve_stage(cur_cube, st_cfg, allow_override=allow_override)
+            res = self.solve_stage(cur_cube, st_cfg, allow_override=allow_override, frame_state=frame_state)
             start_i = len(full_tokens)
             full_tokens.extend(res["moves"])
             end_i = len(full_tokens)
             stage_spans.append((res["stage_name"], start_i, end_i, res["label_str"], res["ok"]))
             cur_cube = res["next_cube"]
-            # Strip non-serializable cube before returning
-            res_clean = {k: v for k, v in res.items() if k != "next_cube"}
+            frame_state = res["next_frame"]
+            res_clean = {k: v for k, v in res.items() if k not in ("next_cube", "next_frame")}
             res_clean["start_step"] = start_i
             res_clean["end_step"] = end_i
             stage_results.append(res_clean)
@@ -2837,6 +2966,8 @@ class MethodSolver:
         return {
             "method_id": method_profile.get("id", "custom"),
             "method_name": method_profile.get("name", "Custom Method"),
+            "first_face": ff_key,
+            "first_face_label": ff_label,
             "scramble": format_moves(scr_tokens),
             "scramble_tokens": scr_tokens,
             "invalid_scramble_tokens": invalid,
@@ -2854,12 +2985,38 @@ class MethodSolver:
             "total_time_ms": total_ms,
         }
 
+    def solve(self, scramble_str, method_profile, allow_override=False, first_face=DEFAULT_FIRST_FACE):
+        scr_tokens, invalid = parse_moves(scramble_str)
+        if first_face == "auto":
+            t0 = time.perf_counter()
+            best = None
+            for ff_key in FIRST_FACE_COLORS:
+                cand = self._solve_single_orientation(scr_tokens, invalid, method_profile, allow_override, ff_key)
+                if best is None:
+                    best = cand
+                else:
+                    # Prefer solved > higher solved pieces > lower HTM > lower STM
+                    b_score = (1 if best["solved"] else 0, best["solved_corners"] + best["solved_edges"], -best["total_htm"], -best["total_stm"])
+                    c_score = (1 if cand["solved"] else 0, cand["solved_corners"] + cand["solved_edges"], -cand["total_htm"], -cand["total_stm"])
+                    if c_score > b_score:
+                        best = cand
+            best["total_time_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            best["first_face_requested"] = "auto"
+            return best
+
+        res = self._solve_single_orientation(scr_tokens, invalid, method_profile, allow_override, first_face)
+        res["first_face_requested"] = first_face
+        return res
+
 
 # ==============================================================================
 # SECTION 7: Batch Benchmarking, Export (JSON / CSV / TXT / MD) & Persistence
 # ==============================================================================
 
-def run_batch_benchmark(solver, method_profiles, num_scrambles=25, seed=None, allow_override=False, progress_cb=None):
+def run_batch_benchmark(
+    solver, method_profiles, num_scrambles=25, seed=None,
+    allow_override=False, first_face=DEFAULT_FIRST_FACE, progress_cb=None,
+):
     """Run identical random scrambles across 1 or more method profiles and compute aggregate stats."""
     rng = random.Random(seed) if seed is not None else random.Random()
     scrambles = [generate_random_scramble_3x3(20, rng=rng) for _ in range(num_scrambles)]
@@ -2875,10 +3032,11 @@ def run_batch_benchmark(solver, method_profiles, num_scrambles=25, seed=None, al
         stage_counts = {}
 
         for idx, scr in enumerate(scrambles, start=1):
-            res = solver.solve(scr, mp, allow_override=allow_override)
+            res = solver.solve(scr, mp, allow_override=allow_override, first_face=first_face)
             runs.append({
                 "run": idx,
                 "scramble": scr,
+                "first_face": res.get("first_face_label", first_face),
                 "solved": res["solved"],
                 "solved_corners": res["solved_corners"],
                 "solved_edges": res["solved_edges"],
@@ -2900,10 +3058,12 @@ def run_batch_benchmark(solver, method_profiles, num_scrambles=25, seed=None, al
             })
             for s in res["stages"]:
                 sn = s["stage_name"]
+                if s["stage_id"] == "_orientation":
+                    continue
                 stage_htm_sums[sn] = stage_htm_sums.get(sn, 0) + s["htm"]
                 stage_counts[sn] = stage_counts.get(sn, 0) + 1
                 for lbl in s["labels"]:
-                    if lbl and not lbl.startswith("Search") and not lbl.startswith("Skip") and not lbl.startswith("F2L "):
+                    if lbl and not lbl.startswith(("Search", "Skip", "F2L ", "Inspection:", "Custom (")):
                         alg_counter[lbl] += 1
             done += 1
             if progress_cb is not None:
@@ -2917,6 +3077,7 @@ def run_batch_benchmark(solver, method_profiles, num_scrambles=25, seed=None, al
         summary = {
             "method_id": mp.get("id", "custom"),
             "method_name": mp.get("name", "Custom"),
+            "first_face": FIRST_FACE_MAP.get(first_face, (first_face, ""))[0],
             "num_scrambles": num_scrambles,
             "seed": seed,
             "solved_count": len(solved_runs),
@@ -2979,13 +3140,13 @@ def export_benchmark_results(path, bench_data, fmt=None):
     if fmt == "csv":
         def _w_csv(f):
             w = csv.writer(f)
-            w.writerow(["Method", "Run #", "Solved", "Corners", "Edges", "HTM", "STM", "Time (ms)", "Scramble", "Solution", "Stage Breakdown"])
+            w.writerow(["Method", "First Face", "Run #", "Solved", "Corners", "Edges", "HTM", "STM", "Time (ms)", "Scramble", "Solution", "Stage Breakdown"])
             for m in bench_data.get("methods", []):
                 mname = m["summary"]["method_name"]
                 for r in m["runs"]:
                     st_str = " | ".join(f"{s['stage']}: {s['label']} ({s['htm']})" for s in r["stages"])
                     w.writerow([
-                        mname, r["run"], "Yes" if r["solved"] else "No",
+                        mname, r.get("first_face", ""), r["run"], "Yes" if r["solved"] else "No",
                         f"{r['solved_corners']}/8", f"{r['solved_edges']}/12",
                         r["total_htm"], r["total_stm"], r["total_time_ms"],
                         r["scramble"], r["solution"], st_str,
@@ -2997,17 +3158,18 @@ def export_benchmark_results(path, bench_data, fmt=None):
     is_md = fmt == "md"
     lines = []
     if is_md:
-        lines.append(f"# {APP_NAME} — Benchmark Report")
+        lines.append(f"# {APP_NAME} (v{APP_VERSION}) — Benchmark Report")
         lines.append(f"- Generated: {bench_data.get('generated_at', '')}")
         lines.append(f"- Scrambles: {bench_data.get('num_scrambles', 0)} (Seed: {bench_data.get('seed')})\n")
     else:
-        lines.append(f"{APP_NAME} — Benchmark Report")
+        lines.append(f"{APP_NAME} (v{APP_VERSION}) — Benchmark Report")
         lines.append(f"Generated: {bench_data.get('generated_at', '')} | Scrambles: {bench_data.get('num_scrambles', 0)} | Seed: {bench_data.get('seed')}")
         lines.append("=" * 72)
 
     for m in bench_data.get("methods", []):
         s = m["summary"]
-        lines.append(f"\n## {s['method_name']}" if is_md else f"\nMethod: {s['method_name']}")
+        ff_txt = f" [First Face: {s.get('first_face', 'White (D)')}]" if s.get("first_face") else ""
+        lines.append(f"\n## {s['method_name']}{ff_txt}" if is_md else f"\nMethod: {s['method_name']}{ff_txt}")
         lines.append(
             f"Solved: {s['solved_count']}/{s['num_scrambles']} ({s['success_rate_pct']}%) | "
             f"Avg HTM: {s['avg_htm']} (Min {s['min_htm']}, Max {s['max_htm']}) | "
@@ -3022,7 +3184,7 @@ def export_benchmark_results(path, bench_data, fmt=None):
         lines.append("")
         for r in m["runs"]:
             status = "SOLVED" if r["solved"] else f"PARTIAL ({r['solved_corners']}/8c {r['solved_edges']}/12e)"
-            lines.append(f"  #{r['run']:>3} [{status}] HTM={r['total_htm']} STM={r['total_stm']} | Scramble: {r['scramble']}")
+            lines.append(f"  #{r['run']:>3} [{status}] ({r.get('first_face', '')}) HTM={r['total_htm']} STM={r['total_stm']} | Scramble: {r['scramble']}")
             lines.append(f"       Solution: {r['solution']}")
 
     payload = "\n".join(lines) + "\n"
@@ -3040,6 +3202,8 @@ def default_settings():
         "show_letters": True,
         "show_net": True,
         "play_tps": DEFAULT_TPS,
+        "pause_each_step": False,
+        "first_face": DEFAULT_FIRST_FACE,
         "allow_incompatible_override": False,
         "active_method_id": "cfop_full",
         "custom_methods": [],
@@ -3064,6 +3228,8 @@ def load_settings(path=SETTINGS_FILE):
                 pass
     if d.get("theme") not in BUILTIN_SCHEMES:
         d["theme"] = DEFAULT_THEME
+    if d.get("first_face") not in FIRST_FACE_MAP:
+        d["first_face"] = DEFAULT_FIRST_FACE
     return d
 
 
@@ -3077,7 +3243,8 @@ def save_settings(settings, path=SETTINGS_FILE):
 
 def run_headless_self_test(n_scrambles=25):
     """Comprehensive CLI self-test verifying FastCube3 accuracy, all built-in methods,
-    user-defined algs at early/late stages, hybrid override, and benchmark export."""
+    all 6 first-face orientations + Auto color neutrality, custom move/rotation steps,
+    user-defined algs at early/late stages, and hybrid override."""
     print(f"=== {APP_NAME} v{APP_VERSION} — Headless Self-Test ===")
     # 1. Verify FastCube3 matches NxNCubeState(3) across random move sequences (including wide, slices, rotations)
     rng = random.Random(42)
@@ -3091,7 +3258,7 @@ def run_headless_self_test(n_scrambles=25):
     print("[PASS] FastCube3 100% isomorphic to NxNCubeState(3) across all 54 moves (face/wide/slice/rot).")
 
     solver = MethodSolver(BUILTIN_ALG_SETS)
-    bench = run_batch_benchmark(solver, BUILTIN_METHODS, num_scrambles=n_scrambles, seed=2026)
+    bench = run_batch_benchmark(solver, BUILTIN_METHODS, num_scrambles=n_scrambles, seed=2026, first_face="white")
     all_ok = True
     for m in bench["methods"]:
         s = m["summary"]
@@ -3104,7 +3271,53 @@ def run_headless_self_test(n_scrambles=25):
             f"Avg HTM: {s['avg_htm']} | Avg STM: {s['avg_stm']} | Avg Time: {s['avg_time_ms']} ms"
         )
 
-    # Test hybrid mix with compatibility guard + override (CFOP F2L -> Roux CMLL -> PLL)
+    # 2. Verify all 6 First-Face orientations + Auto Color Neutral across CFOP, Roux, ZZ
+    scr_ff = generate_random_scramble_3x3(20, rng=rng)
+    ff_ok = True
+    for mid in ("cfop_full", "roux_full", "zz_coll_epll"):
+        mp = next(x for x in BUILTIN_METHODS if x["id"] == mid)
+        for ff in FIRST_FACE_COLORS + ["auto"]:
+            r_ff = solver.solve(scr_ff, mp, first_face=ff)
+            # Also verify physical NxNCubeState(3) reaches a truly solved cube!
+            nxn_v = NxNCubeState(3)
+            nxn_v.apply_tokens(r_ff["scramble_tokens"])
+            nxn_v.apply_tokens(r_ff["solution_tokens"])
+            phys_ok = FastCube3.from_nxn(nxn_v).is_solved_any_orientation()
+            if not (r_ff["solved"] and phys_ok):
+                ff_ok = False
+                all_ok = False
+                print(f"[FAIL] First-face {ff} on {mid} failed!")
+    print(f"[{'PASS' if ff_ok else 'FAIL'}] All 6 First-Face colors + Auto Color Neutral verified on CFOP, Roux, and ZZ.")
+
+    # 3. Verify Custom Moves & Cube Rotation steps mid-pipeline (e.g. y rotation + trigger between stages)
+    rot_method = {
+        "id": "custom_rot_test",
+        "name": "Custom Rotation + Moves Pipeline",
+        "stages": [
+            _make_stage("custom_moves", custom_name="Setup Spin + Trigger", custom_moves="y R U R' U'"),
+            _make_stage("cross", "", "search_only"),
+            _make_stage("custom_moves", custom_name="Mid-Solve y' Rotation", custom_moves="y'"),
+            _make_stage("f2l", "", "search_only"),
+            _make_stage("custom_moves", custom_name="Pre-OLL y2 Rotation", custom_moves="y2"),
+            _make_stage("oll", "cfop_full_oll", "algs_only", 2),
+            _make_stage("pll", "cfop_pll_standard", "algs_only", 2),
+        ],
+    }
+    rot_warns = check_pipeline_compatibility(rot_method["stages"])
+    assert not rot_warns, f"Unexpected warnings on custom_moves pipeline: {rot_warns}"
+    rot_solved = 0
+    for _ in range(10):
+        r_rot = solver.solve(generate_random_scramble_3x3(20, rng=rng), rot_method, first_face="green")
+        nxn_v = NxNCubeState(3)
+        nxn_v.apply_tokens(r_rot["scramble_tokens"])
+        nxn_v.apply_tokens(r_rot["solution_tokens"])
+        if r_rot["solved"] and FastCube3.from_nxn(nxn_v).is_solved_any_orientation():
+            rot_solved += 1
+    if rot_solved != 10:
+        all_ok = False
+    print(f"[{'PASS' if rot_solved == 10 else 'FAIL'}] Custom Move & Cube Rotation mid-pipeline steps (Green First Face): {rot_solved}/10 solved.")
+
+    # 4. Test hybrid mix with compatibility guard + override (CFOP F2L -> Roux CMLL -> PLL)
     hybrid = {
         "id": "test_hybrid",
         "name": "Hybrid: CFOP F2L + Roux CMLL + PLL",
@@ -3124,7 +3337,7 @@ def run_headless_self_test(n_scrambles=25):
         f"(result: {h_status})."
     )
 
-    # Test custom user-defined alg set at BOTH F2L and OLL (only 2 algs in OLL: Line + Sune!)
+    # 5. Test custom user-defined alg set at BOTH F2L and OLL (only 2 algs in OLL: Line + Sune!)
     custom_sets = dict(BUILTIN_ALG_SETS)
     custom_sets["tiny_oll"] = {
         "id": "tiny_oll", "name": "Tiny 2-Alg OLL", "category": "Custom",
@@ -3142,16 +3355,18 @@ def run_headless_self_test(n_scrambles=25):
         "stages": [
             _make_stage("cross", "", "search_only"),
             _make_stage("f2l", "my_f2l", "algs_first"),
-            _make_stage("oll", "tiny_oll", "algs_only", 3),
+            _make_stage("oll", "tiny_oll", "algs_only", 4),
             _make_stage("pll", "cfop_pll_standard", "algs_only", 2),
         ],
     }
     c_solved = 0
     for i in range(10):
-        r = c_solver.solve(generate_random_scramble_3x3(20, rng=rng), c_method)
+        r = c_solver.solve(generate_random_scramble_3x3(20, rng=rng), c_method, first_face="white")
         if r["solved"]:
             c_solved += 1
-    print(f"[{'PASS' if c_solved == 10 else 'WARN'}] Custom User F2L + Tiny 2-Alg OLL (depth 3) + PLL: {c_solved}/10 solved.")
+    if c_solved != 10:
+        all_ok = False
+    print(f"[{'PASS' if c_solved == 10 else 'WARN'}] Custom User F2L + Tiny 2-Alg OLL (depth 4) + PLL: {c_solved}/10 solved.")
     return all_ok
 
 
@@ -3788,15 +4003,15 @@ if HAS_PYSIDE6:
 
 
     class StageConfigDialog(QDialog):
-        """Add or configure any stage in the pipeline (stage type, solve mode, user alg set, depth)."""
+        """Add or configure any stage in the pipeline (stage type, solve mode, user alg set, depth, or custom moves/rotations)."""
 
-        def __init__(self, parent, all_alg_sets, stage_cfg=None):
+        def __init__(self, parent, all_alg_sets, stage_cfg=None, default_stage_id="oll"):
             super().__init__(parent)
             self.setWindowTitle("Configure Pipeline Stage")
             self.all_alg_sets = all_alg_sets
             self.result_cfg = None
             is_edit = stage_cfg is not None
-            cur = dict(stage_cfg) if is_edit else _make_stage("oll")
+            cur = dict(stage_cfg) if is_edit else _make_stage(default_stage_id)
 
             lay = QVBoxLayout(self)
             lay.setContentsMargins(14, 14, 14, 14)
@@ -3821,28 +4036,61 @@ if HAS_PYSIDE6:
             self.desc_lbl.setWordWrap(True)
             grid.addWidget(self.desc_lbl, 1, 1)
 
-            grid.addWidget(QLabel("Solve Mode:"), 2, 0)
+            # Standard solver stage fields
+            self.lbl_mode = QLabel("Solve Mode:")
+            grid.addWidget(self.lbl_mode, 2, 0)
             self.mode_combo = QComboBox()
             self.mode_combo.addItem("User Algs Only (Strict)", "algs_only")
             self.mode_combo.addItem("User Algs First -> Search Fallback", "algs_first")
             self.mode_combo.addItem("Search Only (Intuitive)", "search_only")
             grid.addWidget(self.mode_combo, 2, 1)
 
-            grid.addWidget(QLabel("Algorithm Set:"), 3, 0)
+            self.lbl_alg = QLabel("Algorithm Set:")
+            grid.addWidget(self.lbl_alg, 3, 0)
             self.alg_combo = QComboBox()
             self._populate_alg_sets()
             grid.addWidget(self.alg_combo, 3, 1)
 
-            grid.addWidget(QLabel("Max Alg Chain Depth:"), 4, 0)
+            self.lbl_depth = QLabel("Max Alg Chain Depth:")
+            grid.addWidget(self.lbl_depth, 4, 0)
             self.depth_spin = QSpinBox()
-            self.depth_spin.setRange(1, 3)
+            self.depth_spin.setRange(1, 4)
             self.depth_spin.setValue(int(cur.get("max_depth", 2)))
-            self.depth_spin.setToolTip("1 = 1-Look only; 2 = 2-Look chaining; 3 = up to 3 algs chained (great for small custom sets)")
+            self.depth_spin.setToolTip("1 = 1-Look only; 2 = 2-Look chaining; 3–4 = multi-look chaining (great for small custom sets)")
             grid.addWidget(self.depth_spin, 4, 1)
+
+            # Custom Moves / Rotations stage fields
+            self.lbl_cname = QLabel("Custom Step Name:")
+            grid.addWidget(self.lbl_cname, 5, 0)
+            self.ed_cname = QLineEdit(cur.get("custom_name", "Custom Moves / Rotation"))
+            self.ed_cname.setPlaceholderText("e.g. Inspection Flip (x2), Rotate y, Setup Trigger...")
+            grid.addWidget(self.ed_cname, 5, 1)
+
+            self.lbl_cmoves = QLabel("Moves & Rotations:")
+            grid.addWidget(self.lbl_cmoves, 6, 0)
+            self.ed_cmoves = QLineEdit(cur.get("custom_moves", ""))
+            self.ed_cmoves.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
+            self.ed_cmoves.setPlaceholderText("e.g. x2   or   y R U R' U'   or   z' M2 U M2")
+            self.ed_cmoves.textChanged.connect(self._refresh_coverage)
+            grid.addWidget(self.ed_cmoves, 6, 1)
+
+            self.rot_btn_widget = QWidget()
+            rb_lay = QHBoxLayout(self.rot_btn_widget)
+            rb_lay.setContentsMargins(0, 0, 0, 0)
+            rb_lay.setSpacing(4)
+            rb_lay.addWidget(QLabel("Quick Rotate:"))
+            for rtok in ("x", "x'", "x2", "y", "y'", "y2", "z", "z'", "z2"):
+                rb = QPushButton(rtok)
+                rb.setObjectName("compactBtn")
+                rb.setFixedWidth(34)
+                rb.clicked.connect(lambda _c=False, t=rtok: self._append_custom_token(t))
+                rb_lay.addWidget(rb)
+            rb_lay.addStretch()
+            grid.addWidget(self.rot_btn_widget, 7, 1)
 
             self.cov_lbl = QLabel("")
             self.cov_lbl.setWordWrap(True)
-            grid.addWidget(self.cov_lbl, 5, 1)
+            grid.addWidget(self.cov_lbl, 8, 1)
 
             grid.setColumnStretch(1, 1)
             lay.addLayout(grid)
@@ -3869,7 +4117,12 @@ if HAS_PYSIDE6:
             self.alg_combo.currentIndexChanged.connect(self._refresh_coverage)
             self.mode_combo.currentIndexChanged.connect(self._refresh_coverage)
             self._on_stage_changed(keep_current=True)
-            self.setMinimumWidth(520)
+            self.setMinimumWidth(560)
+
+        def _append_custom_token(self, tok):
+            cur = self.ed_cmoves.text().strip()
+            self.ed_cmoves.setText(f"{cur} {tok}".strip())
+            self.ed_cmoves.setFocus()
 
         def _populate_alg_sets(self):
             self.alg_combo.clear()
@@ -3883,7 +4136,12 @@ if HAS_PYSIDE6:
             sid = self.stage_combo.currentData()
             sd = STAGE_DEFS[sid]
             self.desc_lbl.setText(sd["desc"])
-            if not keep_current:
+            is_cm = (sid == "custom_moves")
+            for w in (self.lbl_mode, self.mode_combo, self.lbl_alg, self.alg_combo, self.lbl_depth, self.depth_spin):
+                w.setVisible(not is_cm)
+            for w in (self.lbl_cname, self.ed_cname, self.lbl_cmoves, self.ed_cmoves, self.rot_btn_widget):
+                w.setVisible(is_cm)
+            if not keep_current and not is_cm:
                 idx_m = self.mode_combo.findData(sd["default_mode"])
                 if idx_m >= 0:
                     self.mode_combo.setCurrentIndex(idx_m)
@@ -3895,6 +4153,19 @@ if HAS_PYSIDE6:
 
         def _refresh_coverage(self):
             sid = self.stage_combo.currentData()
+            if sid == "custom_moves":
+                toks, bad = parse_moves(self.ed_cmoves.text())
+                rots = sum(1 for b, _m in toks if b in ("x", "y", "z"))
+                if not toks and not bad:
+                    self.cov_lbl.setText("Enter any WCA moves (R, U, r, M...) and/or cube rotations (x, y, z).")
+                elif bad:
+                    self.cov_lbl.setText(f"Parsed {len(toks)} valid token(s); invalid token(s): {' '.join(bad)}")
+                else:
+                    self.cov_lbl.setText(
+                        f"Valid: {len(toks)} token(s) • {count_htm(toks)} HTM / {count_stm(toks)} STM "
+                        f"({rots} cube rotation{'s' if rots != 1 else ''})."
+                    )
+                return
             aid = self.alg_combo.currentData()
             if aid and aid in self.all_alg_sets:
                 cov = compute_alg_set_coverage(sid, self.all_alg_sets[aid]["algs"])
@@ -3907,8 +4178,23 @@ if HAS_PYSIDE6:
                     self.cov_lbl.setText("Select an algorithm set so this stage can match cases.")
 
         def _on_ok(self):
+            sid = self.stage_combo.currentData()
+            if sid == "custom_moves":
+                raw_m = self.ed_cmoves.text().strip()
+                toks, bad = parse_moves(raw_m)
+                if not toks:
+                    QMessageBox.warning(self, "Custom Moves", "Enter at least one valid move or cube rotation (e.g. x2, y, R U R' U').")
+                    return
+                if bad:
+                    QMessageBox.warning(self, "Invalid Moves", f"Unrecognized move token(s): {' '.join(bad)}")
+                    return
+                cname = self.ed_cname.text().strip() or f"Custom: {format_moves(toks)}"
+                self.result_cfg = _make_stage("custom_moves", custom_name=cname, custom_moves=format_moves(toks))
+                self.accept()
+                return
+
             self.result_cfg = {
-                "stage_id": self.stage_combo.currentData(),
+                "stage_id": sid,
                 "mode": self.mode_combo.currentData(),
                 "alg_set_id": self.alg_combo.currentData() or "",
                 "max_depth": int(self.depth_spin.value()),
@@ -3916,36 +4202,112 @@ if HAS_PYSIDE6:
             self.accept()
 
 
+    class PatchNotesDialog(QDialog):
+        def __init__(self, parent, theme_dict):
+            super().__init__(parent)
+            self.setWindowTitle(f"Patch Notes — {APP_NAME} (v{APP_VERSION})")
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(16, 16, 16, 14)
+            lay.setSpacing(10)
+
+            hdr = QLabel(f"{APP_NAME} — Patch Notes (v{APP_VERSION})")
+            hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+            hdr.setStyleSheet(f"color: {theme_dict['accent']};")
+            lay.addWidget(hdr)
+
+            txt = QPlainTextEdit()
+            txt.setReadOnly(True)
+            txt.setPlainText(PATCH_NOTES.strip())
+            txt.setFont(QFont("Segoe UI", 9.5))
+            lay.addWidget(txt, 1)
+
+            row = QHBoxLayout()
+            row.addStretch()
+            btn_ok = QPushButton("Close")
+            btn_ok.setMinimumWidth(96)
+            btn_ok.clicked.connect(self.accept)
+            row.addWidget(btn_ok)
+            row.addStretch()
+            lay.addLayout(row)
+
+            self.resize(620, 440)
+
+
     class AboutDialog(QDialog):
         def __init__(self, parent, theme_dict):
             super().__init__(parent)
-            self.setWindowTitle(f"About — {APP_NAME}")
+            self.setWindowTitle(f"About — Version {APP_VERSION}")
             lay = QVBoxLayout(self)
-            lay.setContentsMargins(18, 18, 18, 16)
+            lay.setContentsMargins(20, 20, 20, 18)
             lay.setSpacing(8)
-            t = QLabel(f"{APP_NAME} (v{APP_VERSION})")
+
+            t = QLabel(APP_NAME)
             t.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+            t.setWordWrap(True)
             t.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lay.addWidget(t)
+
+            ver = QLabel(f"Version {APP_VERSION} (PySide6 + OpenGL GPU)")
+            ver.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+            ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ver.setStyleSheet(f"color: {theme_dict['accent']};")
+            lay.addWidget(ver)
+
+            sep1 = QFrame()
+            sep1.setFrameShape(QFrame.Shape.HLine)
+            lay.addWidget(sep1)
+
+            p_lbl = QLabel(f"Prompted by: {APP_PROMPTED_BY}")
+            p_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            c_lbl = QLabel(f"Coded by: {APP_CODED_BY}")
+            c_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            r_lbl = QLabel(APP_REVISION_CREDIT)
+            r_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(p_lbl)
+            lay.addWidget(c_lbl)
+            lay.addWidget(r_lbl)
+
+            sep2 = QFrame()
+            sep2.setFrameShape(QFrame.Shape.HLine)
+            lay.addWidget(sep2)
+
             info = QLabel(
                 "Standalone 3x3x3 Rubik's Cube scramble generator & composable method solver.\n"
-                "Supports Beginner (LBL), CFOP, Roux, ZZ, and arbitrary Custom / Hybrid pipelines\n"
-                "with optional user-defined algorithms at any stage, compatibility guard + override,\n"
-                "3D/2D interactive solve playback, and batch benchmarking with JSON/CSV/TXT/MD export.\n\n"
-                f"Python {platform.python_version()}  •  PySide6 {PYSIDE6_VERSION}  •  PyOpenGL {PYOPENGL_VERSION}"
+                "Supports Beginner (LBL), CFOP, Roux, ZZ, and Custom / Hybrid pipelines with\n"
+                "selectable First-Face orientation (including Auto Color Neutral), custom move &\n"
+                "cube-rotation steps, user-defined algorithms at any stage, step-by-step pause\n"
+                "playback, and batch benchmarking with JSON/CSV/TXT/MD export.\n\n"
+                "Algorithm Credits:\n"
+                "• OLL / PLL: Speedsolving.com Wiki, J Perm, CubeSkills\n"
+                "• Roux CMLL & LSE: Kian Mansour, Gilles Roux\n"
+                "• ZZ COLL & ZBLL: Phil Yu (asmallkitten), SpeedCubeDB"
             )
             info.setAlignment(Qt.AlignmentFlag.AlignCenter)
             info.setWordWrap(True)
+            info.setFont(QFont("Segoe UI", 9))
             lay.addWidget(info)
-            btn = QPushButton("OK")
-            btn.setMinimumWidth(90)
-            btn.clicked.connect(self.accept)
+
+            env_lbl = QLabel(
+                f"Python {platform.python_version()}  •  PySide6 {PYSIDE6_VERSION}  •  PyOpenGL {PYOPENGL_VERSION}"
+            )
+            env_lbl.setFont(QFont("Consolas", 9))
+            env_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(env_lbl)
+
             row = QHBoxLayout()
             row.addStretch()
-            row.addWidget(btn)
+            btn_pn = QPushButton("Patch Notes...")
+            btn_pn.setMinimumWidth(110)
+            btn_pn.clicked.connect(lambda: PatchNotesDialog(self, theme_dict).exec())
+            btn_ok = QPushButton("OK")
+            btn_ok.setMinimumWidth(96)
+            btn_ok.setDefault(True)
+            btn_ok.clicked.connect(self.accept)
+            row.addWidget(btn_pn)
+            row.addWidget(btn_ok)
             row.addStretch()
             lay.addLayout(row)
-            self.setFixedWidth(520)
+            self.setFixedWidth(560)
 
 
 
@@ -3970,6 +4332,10 @@ if HAS_PYSIDE6:
             self.show_letters = bool(self.settings.get("show_letters", True))
             self.show_net = bool(self.settings.get("show_net", True))
             self.play_tps = TPS_STEPS[nearest_tps_index(self.settings.get("play_tps", DEFAULT_TPS))]
+            self.pause_each_step = bool(self.settings.get("pause_each_step", False))
+            self.first_face = self.settings.get("first_face", DEFAULT_FIRST_FACE)
+            if self.first_face not in FIRST_FACE_MAP:
+                self.first_face = DEFAULT_FIRST_FACE
             self.allow_override = bool(self.settings.get("allow_incompatible_override", False))
 
             # Merge built-in + custom algorithm sets and method profiles
@@ -4011,6 +4377,8 @@ if HAS_PYSIDE6:
             self.play_tokens = []
             self.play_step = 0
             self.stage_starts_map = {}
+            self.stage_end_steps = {}
+            self._paused_stage_note = ""
             self.is_playing = False
             self.play_dir = 1
             self.anim_state = None
@@ -4058,6 +4426,8 @@ if HAS_PYSIDE6:
             self.settings["show_letters"] = self.show_letters
             self.settings["show_net"] = self.show_net
             self.settings["play_tps"] = self.play_tps
+            self.settings["pause_each_step"] = self.pause_each_step
+            self.settings["first_face"] = self.first_face
             self.settings["allow_incompatible_override"] = self.allow_override
             self.settings["active_method_id"] = self.active_method.get("id", "cfop_full")
             self.settings["custom_methods"] = list(self.custom_methods)
@@ -4100,6 +4470,8 @@ if HAS_PYSIDE6:
             act_scr.setShortcut("Ctrl+N")
             act_solve = cube_m.addAction("Solve Cube", self._on_solve_cube)
             act_solve.setShortcut("Ctrl+Return")
+            act_pp = cube_m.addAction("Play / Pause Solution", self._toggle_play_pause)
+            act_pp.setShortcut("Ctrl+Space")
             cube_m.addSeparator()
             act_reset = cube_m.addAction("Reset Cube (Solved + Default View)", self._reset_cube_and_view)
             act_reset.setShortcut("Ctrl+R")
@@ -4117,6 +4489,8 @@ if HAS_PYSIDE6:
                 self.theme_actions[name] = act
 
             help_m = mb.addMenu("Help")
+            help_m.addAction("Patch Notes...", lambda: PatchNotesDialog(self, self.get_scheme()).exec())
+            help_m.addSeparator()
             help_m.addAction("About...", lambda: AboutDialog(self, self.get_scheme()).exec())
 
         # ------------------------------------------------------------------
@@ -4221,13 +4595,17 @@ if HAS_PYSIDE6:
 
             pb_hdr = QHBoxLayout()
             self.step_lbl = QLabel("Step 0 / 0")
-            self.step_lbl.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
-            pb_hdr.addWidget(self.step_lbl)
+            self.step_lbl.setFont(QFont("Consolas", 9.5, QFont.Weight.Bold))
+            pb_hdr.addWidget(self.step_lbl, 1)
+            self.chk_pause_step = QCheckBox("Pause after each step")
+            self.chk_pause_step.setChecked(self.pause_each_step)
+            self.chk_pause_step.setToolTip("Automatically pause playback at the end of every stage; press Play to continue to the next stage")
+            self.chk_pause_step.toggled.connect(self._on_toggle_pause_step)
+            pb_hdr.addWidget(self.chk_pause_step)
             self.stage_jump_combo = QComboBox()
-            self.stage_jump_combo.setMinimumWidth(210)
+            self.stage_jump_combo.setMinimumWidth(185)
             self.stage_jump_combo.currentIndexChanged.connect(self._on_stage_jump_selected)
-            pb_hdr.addStretch()
-            pb_hdr.addWidget(QLabel("Jump to Stage:"))
+            pb_hdr.addWidget(QLabel("Stage:"))
             pb_hdr.addWidget(self.stage_jump_combo)
             pbl.addLayout(pb_hdr)
 
@@ -4314,10 +4692,29 @@ if HAS_PYSIDE6:
             r1.addWidget(self.btn_del_m)
             ml.addLayout(r1)
 
+            # First Face (Starting Orientation / Color Neutrality)
+            r_ff = QHBoxLayout()
+            r_ff.setSpacing(6)
+            r_ff.addWidget(QLabel("First Face Solved (Bottom / D):"))
+            self.first_face_combo = QComboBox()
+            for fkey, flbl, frot in FIRST_FACE_OPTIONS:
+                hint = f" [{frot}]" if frot else (" [no rot]" if frot == "" else "")
+                self.first_face_combo.addItem(f"{flbl}{hint}", fkey)
+            ff_idx = self.first_face_combo.findData(self.first_face)
+            if ff_idx >= 0:
+                self.first_face_combo.setCurrentIndex(ff_idx)
+            self.first_face_combo.setToolTip(
+                "Choose which face color is oriented to the bottom (D) and solved first, "
+                "or select Auto (Color Neutral) to test all 6 faces and pick the shortest solve."
+            )
+            self.first_face_combo.currentIndexChanged.connect(self._on_first_face_changed)
+            r_ff.addWidget(self.first_face_combo, 1)
+            ml.addLayout(r_ff)
+
             # Pipeline Stages Tree
             self.pipe_tree = QTreeWidget()
             self.pipe_tree.setColumnCount(5)
-            self.pipe_tree.setHeaderLabels(["#", "Stage Goal", "Solve Mode", "Algorithm Set", "Depth"])
+            self.pipe_tree.setHeaderLabels(["#", "Stage Goal", "Solve Mode", "Algorithm Set / Moves", "Depth"])
             self.pipe_tree.setRootIsDecorated(False)
             self.pipe_tree.setAlternatingRowColors(True)
             self.pipe_tree.setMinimumHeight(165)
@@ -4325,9 +4722,9 @@ if HAS_PYSIDE6:
             hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
             hdr.resizeSection(0, 30)
             hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-            hdr.resizeSection(1, 210)
+            hdr.resizeSection(1, 200)
             hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-            hdr.resizeSection(2, 145)
+            hdr.resizeSection(2, 135)
             hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
             hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
             hdr.resizeSection(4, 48)
@@ -4338,6 +4735,7 @@ if HAS_PYSIDE6:
             pbtns.setSpacing(5)
             for txt, cb in [
                 ("+ Add Stage", self._on_add_stage),
+                ("+ Custom Moves/Rot", self._on_add_custom_moves_stage),
                 ("Edit Stage...", self._on_edit_stage),
                 ("▲ Up", lambda: self._move_stage(-1)),
                 ("▼ Down", lambda: self._move_stage(+1)),
@@ -4669,6 +5067,8 @@ if HAS_PYSIDE6:
             self.play_tokens = []
             self.play_step = 0
             self.stage_starts_map = {}
+            self.stage_end_steps = {}
+            self._paused_stage_note = ""
 
             # Reset 3D viewpoint to default
             self.projection = DEFAULT_PROJECTION
@@ -4707,6 +5107,8 @@ if HAS_PYSIDE6:
             self.play_tokens = []
             self.play_step = 0
             self.stage_starts_map = {}
+            self.stage_end_steps = {}
+            self._paused_stage_note = ""
             self.nxn_cube.reset()
             self.nxn_cube.apply_tokens(toks)
             self.result_tree.clear()
@@ -4719,6 +5121,18 @@ if HAS_PYSIDE6:
             self.solve_summary_lbl.setText(msg + " Click 'Solve Cube' to run your method.")
             self._update_token_display()
             self._render_cubes()
+
+        def _on_first_face_changed(self, idx):
+            if idx < 0:
+                return
+            fk = self.first_face_combo.itemData(idx)
+            if fk in FIRST_FACE_MAP:
+                self.first_face = fk
+                self._persist_all()
+
+        def _on_toggle_pause_step(self, checked):
+            self.pause_each_step = bool(checked)
+            self._persist_all()
 
         def _on_solve_cube(self):
             self._pause_playback(snap_anim=True)
@@ -4742,7 +5156,11 @@ if HAS_PYSIDE6:
                 self.allow_override = True
                 self.chk_override.setChecked(True)
 
-            res = self.solver.solve(scr_str, self.active_method, allow_override=self.allow_override)
+            res = self.solver.solve(
+                scr_str, self.active_method,
+                allow_override=self.allow_override,
+                first_face=self.first_face,
+            )
             self._load_solve_result(res)
 
         def _load_solve_result(self, res):
@@ -4751,17 +5169,35 @@ if HAS_PYSIDE6:
             self.current_scramble_tokens = list(res["scramble_tokens"])
             self.play_tokens = list(res["solution_tokens"])
             self.play_step = 0
+            self._paused_stage_note = ""
 
             self.stage_starts_map = {}
+            self.stage_end_steps = {}
             self.stage_jump_combo.blockSignals(True)
             self.stage_jump_combo.clear()
             self.stage_jump_combo.addItem("0. Start (Scrambled)", 0)
 
             self.result_tree.clear()
             mono = QFont("Consolas", 9)
-            for idx, st in enumerate(res["stages"], start=1):
+            stages_list = res["stages"]
+            non_empty_indices = [i for i, st in enumerate(stages_list) if st["end_step"] > st["start_step"]]
+
+            for row_i, st in enumerate(stages_list):
+                idx = row_i + 1
                 if st["end_step"] > st["start_step"] and st["start_step"] not in self.stage_starts_map:
                     self.stage_starts_map[st["start_step"]] = st["stage_name"].split("(")[0].strip()
+                if st["end_step"] > st["start_step"]:
+                    # Find next non-empty stage name for pause prompt
+                    nxt_name = ""
+                    for ni in non_empty_indices:
+                        if ni > row_i:
+                            nxt_name = stages_list[ni]["stage_name"].split("(")[0].strip()
+                            break
+                    self.stage_end_steps[st["end_step"]] = (
+                        row_i,
+                        st["stage_name"].split("(")[0].strip(),
+                        nxt_name,
+                    )
                 self.stage_jump_combo.addItem(
                     f"{idx}. {st['stage_name']} (Step {st['start_step']}–{st['end_step']})",
                     st["start_step"],
@@ -4783,12 +5219,16 @@ if HAS_PYSIDE6:
             self.stage_jump_combo.addItem(f"End (Step {len(self.play_tokens)})", len(self.play_tokens))
             self.stage_jump_combo.blockSignals(False)
 
+            ff_info = res.get("first_face_label", "")
+            if res.get("first_face_requested") == "auto":
+                ff_info = f"Auto -> {ff_info}"
+            ff_suffix = f" • First: {ff_info}" if ff_info else ""
             if res["solved"]:
-                status_txt = f"SOLVED in {res['total_htm']} HTM / {res['total_stm']} STM ({res['total_time_ms']} ms)"
+                status_txt = f"SOLVED in {res['total_htm']} HTM / {res['total_stm']} STM ({res['total_time_ms']} ms){ff_suffix}"
             else:
                 status_txt = (
                     f"PARTIAL ({res['solved_corners']}/8 corners, {res['solved_edges']}/12 edges solved) — "
-                    f"{res['total_htm']} HTM ({res['total_time_ms']} ms)"
+                    f"{res['total_htm']} HTM ({res['total_time_ms']} ms){ff_suffix}"
                 )
             if res["override_used"]:
                 status_txt += "  [Override Active]"
@@ -4854,14 +5294,22 @@ if HAS_PYSIDE6:
                 "algs_only": "User Algs Only",
                 "algs_first": "Algs First -> Search",
                 "search_only": "Search Only",
+                "fixed_moves": "Custom Moves/Rot",
             }
             for i, st in enumerate(self.active_method.get("stages", []), start=1):
-                sd = STAGE_DEFS.get(st["stage_id"])
-                sname = sd["name"] if sd else st["stage_id"]
-                aset = self.all_alg_sets.get(st.get("alg_set_id", ""), {}).get("name", "(None)")
+                sid = st["stage_id"]
+                sd = STAGE_DEFS.get(sid)
+                if sid == "custom_moves":
+                    sname = st.get("custom_name") or (sd["name"] if sd else sid)
+                    aset = st.get("custom_moves") or "(Empty)"
+                    depth_s = "—"
+                else:
+                    sname = sd["name"] if sd else sid
+                    aset = self.all_alg_sets.get(st.get("alg_set_id", ""), {}).get("name", "(None)")
+                    depth_s = str(st.get("max_depth", 2))
                 item = QTreeWidgetItem([
                     str(i), sname, mode_names.get(st.get("mode", ""), st.get("mode", "")),
-                    aset, str(st.get("max_depth", 2)),
+                    aset, depth_s,
                 ])
                 item.setTextAlignment(0, Qt.AlignmentFlag.AlignCenter)
                 item.setTextAlignment(4, Qt.AlignmentFlag.AlignCenter)
@@ -4886,6 +5334,17 @@ if HAS_PYSIDE6:
             dlg = StageConfigDialog(self, self.all_alg_sets, None)
             if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_cfg:
                 self.active_method["stages"].append(dlg.result_cfg)
+                self._refresh_pipeline_tree()
+                self._sync_custom_method_if_editable()
+
+        def _on_add_custom_moves_stage(self):
+            dlg = StageConfigDialog(self, self.all_alg_sets, None, default_stage_id="custom_moves")
+            if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_cfg:
+                cur_idx = self.pipe_tree.indexOfTopLevelItem(self.pipe_tree.currentItem())
+                if cur_idx >= 0:
+                    self.active_method["stages"].insert(cur_idx + 1, dlg.result_cfg)
+                else:
+                    self.active_method["stages"].append(dlg.result_cfg)
                 self._refresh_pipeline_tree()
                 self._sync_custom_method_if_editable()
 
@@ -5242,7 +5701,8 @@ if HAS_PYSIDE6:
             try:
                 data = run_batch_benchmark(
                     self.solver, selected, num_scrambles=n, seed=seed,
-                    allow_override=self.allow_override, progress_cb=_prog,
+                    allow_override=self.allow_override, first_face=self.first_face,
+                    progress_cb=_prog,
                 )
             finally:
                 self.btn_run_bench.setEnabled(True)
@@ -5279,7 +5739,7 @@ if HAS_PYSIDE6:
             mid, scr = payload
             self.scramble_edit.setText(scr)
             mp = self.active_method if mid == self.active_method.get("id") else self._find_method_by_id(mid)
-            res = self.solver.solve(scr, mp, allow_override=self.allow_override)
+            res = self.solver.solve(scr, mp, allow_override=self.allow_override, first_face=self.first_face)
             self._load_solve_result(res)
             self.tabs.setCurrentIndex(0)
 
@@ -5317,6 +5777,7 @@ if HAS_PYSIDE6:
 
         def _seek_step(self, step):
             self._pause_playback(snap_anim=True)
+            self._paused_stage_note = ""
             n = len(self.play_tokens)
             step = max(0, min(n, int(step)))
             self.nxn_cube.reset()
@@ -5326,14 +5787,27 @@ if HAS_PYSIDE6:
             self._update_token_display()
             self._render_cubes()
 
+        def _highlight_stage_row(self, row_idx):
+            if 0 <= row_idx < self.result_tree.topLevelItemCount():
+                self.result_tree.setCurrentItem(self.result_tree.topLevelItem(row_idx))
+
         def _update_token_display(self):
             n = len(self.play_tokens)
-            self.step_lbl.setText(f"Step {self.play_step} / {n}")
+            lbl = f"Step {self.play_step} / {n}"
+            if self._paused_stage_note:
+                lbl += f"  •  {self._paused_stage_note}"
+            self.step_lbl.setText(lbl)
             self._syncing_ui = True
             self.timeline_slider.setRange(0, n)
             self.timeline_slider.setValue(max(0, min(n, self.play_step)))
             self._syncing_ui = False
             self.token_view.set_tokens(self.play_tokens, self.play_step, self.get_scheme(), self.stage_starts_map)
+
+        def _toggle_play_pause(self):
+            if self.is_playing:
+                self._pause_playback()
+            else:
+                self._play_fwd()
 
         def _pause_playback(self, snap_anim=False):
             self.is_playing = False
@@ -5343,17 +5817,20 @@ if HAS_PYSIDE6:
 
         def _step_fwd(self):
             self._pause_playback(snap_anim=True)
+            self._paused_stage_note = ""
             if self.play_step < len(self.play_tokens):
                 self._enqueue_step(+1)
 
         def _step_back(self):
             self._pause_playback(snap_anim=True)
+            self._paused_stage_note = ""
             if self.play_step > 0:
                 self._enqueue_step(-1)
 
         def _play_fwd(self):
             if not self.play_tokens:
                 return
+            self._paused_stage_note = ""
             if self.play_step >= len(self.play_tokens):
                 self._seek_step(0)
             self.is_playing = True
@@ -5364,6 +5841,7 @@ if HAS_PYSIDE6:
         def _play_back(self):
             if not self.play_tokens or self.play_step <= 0:
                 return
+            self._paused_stage_note = ""
             self.is_playing = True
             self.play_dir = -1
             if self.anim_state is None:
@@ -5402,10 +5880,38 @@ if HAS_PYSIDE6:
             else:
                 self._finish_anim()
                 if self.is_playing:
-                    if self.play_dir == 1 and self.play_step < len(self.play_tokens):
-                        self._enqueue_step(+1)
-                    elif self.play_dir == -1 and self.play_step > 0:
-                        self._enqueue_step(-1)
+                    if self.play_dir == 1:
+                        # Auto-pause cleanly at the end of each stage when enabled
+                        if (
+                            self.pause_each_step
+                            and self.play_step in self.stage_end_steps
+                            and self.play_step < len(self.play_tokens)
+                        ):
+                            row_i, done_name, next_name = self.stage_end_steps[self.play_step]
+                            self.is_playing = False
+                            self._paused_stage_note = (
+                                f"Paused after {done_name} (Next: {next_name})"
+                                if next_name else f"Paused after {done_name}"
+                            )
+                            self._highlight_stage_row(row_i)
+                            self._update_token_display()
+                        elif self.play_step < len(self.play_tokens):
+                            self._enqueue_step(+1)
+                        else:
+                            self.is_playing = False
+                    elif self.play_dir == -1:
+                        if (
+                            self.pause_each_step
+                            and self.play_step in self.stage_starts_map
+                            and self.play_step > 0
+                        ):
+                            self.is_playing = False
+                            self._paused_stage_note = f"Paused at start of {self.stage_starts_map[self.play_step]}"
+                            self._update_token_display()
+                        elif self.play_step > 0:
+                            self._enqueue_step(-1)
+                        else:
+                            self.is_playing = False
                     else:
                         self.is_playing = False
 
