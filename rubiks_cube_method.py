@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-# rubiks_cube_method_v11.py
-# Rubik's Cube Method Solver & Algorithm Sandbox (v1.1 — Single-File PySide6 + OpenGL)
+# rubiks_cube_method_v12.py
+# Rubik's Cube Method Solver & Algorithm Sandbox (v1.2 — Single-File PySide6 + OpenGL)
 #
 # Standalone 3x3x3 desktop application for generating random WCA-style scrambles and solving
-# them using configurable, mix-and-match methods and user-defined algorithms at any stage.
+# them using configurable, mix-and-match methods and user-defined algorithms at any stage,
+# with full static/GIF/video Cube Skin support, bundled Method+Algs JSON import/export,
+# and batch benchmarking.
 # Architecture & cube engine stay compatible with rubiks_cube_tool_v91b.py so this tool can
 # also be integrated as a dedicated Mode later.
 #
 # Dependencies:
 #   Required for GUI:      pip install PySide6
 #   Recommended (GPU 3D):  pip install PyOpenGL
-#   Headless self-test:    python3 rubiks_cube_method_v11.py --self-test
+#   Headless self-test:    python3 rubiks_cube_method_v12.py --self-test
 
 import copy
 import csv
@@ -29,21 +31,25 @@ import time
 from collections import Counter, deque
 
 # ==============================================================================
-# SECTION 1: Constants, Embedded UI Themes & Embedded 3x3x3 Algorithm Library
+# SECTION 1: Constants, Embedded UI Themes, Help Docs & Embedded 3x3x3 Alg Library
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Method Solver & Algorithm Sandbox"
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"
 APP_PROMPTED_BY = "GeeBee_29"
 APP_CODED_BY = "Gemini 4 Neon (Google)"
-APP_REVISION_CREDIT = "Updated for v1.1 by: Gemini 4 Neon"
+APP_REVISION_CREDIT = "Updated for v1.2 by: Gemini 4 Neon"
 
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
 else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
-SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_method_v11_settings.json")
+SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".rubiks_cube_method_v12_settings.json")
+LEGACY_SETTINGS_FILES = [
+    os.path.join(os.path.expanduser("~"), ".rubiks_cube_method_v11_settings.json"),
+    os.path.join(os.path.expanduser("~"), ".rubiks_cube_method_v10_settings.json"),
+]
 
 DEFAULT_THEME = "Classic Dark"
 DEFAULT_VIEW_ELEV = 20.0
@@ -51,7 +57,8 @@ DEFAULT_VIEW_YAW = -30.0
 DEFAULT_PROJECTION = "persp"
 DEFAULT_FIRST_FACE = "white"
 
-# First-face (bottom / D-face) orientation options relative to standard WCA scramble orientation (U=White, F=Green)
+# First-face orientation options relative to standard WCA scramble orientation (U=White, F=Green)
+# Bottom-first methods place chosen color on D; top-first methods (e.g. Don Taylor 1980) place it on U!
 FIRST_FACE_OPTIONS = [
     ("white",  "White (D)",                "x2"),
     ("yellow", "Yellow (D — WCA Default)", ""),
@@ -62,9 +69,39 @@ FIRST_FACE_OPTIONS = [
     ("auto",   "Auto (Best / Color Neutral)", None),
 ]
 FIRST_FACE_MAP = {k: (lbl, rot) for k, lbl, rot in FIRST_FACE_OPTIONS}
+FIRST_FACE_TOP_MAP = {
+    "white":  ("White (U — Top First)",  ""),
+    "yellow": ("Yellow (U — Top First)", "x2"),
+    "green":  ("Green (U — Top First)",  "x"),
+    "blue":   ("Blue (U — Top First)",   "x'"),
+    "red":    ("Red (U — Top First)",    "z'"),
+    "orange": ("Orange (U — Top First)", "z"),
+}
 FIRST_FACE_COLORS = ["white", "yellow", "green", "blue", "red", "orange"]
 
+# Cube Skin media formats (refreshed dynamically at GUI startup from Qt image plugins)
+SKIN_FACE_ORDER = ["U", "D", "F", "B", "L", "R"]
+_CORE_STATIC_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
+_CORE_ANIM_EXTS = (".gif", ".webp")
+VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v")
+STATIC_IMAGE_EXTS = _CORE_STATIC_EXTS
+ANIM_IMAGE_EXTS = _CORE_ANIM_EXTS
+SKIN_IMAGE_EXTS = STATIC_IMAGE_EXTS + ANIM_IMAGE_EXTS
+SKIN_MEDIA_EXTS = SKIN_IMAGE_EXTS + VIDEO_EXTS
+
 PATCH_NOTES = """\
+Version 1.2
+• Don Taylor (1980) Method ("Mastering Rubik's Cube"): Added the complete classic 1980 top-first, permute-first method — Top Cross -> Top Corners (R' D R / F D F' / R' D' R / R' D R D2 R' D' R) -> x2 Cube Flip -> FL-Slot Middle Layer Edges -> Permute Corners (Aa/Ab/T/Y) -> Permute Edges (Ub/Ua/H/Z) -> Pure Corner Twirl -> Pure Edge Flip — with top-first orientation support (defaults to Blue on Top, then flips Blue to Bottom!).
+• 4 Classic & Modern 3x3x3 Methods Added:
+  - Petrus: 2x2x2 Block -> 2x2x3 Block -> Edge Orientation -> <R, U> F2L -> COLL + EPLL (or OCLL + PLL).
+  - Mehta (Mehta-OS): 1x2x3 First Block on D -> 3/4 E-Belt (3QB) -> EOLE -> 6CO -> 6CP -> L5EP.
+  - Corners-First (Waterman / Classic): All 8 Corners -> Left & Right Layer Edges -> Middle Slice Edges & Centers.
+  - Old Pochmann (3BLD / Blindfolded): Authentic buffer-swap solver (UR edge buffer with T/Ja/Jb + Ra parity + ULB corner buffer with Modified Y-perm) with live Speffz letter-pair memo readout in the Solve Breakdown!
+• Full Cube Skin Support (Compatible with v91b): Apply any Qt-supported static image (PNG, JPG, BMP, WebP, SVG, TIFF, etc.), animated GIF/WebP, or muted looping video (MP4/WebM/MOV/MKV/AVI via QtMultimedia) per face or from a Skin Folder; supports Picture Cube vs. Repeat Sticker, With Cube Gaps vs. Span Cube Gaps (Seamless), Center-Crop vs. Stretch, Drag-and-Drop, live animation pause/resume (with auto-pause when minimized), and rendering on both the 3D viewport and 2D Cube Net.
+• Updated Bundled Method JSON Schema (v1): Exporting a method profile now bundles any referenced custom algorithm sets + default_first_face into a single shareable JSON file; importing automatically unpacks bundled alg sets cleanly without ID collisions while remaining 100% backwards-compatible with v10/v11 JSON files.
+• Automatic Settings Migration: First launch of v1.2 automatically migrates custom methods, custom algorithm sets, theme, and preferences from v1.1/v1.0 settings if present.
+• Method Category Filter, Snapshot PNG & Full User Guide: Added a Category filter bar for browsing all 12+ built-in presets, File -> Save Cube Snapshot (PNG)..., and a tabbed Help -> User Guide... manual.
+
 Version 1.1
 • First-Face Orientation Selector (Color Neutrality): Choose which face color is solved first on bottom (White, Yellow, Green, Blue, Red, Orange) or pick "Auto (Best / Color Neutral)" to automatically test all 6 starting faces and pick the shortest solve. Works across Beginner, CFOP, Roux, ZZ, Hybrid pipelines, and Batch Benchmarks.
 • Custom Move & Cube Rotation Steps: Insert one or more custom steps containing any WCA moves, wide moves, slices, and whole-cube rotations (x, y, z) anywhere in a solve pipeline, with quick rotation insert buttons and live move validation.
@@ -79,6 +116,131 @@ Version 1.0
 • Interactive 3D OpenGL (plus 2D QPainter fallback) cube viewport, 2D unfolded net, 15 UI themes, stage-aware solution playback, and Reset Cube (solved + default viewpoint).
 • Batch benchmarking across identical scrambles with JSON, CSV, Plain Text, and Markdown export.
 """
+
+HELP_PAGES = [
+    ("Quick Start", """\
+RUBIK'S CUBE METHOD SOLVER & ALGORITHM SANDBOX (v1.2)
+=====================================================
+
+1. GENERATE A SCRAMBLE
+   • Click "Random Scramble" (Ctrl+N) for a WCA-style 20-move 3x3x3 scramble, or type/paste any moves (e.g. R U R' F2 D' L) and click "Apply Scramble".
+   • Click "Reset Cube" (Ctrl+R) at any time to return the cube to solved AND reset the 3D camera to the default viewpoint.
+
+2. PICK A METHOD & FIRST FACE
+   • In the right-hand "Method & Solve" tab, filter by Category (All, Beginner, Classic, CFOP, Roux, ZZ, Petrus, Mehta, Corners-First, Blindfolded, Custom/Hybrid) and pick any preset.
+   • Use "First Face Solved" to choose which color is solved first (White, Yellow, Green, Blue, Red, Orange) or select "Auto (Best / Color Neutral)" to test all 6 faces and automatically pick the shortest solve.
+   • Top-first methods like Don Taylor (1980) automatically place your chosen First Face on TOP (U) first, then flip it to BOTTOM (D) during their x2 step!
+
+3. SOLVE & STEP THROUGH PLAYBACK
+   • Click "Solve Cube" (Ctrl+Return) to compute the full stage-by-stage breakdown.
+   • Click any stage row in the Solve Breakdown to jump the 3D cube straight to that stage; double-click a stage to play it immediately.
+   • Check "Pause after each step" to automatically pause at the end of every non-empty stage while watching a solve — press Play (Ctrl+Space) to continue to the next stage!
+"""),
+    ("Methods & Stages", """\
+BUILT-IN 3x3x3 SOLVING METHODS (12 PRESETS)
+===========================================
+
+• Beginner — Layer-by-Layer (LBL)
+  Cross -> First Layer Corners -> Middle Layer Edges -> Top Cross (EO) -> Sune OCLL -> 2-Look CPLL -> EPLL.
+
+• Classic — Don Taylor (1980, "Mastering Rubik's Cube")
+  Top Cross -> Top Corners (R' D R / F D F' / R' D' R) -> x2 Flip -> FL-Slot Middle Edges -> Permute Corners (Aa/Ab/T/Y) -> Permute Edges (Ub/Ua/H/Z) -> Pure Corner Twirl -> Pure Edge Flip. Defaults to Blue on Top (just like the 1980 book!).
+
+• CFOP (2-Look & Full)
+  Cross -> 4 F2L Pairs -> 2-Look OLL (10 algs) or Full OLL (57 algs) -> 2-Look PLL (6 algs) or Full PLL (21 algs).
+
+• Roux (2-Look & Full)
+  1x2x3 First Block (L) -> 1x2x3 Second Block (R in <R, U, r, M>) -> 2-Look or Full CMLL (42 algs) -> LSE (<M, U> 4a/4b/4c).
+
+• ZZ (Standard & COLL/EPLL)
+  EOLine or EOCross (all 12 edges oriented) -> <R, U, L> ZZF2L -> OCLL + PLL or Full COLL (40 algs) + EPLL (4 algs).
+
+• Petrus (Lars Petrus)
+  2x2x2 Block (DBL) -> 2x2x3 Block (Left) -> Edge Orientation -> <R, U> Finish F2L -> COLL + EPLL (or OCLL + PLL).
+
+• Mehta (Mehta-OS)
+  1x2x3 First Block on D -> 3/4 E-Belt (3QB) -> EOLE (Finish Belt + All EO) -> 6CO (Orient all 6 corners) -> 6CP (Permute all 6 corners) -> L5EP (Last 5 edges).
+
+• Corners-First (Waterman / Classic)
+  All 8 Corners -> Left & Right Layer Edges -> Middle Slice Edges & Centers.
+
+• Blindfolded — Old Pochmann (3BLD)
+  Swaps pieces one-by-one from the UR edge buffer (T/Ja/Jb perms) and ULB corner buffer (Modified Y-perm), automatically inserting Ra-perm parity when edge swaps are odd, and printing the full Speffz letter-pair memo in the Solve Breakdown!
+
+MIXING METHODS & COMPATIBILITY GUARD
+• Every stage in the pipeline can be reordered, edited, replaced, or combined with "+ Custom Moves/Rot" steps (any WCA moves + x/y/z cube rotations).
+• The Compatibility Guard warns when a stage's prerequisites aren't met; check "Allow Incompatible Mixes (Override)" to experiment freely anyway!
+"""),
+    ("Custom Algs & JSON", """\
+USER-DEFINED ALGORITHMS & BUNDLED JSON PROFILES
+===============================================
+
+CUSTOM ALGORITHM SETS (Tab 2: "Algorithm Sets")
+• Select any built-in set and click "Clone to Custom" to edit it, or click "+ New Set" to create a set from scratch.
+• Import or export individual algorithm sets as JSON, CSV (Name, Algorithm), or plain TXT ("Name: R U R' U'").
+• Live Coverage Estimator: automatically computes each algorithm's inverse signature across pre-AUFs so you can see how many unique cases your set covers for any Last-Layer stage!
+• You can attach a custom algorithm set to ANY stage (including early stages like First Layer Corners, Middle Layer Edges, F2L, and Roux LSE) in "User Algs Only" or "Algs First -> Search Fallback" mode.
+• Middle Layer Edges automatically detects which E-slice slot (FR, FL, BL, or BR) your algorithms target, so both modern FR-slot and Don Taylor FL-slot sets work out of the box!
+
+BUNDLED METHOD PROFILE JSON (v1.2 Schema)
+• File -> Export Active Method Profile (JSON)... exports your active method pipeline, its default_first_face, AND any referenced custom algorithm sets into a single portable JSON file (schema_version: 1).
+• File -> Import Method Profile (JSON)... unpacks both the method profile and any bundled alg_sets cleanly without overwriting existing sets (ID collisions are auto-renamed).
+• Fully backwards-compatible with v1.0 / v1.1 method JSON files!
+"""),
+    ("Cube Skins", """\
+CUBE SKINS & SNAPSHOTS (COMPATIBLE WITH v91b)
+=============================================
+
+SUPPORTED MEDIA FORMATS
+• Static Images: Any image format supported by your Qt plugins (PNG, JPG/JPEG, BMP, WebP, SVG/SVGZ, TIFF, ICO, etc.), with EXIF orientation auto-fix and sharp vector SVG rasterization.
+• Animated Images: Multi-frame GIF and animated WebP (throttled cleanly to 30 FPS).
+• Video Skins: Muted, infinitely looping MP4, WebM, MOV, MKV, AVI, M4V (when PySide6.QtMultimedia is installed).
+
+MAPPING & GAP OPTIONS (Cube Skin -> Select Cube Skin...)
+• Picture Cube: Splits the image/GIF/video across the 3x3 grid of that face — every sticker tracks its exact 90° rotation as you scramble and solve!
+• Repeat Sticker: Draws the full image/GIF/video on every individual sticker of that face.
+• With Cube Gaps vs. Span Cube Gaps (Seamless): Choose globally or override per face.
+• Center-Crop to Square vs. Stretch to Fit: Control how non-square media fits square faces.
+
+SKIN FOLDERS & DRAG-AND-DROP
+• Name files White.*, Yellow.*, Green.*, Blue.*, Orange.*, Red.* inside a folder and use "Load Skin Folder..." (or drag-and-drop a folder or media file directly onto the Skins dialog or main window!).
+• Skins render live on BOTH the 3D OpenGL/QPainter viewport and the 2D unfolded Cube Net.
+• Animated skins pause automatically when you minimize the window or click "Pause Animated Skins".
+• Save a PNG screenshot of your 3D cube (including active skins!) via File -> Save Cube Snapshot (PNG)... (F12).
+"""),
+    ("Playback & Shortcuts", """\
+3D VIEWPORT, PLAYBACK & KEYBOARD SHORTCUTS
+==========================================
+
+3D INTERACTION
+• Left-click and drag horizontally to rotate around Y, or vertically on the left/right half to tilt around X/Z; releasing smoothly snaps to the nearest 90° face orientation.
+• Toggle "FRONT / TOP Labels", "Center Letters", "Show 2D Net", and "Isometric" projection right below the 3D viewport.
+
+TIMELINE & STEP-BY-STEP PAUSE
+• Click any move token in the colored timeline or drag the slider to jump immediately to any move.
+• Enable "Pause after each step" to stop automatically at the end of each solving stage (the completed stage highlights in the Solve Breakdown and shows which stage is next).
+• Adjust playback speed from 0.25 TPS up to 20.0 TPS with the TPS slider.
+
+KEYBOARD SHORTCUTS
+• Ctrl+N        Generate Random Scramble
+• Ctrl+Return   Solve Cube with Active Method
+• Ctrl+Space    Play / Pause Solution Playback
+• Ctrl+R        Reset Cube (Solved + Default 3D Viewpoint)
+• F12           Save 3D Cube Snapshot (PNG)
+• F1            Open this User Guide
+"""),
+    ("Batch Benchmark", """\
+BATCH BENCHMARKING & EXPORT (Tab 3)
+===================================
+
+• Compare any number of built-in, custom, or hybrid methods on the EXACT SAME set of random scrambles (1 to 500 scrambles).
+• Enable "Fixed Seed" (e.g. 2026) for 100% reproducible comparisons when tweaking your custom algorithms or comparing First-Face strategies (including Auto Color Neutrality!).
+• Summary table reports Solved count, Success %, Avg/Min/Max HTM, Avg STM, and Avg solve time (ms).
+• Double-click ANY individual run in the detailed runs list to load that exact scramble and solution onto the 3D cube for visual inspection.
+• Export full benchmark reports (summary stats, per-stage average HTM, top algorithms used, and every scramble/solution) to JSON, CSV, Plain Text (.txt), or Markdown (.md).
+"""),
+]
+
 ZOOM_MULT = 1.20
 
 TPS_STEPS = [
@@ -513,6 +675,84 @@ def build_builtin_alg_sets():
         ("L-ZBLL 3", "F' r U R' U' r' F R"),
         ("L-ZBLL 4", "R U2 R D R' U2 R D' R2"),
         ("L-ZBLL 5", "R' U2 R' D' R U2 R' D R2"),
+    ])
+
+    # --- Classic: Don Taylor (1980, "Mastering Rubik's Cube") ---
+    _add("dt1980_u_corners", "Don Taylor (1980): Top Layer Corners", "Classic", ["u_fl_corners"], [
+        ("Case A (Front Sticker -> UFR)", "F D F'"),
+        ("Case B (Right Sticker -> UFR)", "R' D' R"),
+        ("Case C (Down Sticker -> UFR)", "R' D R D2 R' D' R"),
+        ("Extract UFR -> DFR", "R' D R"),
+    ])
+
+    _add("dt1980_ml_edges_fl", "Don Taylor (1980): Middle Layer Edges (FL Slot)", "Classic", ["ml_edges"], [
+        ("Case A (UB -> FL) / Extract", "F U2 R U R' U2 F'"),
+        ("Case B (UB -> FL Flipped)", "F U2 R U' R' U2 F'"),
+    ])
+
+    _add("dt1980_ll_cpos", "Don Taylor (1980): LL Corner Positions (Ignore Ori)", "Classic", ["ll_cpos"], [
+        ("Aa Perm (3-Cycle)", "L' U R U' L U R' U'"),
+        ("Ab Perm (3-Cycle)", "U R U' L' U R' U' L"),
+        ("T Perm (Adj Swap)", "F U' B' U F' U' B U2"),
+        ("Y Perm (Diag Swap)", "U F U R U' R' F'"),
+    ])
+
+    _add("dt1980_ll_epos", "Don Taylor (1980): LL Edge Positions (Ignore Ori)", "Classic", ["ll_epos"], [
+        ("Ub Perm (3-Cycle)", "L2 U F' B L2 F B' U L2"),
+        ("Ua Perm (3-Cycle)", "L2 U' F' B L2 F B' U' L2"),
+        ("H Perm (Opp Swap)", "R2 L2 D R2 L2 U2 R2 L2 D R2 L2"),
+        ("Z Perm (Adj Swap)", "R B U B' U' R2 F' U' F U R"),
+    ])
+
+    _add("dt1980_ll_ctwist", "Don Taylor (1980): Pure Corner Twirl (Step 5a)", "Classic", ["ll_ctwist"], [
+        ("Twirl 2 Adj (UFR CW / UBR CCW)", "R' D R F D F' U F D' F' R' D' R U'"),
+        ("Twirl 2 Diag (UFR CW / ULB CCW)", "R' D R F D F' U2 F D' F' R' D' R U2"),
+        ("Twirl 2 Adj (UFR CW / UFL CCW)", "R' D R F D F' U' F D' F' R' D' R U"),
+    ])
+
+    _add("dt1980_ll_eflip", "Don Taylor (1980): Pure Edge Flip (Step 5b)", "Classic", ["ll_eflip"], [
+        ("Flip 2 Adj Edges", "F U D' L2 U2 D2 R U R' D2 U2 L2 D U' F' U'"),
+        ("Flip 2 Opp Edges", "F U D' L2 U2 D2 R U2 R' D2 U2 L2 D U' F' U2"),
+    ])
+
+    # --- Mehta (Mehta-OS Core Macro Sets) ---
+    _add("mehta_6co_core", "Mehta: 6CO Core (<R, U> + OCLL)", "Mehta", ["mehta_6co"], [
+        ("Swap DFR/DRB Up (R2 U R2)", "R2 U R2"),
+        ("Swap DFR/DRB Up' (R2 U' R2)", "R2 U' R2"),
+        ("Swap DFR/DRB Up2 (R2 U2 R2)", "R2 U2 R2"),
+        ("Sune", "R U R' U R U2 R'"),
+        ("Anti-Sune", "R U2 R' U' R U' R'"),
+        ("H (Double Sune)", "R U2 R' U' R U R' U' R U' R'"),
+        ("Pi (Bruno)", "R U2 R2 U' R2 U' R2 U2 R"),
+        ("U (Headlights)", "R2 D R' U2 R D' R' U2 R'"),
+        ("T (Chameleon)", "r U R' U' r' F R F'"),
+        ("L (Bowtie)", "F' r U R' U' r' F R"),
+    ])
+
+    _add("mehta_6cp_core", "Mehta: 6CP Core (<R2, U> + Corner PLLs)", "Mehta", ["mehta_6cp"], [
+        ("R2 U R2", "R2 U R2"),
+        ("R2 U' R2", "R2 U' R2"),
+        ("R2 U2 R2", "R2 U2 R2"),
+        ("Jb Perm (Adj Swap)", "R U R' F' R U R' U' R' F R2 U' R'"),
+        ("Y Perm (Diag Swap)", "F R U' R' U' R U R' F' R U R' U' R' F R F'"),
+    ])
+
+    _add("mehta_l5ep_core", "Mehta: L5EP Core (<R, U, M> 5-Edge Perms)", "Mehta", ["mehta_l5ep"], [
+        ("DR-UF-UL 3-Cycle (R2 Ua R2)", "R' U' R U R U R U' R' U'"),
+        ("DR-UL-UF 3-Cycle (R2 Ub R2)", "U R U R' U' R' U' R' U R"),
+        ("Ua Perm", "R U' R U R U R U' R' U' R2"),
+        ("Ub Perm", "R2 U R U R' U' R' U' R' U R'"),
+        ("H Perm", "M2 U M2 U2 M2 U M2"),
+        ("Z Perm", "M' U M2 U M2 U M' U2 M2"),
+    ])
+
+    # --- Blindfolded: Old Pochmann (3BLD) Core Swaps ---
+    _add("bld_op_core", "Blindfolded: Old Pochmann Core Swaps (T / Ja / Jb / Ra / Y)", "Blindfolded", ["bld_op_edges", "bld_op_parity", "bld_op_corners"], [
+        ("Edge Swap — T Perm (UR <-> UL)", "R U R' U' R' F R2 U' R' U' R U R' F'"),
+        ("Edge Swap — Jb Perm (UR <-> UF)", "R U R' F' R U R' U' R' F R2 U' R' U'"),
+        ("Edge Swap — Ja Perm (UR <-> UB)", "U2 L' U' L F L' U' L U L F' L2 U L U'"),
+        ("Parity — Ra Perm (URF<->UBR, UL<->UB)", "R U' R' U' R U R D R' U' R D' R' U2 R' U'"),
+        ("Corner Swap — Modified Y Perm (ULB <-> DFR)", "R U' R' U' R U R' F' R U R' U' R' F R"),
     ])
 
     return sets
@@ -1630,7 +1870,9 @@ def _solve_fl_corners_search(cube, user_algs=None, strict_user=False):
 
 
 def _solve_ml_edges_search(cube, user_algs=None, strict_user=False):
-    """Beginner Layer-by-Layer: solve E-slice edges 8, 9, 10, 11 preserving full First Layer."""
+    """Layer-by-Layer: solve E-slice edges 8, 9, 10, 11 preserving full First Layer.
+    Automatically detects which E-slice slot (FR=8, FL=9, BL=10, BR=11) each user alg targets,
+    so both modern FR-slot and Don Taylor (1980) FL-slot algorithm sets work natively!"""
     c, norm_rot = cube.normalize_centers()
     all_moves = list(norm_rot)
     sub_steps = []
@@ -1658,26 +1900,38 @@ def _solve_ml_edges_search(cube, user_algs=None, strict_user=False):
     def _e_ok(st, ei):
         return st.ep[ei] == ei and st.eo[ei] == 0
 
+    # Auto-detect extraction algs for every E-slice slot (8, 9, 10, 11) using user algs first!
+    slot_extractors = {8: [], 9: [], 10: [], 11: []}
+    for aname, atoks, is_user in pool:
+        for q_rot in range(4):
+            rtoks = rotate_moves_y(atoks, q_rot)
+            eff, _ = SOLVED_CUBE.apply_moves(rtoks).normalize_centers()
+            if not _fl_ok(eff):
+                continue
+            changed_e = [ei for ei in (8, 9, 10, 11) if eff.ep[ei] != ei or eff.eo[ei] != 0]
+            if len(changed_e) == 1:
+                tgt = changed_e[0]
+                slot_extractors[tgt].append((0 if is_user else 1, len(rtoks), rtoks, aname))
+    for tgt in slot_extractors:
+        slot_extractors[tgt].sort(key=lambda x: (x[0], x[1]))
+
     solved = [s for s in F2L_SLOTS if _e_ok(c, s[2])]
     unsolved = [s for s in F2L_SLOTS if not _e_ok(c, s[2])]
-    extract_right = parse_moves("U R U' R' U' F' U F")[0]
 
     while unsolved:
         best = None
         for slot in unsolved:
-            sname, _ci, ei, yq, _ext = slot
+            sname, _ci, ei, _yq, _ext = slot
             real_ep, _ = _find_edge_pos_ori(c, ei)
             prefixes = [[]]
-            if not strict_user and real_ep in (8, 9, 10, 11):
-                for os_s in unsolved:
-                    if os_s[2] == real_ep:
-                        prefixes = [rotate_moves_y(extract_right, (4 - os_s[3]) % 4)]
-                        break
+            if real_ep in (8, 9, 10, 11):
+                cands = slot_extractors.get(real_ep, [])
+                if cands:
+                    prefixes = [cands[0][2]]
 
             for pref in prefixes:
                 base_c = c.apply_moves(pref)
                 for aname, atoks, is_user in pool:
-                    # Try all 4 y-conjugations so Insert Left/Right match any slot
                     for q_rot in range(4):
                         stoks = rotate_moves_y(atoks, q_rot)
                         for auf in AUF_SEQS:
@@ -2149,6 +2403,1000 @@ def _solve_roux_lse_search(cube, user_algs=None, strict_user=False):
     return simplify_moves(all_moves), sub_steps, True
 
 
+# --- Don Taylor (1980) Top-First Solvers ---
+
+ADF_SEQS = [[], [("D", "")], [("D", "'")], [("D", "2")]]
+U_CORNER_SLOTS = [
+    ("URF", 0, 0, "R' D R"),
+    ("UFL", 1, 1, "F' D F"),
+    ("ULB", 2, 2, "L' D L"),
+    ("UBR", 3, 3, "B' D B"),
+]
+
+
+def _solve_u_cross_search(cube):
+    """Top-Layer Cross (Don Taylor Step 1): solve U-edges 0(UR), 1(UF), 2(UL), 3(UB)."""
+    c, norm_rot = cube.normalize_centers()
+    pdb_a = _get_2edge_pdb(0, 1)
+    pdb_b = _get_2edge_pdb(2, 3)
+
+    def goal(st):
+        return (
+            st.ep[0] == 0 and st.eo[0] == 0
+            and st.ep[1] == 1 and st.eo[1] == 0
+            and st.ep[2] == 2 and st.eo[2] == 0
+            and st.ep[3] == 3 and st.eo[3] == 0
+        )
+
+    def heur(st):
+        p0, o0 = _find_edge_pos_ori(st, 0)
+        p1, o1 = _find_edge_pos_ori(st, 1)
+        p2, o2 = _find_edge_pos_ori(st, 2)
+        p3, o3 = _find_edge_pos_ori(st, 3)
+        return max(pdb_a[(p0, o0, p1, o1)], pdb_b[(p2, o2, p3, o3)])
+
+    sol = _ida_star_face18(c, goal, heur, max_depth=8)
+    return simplify_moves(norm_rot + sol) if sol is not None else None
+
+
+def _solve_u_fl_corners_search(cube, user_algs=None, strict_user=False):
+    """Top-Layer Corners (Don Taylor Step 2): solve U-corners 0, 1, 2, 3 preserving U-cross."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+    sub_steps = []
+
+    builtin_uc_algs = [
+        ("Case A (Front -> UFR)", "F D F'"),
+        ("Case B (Right -> UFR)", "R' D' R"),
+        ("Case C (Down -> UFR)", "R' D R D2 R' D' R"),
+        ("Extract UFR -> DFR", "R' D R"),
+    ]
+    pool = []
+    if user_algs:
+        for n, a in user_algs:
+            t, _ = parse_moves(a)
+            if t:
+                pool.append((n, t, True))
+    if not strict_user:
+        for n, a in builtin_uc_algs:
+            pool.append((n, parse_moves(a)[0], False))
+
+    def _ucross_ok(st):
+        return all(st.ep[i] == i and st.eo[i] == 0 for i in (0, 1, 2, 3))
+
+    def _uc_ok(st, ci):
+        return st.cp[ci] == ci and st.co[ci] == 0
+
+    # Auto-detect slot extractors for U-corners (0, 1, 2, 3) from pool (prefers user algs)
+    u_extractors = {0: [], 1: [], 2: [], 3: []}
+    for aname, atoks, is_user in pool:
+        for q_rot in range(4):
+            rtoks = rotate_moves_y(atoks, q_rot)
+            eff, _ = SOLVED_CUBE.apply_moves(rtoks).normalize_centers()
+            if not _ucross_ok(eff):
+                continue
+            changed_u = [ci for ci in (0, 1, 2, 3) if eff.cp[ci] != ci or eff.co[ci] != 0]
+            if len(changed_u) == 1:
+                tgt = changed_u[0]
+                if eff.cp[tgt] != tgt:
+                    u_extractors[tgt].append((0 if is_user else 1, len(rtoks), rtoks))
+    for tgt in u_extractors:
+        u_extractors[tgt].sort(key=lambda x: (x[0], x[1]))
+
+    solved = [s for s in U_CORNER_SLOTS if _uc_ok(c, s[1])]
+    unsolved = [s for s in U_CORNER_SLOTS if not _uc_ok(c, s[1])]
+
+    while unsolved:
+        best = None
+        for slot in unsolved:
+            sname, ci, yq, fallback_ext = slot
+            real_cp, _ = _find_corner_pos_ori(c, ci)
+            prefixes = [[]]
+            if real_cp in (0, 1, 2, 3):
+                cands = u_extractors.get(real_cp, [])
+                if cands:
+                    prefixes = [cands[0][2]]
+                elif not strict_user:
+                    prefixes = [parse_moves(U_CORNER_SLOTS[real_cp][3])[0]]
+
+            for pref in prefixes:
+                base_c = c.apply_moves(pref)
+                for aname, atoks, is_user in pool:
+                    stoks = rotate_moves_y(atoks, yq)
+                    for adf in ADF_SEQS:
+                        nxt, nrot = base_c.apply_moves(adf + stoks).normalize_centers()
+                        if _uc_ok(nxt, ci) and _ucross_ok(nxt) and all(_uc_ok(nxt, s[1]) for s in solved):
+                            fm = simplify_moves(pref + adf + stoks + nrot)
+                            score = (0 if is_user else 1, len(fm))
+                            if best is None or score < best[0]:
+                                best = (score, slot, fm, f"Top Corner {sname}: {aname}")
+        if best is None:
+            return simplify_moves(all_moves), sub_steps, False
+        _sc, slot, fm, lbl = best
+        c = c.apply_moves(fm)
+        all_moves.extend(fm)
+        sub_steps.append((lbl, fm))
+        solved.append(slot)
+        unsolved.remove(slot)
+
+    return simplify_moves(all_moves), sub_steps, True
+
+
+# --- Petrus Method Solvers ---
+
+def _get_urf_2piece_pdb(key_name, kind_a, idx_a, kind_b, idx_b):
+    """Build exact distance PDB under <U, R, F> for 2 pieces (corner/edge combinations)."""
+    if key_name in _PDB_CACHE:
+        return _PDB_CACHE[key_name]
+    urf_moves = [(b, m) for b in ("U", "R", "F") for m in ("", "'", "2")]
+    fwd = []
+    for tok in urf_moves:
+        mcp, mco, mep, meo, _ = MOVE_TABLES[tok]
+        fc_p, fc_o = [0] * 8, [0] * 8
+        for ns in range(8):
+            fc_p[mcp[ns]] = ns
+            fc_o[mcp[ns]] = mco[ns]
+        fe_p, fe_o = [0] * 12, [0] * 12
+        for ns in range(12):
+            fe_p[mep[ns]] = ns
+            fe_o[mep[ns]] = meo[ns]
+        fwd.append((fc_p, fc_o, fe_p, fe_o))
+
+    start = (idx_a, 0, idx_b, 0)
+    dist = {start: 0}
+    q = deque([start])
+    while q:
+        p1, o1, p2, o2 = q.popleft()
+        d = dist[(p1, o1, p2, o2)] + 1
+        for fc_p, fc_o, fe_p, fe_o in fwd:
+            if kind_a == "c":
+                np1, no1 = fc_p[p1], (o1 + fc_o[p1]) % 3
+            else:
+                np1, no1 = fe_p[p1], o1 ^ fe_o[p1]
+            if kind_b == "c":
+                np2, no2 = fc_p[p2], (o2 + fc_o[p2]) % 3
+            else:
+                np2, no2 = fe_p[p2], o2 ^ fe_o[p2]
+            ns = (np1, no1, np2, no2)
+            if ns not in dist:
+                dist[ns] = d
+                q.append(ns)
+    _PDB_CACHE[key_name] = dist
+    return dist
+
+
+def _solve_petrus_2x2x2_search(cube):
+    """Petrus Step 1: 2x2x2 Block in DBL (DL=6, DB=7, BL=10, DBL=6)."""
+    c, norm_rot = cube.normalize_centers()
+    pdb_e1 = _get_2edge_pdb(6, 7)
+    pdb_e2 = _get_2edge_pdb(6, 10)
+    pdb_c1 = _get_corner_edge_pdb(6, 6)
+    pdb_c2 = _get_corner_edge_pdb(6, 7)
+    pdb_c3 = _get_corner_edge_pdb(6, 10)
+
+    def goal(st):
+        return (
+            st.cp[6] == 6 and st.co[6] == 0
+            and st.ep[6] == 6 and st.eo[6] == 0
+            and st.ep[7] == 7 and st.eo[7] == 0
+            and st.ep[10] == 10 and st.eo[10] == 0
+        )
+
+    def heur(st):
+        p6, o6 = _find_edge_pos_ori(st, 6)
+        p7, o7 = _find_edge_pos_ori(st, 7)
+        p10, o10 = _find_edge_pos_ori(st, 10)
+        cp6, co6 = _find_corner_pos_ori(st, 6)
+        return max(
+            pdb_e1[(p6, o6, p7, o7)],
+            pdb_e2[(p6, o6, p10, o10)],
+            pdb_c1[(cp6, co6, p6, o6)],
+            pdb_c2[(cp6, co6, p7, o7)],
+            pdb_c3[(cp6, co6, p10, o10)],
+        )
+
+    sol = _ida_star_face18(c, goal, heur, max_depth=9)
+    return simplify_moves(norm_rot + sol) if sol is not None else None
+
+
+def _solve_petrus_2x2x3_search(cube):
+    """Petrus Step 2: Expand DBL 2x2x2 to Left 2x2x3 (+ DF=5, FL=9, DLF=5) strictly in <U, R, F>."""
+    c, norm_rot = cube.normalize_centers()
+    urf_moves = [(b, m) for b in ("U", "R", "F") for m in ("", "'", "2")]
+    pdb_ee = _get_urf_2piece_pdb("urf_df_fl", "e", 5, "e", 9)
+    pdb_c1 = _get_urf_2piece_pdb("urf_dlf_df", "c", 5, "e", 5)
+    pdb_c2 = _get_urf_2piece_pdb("urf_dlf_fl", "c", 5, "e", 9)
+
+    def goal(st):
+        return (
+            st.cp[5] == 5 and st.co[5] == 0
+            and st.ep[5] == 5 and st.eo[5] == 0
+            and st.ep[9] == 9 and st.eo[9] == 0
+        )
+
+    def heur(st):
+        cp5, co5 = _find_corner_pos_ori(st, 5)
+        p5, o5 = _find_edge_pos_ori(st, 5)
+        p9, o9 = _find_edge_pos_ori(st, 9)
+        return max(
+            pdb_ee.get((p5, o5, p9, o9), 10),
+            pdb_c1.get((cp5, co5, p5, o5), 10),
+            pdb_c2.get((cp5, co5, p9, o9), 10),
+        )
+
+    sol = _ida_star_face18(c, goal, heur, max_depth=11, allowed_moves=urf_moves)
+    return simplify_moves(norm_rot + sol) if sol is not None else None
+
+
+def _solve_petrus_eo_search(cube):
+    """Petrus Step 3: Orient all 7 remaining edges preserving Left 2x2x3 block."""
+    c, norm_rot = cube.normalize_centers()
+    if not any(c.eo):
+        return simplify_moves(norm_rot)
+
+    # All of these 100% preserve Left 2x2x3 (DL, DB, BL, DF, FL, DBL, DLF)!
+    eo_gens = [
+        parse_moves(s)[0] for s in (
+            "U", "U'", "U2",
+            "R", "R'", "R2",
+            "F' U F", "F' U' F", "F' U2 F",
+            "F R' F' R", "R' F R F'",
+        )
+    ]
+    rem_edges = (0, 1, 2, 3, 4, 8, 11)
+
+    def key(st):
+        return tuple(st.eo[i] for i in rem_edges)
+
+    q = deque([(c, [])])
+    seen = {key(c)}
+    while q:
+        cur, path = q.popleft()
+        if len(path) >= 14:
+            continue
+        for g in eo_gens:
+            nxt = cur.apply_moves(g)
+            if not any(nxt.eo):
+                return simplify_moves(norm_rot + path + g)
+            k = key(nxt)
+            if k not in seen:
+                seen.add(k)
+                q.append((nxt, path + g))
+    return None
+
+
+def _solve_petrus_f2l_search(cube, user_algs=None, strict_user=False):
+    """Petrus Step 4: Finish DR(4) + BR(7,11) + FR(4,8) strictly in <R, U> preserving 2x2x3 + EO."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+    sub_steps = []
+
+    # 4a: Solve DR(4) edge in <R, U>
+    if not (c.ep[4] == 4 and c.eo[4] == 0):
+        ru_moves = [(b, m) for b in ("R", "U") for m in ("", "'", "2")]
+        q = deque([(c, [])])
+        seen = {_find_edge_pos_ori(c, 4)}
+        dr_sol = None
+        while q:
+            cur, path = q.popleft()
+            if cur.ep[4] == 4 and cur.eo[4] == 0:
+                dr_sol = path
+                break
+            if len(path) >= 6:
+                continue
+            lb = path[-1][0] if path else None
+            for tok in ru_moves:
+                if tok[0] == lb:
+                    continue
+                nxt = cur.apply_move(tok)
+                k = _find_edge_pos_ori(nxt, 4)
+                if k not in seen:
+                    seen.add(k)
+                    q.append((nxt, path + [tok]))
+        if dr_sol is None:
+            return simplify_moves(all_moves), sub_steps, False
+        c = c.apply_moves(dr_sol)
+        all_moves.extend(dr_sol)
+        if dr_sol:
+            sub_steps.append(("DR Edge (<R, U>)", dr_sol))
+
+    # 4b: Solve remaining 2 F2L slots (BR and FR) strictly in <R, U> via ZZ F2L search!
+    f2l_m, f2l_subs, ok = _solve_f2l_search(c, zz_rul_only=True, user_algs=user_algs, strict_user=strict_user)
+    all_moves.extend(f2l_m)
+    sub_steps.extend(f2l_subs)
+    return simplify_moves(all_moves), sub_steps, ok
+
+
+# --- Mehta (Mehta-OS) Solvers ---
+
+def _solve_mehta_fb_search(cube):
+    """Mehta Step 1: 1x2x3 First Block on D-Left (DL=6, DF=5, DB=7, DLF=5, DBL=6)."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+
+    # 1a: Solve back-left square (DL=6, DB=7, DBL=6)
+    pdb_e = _get_2edge_pdb(6, 7)
+    pdb_c1 = _get_corner_edge_pdb(6, 6)
+    pdb_c2 = _get_corner_edge_pdb(6, 7)
+
+    def goal_a(st):
+        return (
+            st.ep[6] == 6 and st.eo[6] == 0
+            and st.ep[7] == 7 and st.eo[7] == 0
+            and st.cp[6] == 6 and st.co[6] == 0
+        )
+
+    def heur_a(st):
+        p6, o6 = _find_edge_pos_ori(st, 6)
+        p7, o7 = _find_edge_pos_ori(st, 7)
+        cp6, co6 = _find_corner_pos_ori(st, 6)
+        return max(pdb_e[(p6, o6, p7, o7)], pdb_c1[(cp6, co6, p6, o6)], pdb_c2[(cp6, co6, p7, o7)])
+
+    sol_a = _ida_star_face18(c, goal_a, heur_a, max_depth=10)
+    if sol_a is None:
+        return None
+    c = c.apply_moves(sol_a)
+    all_moves.extend(sol_a)
+
+    # 1b: Solve front-left pair on D (DF=5, DLF=5) strictly in <U, R, F> (never breaks DL, DB, DBL!)
+    # Only BL(10) is outside <U, R, F>; if DF(5) is trapped at BL(10), pull it to U via u2 R U R' u2 (preserves DL, DB, DBL!).
+    if _find_edge_pos_ori(c, 5)[0] == 10:
+        pull = parse_moves("u2 R U R' u2")[0]
+        c = c.apply_moves(pull)
+        all_moves.extend(pull)
+
+    urf_moves = [(b, m) for b in ("U", "R", "F") for m in ("", "'", "2")]
+    pdb_b = _get_urf_2piece_pdb("urf_dlf_df", "c", 5, "e", 5)
+
+    def goal_b(st):
+        return st.ep[5] == 5 and st.eo[5] == 0 and st.cp[5] == 5 and st.co[5] == 0
+
+    def heur_b(st):
+        cp5, co5 = _find_corner_pos_ori(st, 5)
+        p5, o5 = _find_edge_pos_ori(st, 5)
+        return pdb_b.get((cp5, co5, p5, o5), 11)
+
+    sol_b = _ida_star_face18(c, goal_b, heur_b, max_depth=12, allowed_moves=urf_moves)
+    if sol_b is None:
+        return None
+    all_moves.extend(sol_b)
+    return simplify_moves(all_moves)
+
+
+def _solve_mehta_3qb_search(cube):
+    """Mehta Step 2: 3/4 Belt (3QB) — place BL(10), FL(9), BR(11) preserving Mehta FB via <U, R, u>."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+    sub_steps = []
+
+    def _fb_ok(st):
+        return (
+            all(st.ep[i] == i and st.eo[i] == 0 for i in (5, 6, 7))
+            and all(st.cp[i] == i and st.co[i] == 0 for i in (5, 6))
+            and st.ct == (0, 1, 2, 3, 4, 5)
+        )
+
+    # Pure <U, R, u> macros that ALWAYS preserve Mehta FB and return centers to (0..5)!
+    # Key: u^k (R-insert) u^-k touches ONLY the E-slot rotated into FR/BR + U/R!
+    slot_macros = {
+        11: [parse_moves(s)[0] for s in ("R' U R", "R' U' R", "R' U2 R", "R U R'", "R U' R'", "R U2 R'", "R2 U R2", "R' U' R U R' U R")],
+        10: [parse_moves(s)[0] for s in ("u R' U R u'", "u R' U' R u'", "u R' U2 R u'", "u2 R U R' u2", "u2 R U' R' u2", "u2 R U2 R' u2")],
+        9:  [parse_moves(s)[0] for s in ("u' R U R' u", "u' R U' R' u", "u' R U2 R' u", "u2 R' U R u2", "u2 R' U' R u2", "u2 R' U2 R u2")],
+        8:  [parse_moves(s)[0] for s in ("R U R'", "R U' R'", "R U2 R'")],
+    }
+    # Plus simple F' U F / F' U' F (which also preserve Mehta FB + BL + FL + BR and flip FR!)
+    base_gens = [parse_moves(s)[0] for s in ("U", "U'", "U2", "R U R'", "R U' R'", "R U2 R'", "F' U F", "F' U' F", "F' U2 F")]
+
+    solved_belt = []
+    for ei, ename in ((10, "BL"), (9, "FL"), (11, "BR")):
+        if c.ep[ei] == ei and c.eo[ei] == 0:
+            solved_belt.append(ei)
+            continue
+
+        # Build generator set that preserves Mehta FB AND all already-solved belt edges
+        gens = list(base_gens)
+        for cand_slot in (10, 9, 11, 8):
+            if cand_slot not in solved_belt:
+                gens.extend(slot_macros[cand_slot])
+        # Also allow pulling edge out of DR(4) via R2
+        if 11 not in solved_belt:
+            gens.extend([parse_moves("R")[0], parse_moves("R'")[0], parse_moves("R2")[0]])
+        else:
+            gens.append(parse_moves("R U2 R' U' R U' R'")[0])
+
+        # Filter to gens that preserve solved_belt + FB
+        safe_gens = []
+        for g in gens:
+            t = SOLVED_CUBE.apply_moves(g)
+            if _fb_ok(t) and all(t.ep[s] == s and t.eo[s] == 0 for s in solved_belt):
+                safe_gens.append(g)
+
+        q = deque([(c, [])])
+        seen = {_find_edge_pos_ori(c, ei)}
+        found_m = None
+        while q:
+            cur, path = q.popleft()
+            if cur.ep[ei] == ei and cur.eo[ei] == 0:
+                found_m = path
+                break
+            if len(path) >= 12:
+                continue
+            for g in safe_gens:
+                nxt = cur.apply_moves(g)
+                k = _find_edge_pos_ori(nxt, ei)
+                if k not in seen:
+                    seen.add(k)
+                    q.append((nxt, path + g))
+        if found_m is None:
+            return simplify_moves(all_moves), sub_steps, False
+        c = c.apply_moves(found_m)
+        all_moves.extend(found_m)
+        sub_steps.append((f"3QB {ename}", found_m))
+        solved_belt.append(ei)
+
+    return simplify_moves(all_moves), sub_steps, True
+
+
+def _solve_mehta_eole_search(cube):
+    """Mehta Step 3: EOLE — solve FR(8) belt edge AND orient all remaining edges preserving FB + 3QB."""
+    c, norm_rot = cube.normalize_centers()
+    if c.ep[8] == 8 and c.eo[8] == 0 and not any(c.eo):
+        return simplify_moves(norm_rot)
+
+    # Every one of these macros 100% preserves Mehta FB (DL, DF, DB, DLF, DBL) + 3QB (BL, FL, BR)!
+    # R2 U* R2 brings DR(4) into U so FR(8) or misoriented DR(4) can always be reached and oriented.
+    eole_gens = [
+        parse_moves(s)[0] for s in (
+            "U", "U'", "U2",
+            "R U R'", "R U' R'", "R U2 R'",
+            "R2 U R2", "R2 U' R2", "R2 U2 R2",
+            "F' U F", "F' U' F", "F' U2 F",
+            "R' F R F'", "F R' F' R",
+        )
+    ]
+    rem = (0, 1, 2, 3, 4, 8)
+
+    def key(st):
+        return (_find_edge_pos_ori(st, 8), tuple(st.eo[i] for i in rem))
+
+    q = deque([(c, [])])
+    seen = {key(c)}
+    while q:
+        cur, path = q.popleft()
+        if len(path) >= 24:
+            continue
+        for g in eole_gens:
+            nxt = cur.apply_moves(g)
+            if nxt.ep[8] == 8 and nxt.eo[8] == 0 and not any(nxt.eo):
+                return simplify_moves(norm_rot + path + g)
+            k = key(nxt)
+            if k not in seen:
+                seen.add(k)
+                q.append((nxt, path + g))
+    return None
+
+
+def _solve_mehta_6co_search(cube):
+    """Mehta Step 4: 6CO — orient all 6 remaining corners preserving FB + full E-belt + EO."""
+    c, norm_rot = cube.normalize_centers()
+    six_c = (0, 1, 2, 3, 4, 7)
+    if all(c.co[i] == 0 for i in six_c):
+        return simplify_moves(norm_rot)
+
+    gens = [
+        parse_moves(s)[0] for s in (
+            "U", "U'", "U2",
+            "R2 U R2", "R2 U' R2", "R2 U2 R2",
+            "R U R' U R U2 R'",
+            "R U2 R' U' R U' R'",
+            "R U2 R' U' R U R' U' R U' R'",
+            "R U2 R2 U' R2 U' R2 U2 R",
+            "R2 D R' U2 R D' R' U2 R'",
+            "r U R' U' r' F R F'",
+            "F' r U R' U' r' F R",
+        )
+    ]
+
+    def key(st):
+        return tuple(st.co[i] for i in six_c)
+
+    q = deque([(c, [])])
+    seen = {key(c)}
+    while q:
+        cur, path = q.popleft()
+        for g in gens:
+            nxt = cur.apply_moves(g)
+            if all(nxt.co[i] == 0 for i in six_c):
+                return simplify_moves(norm_rot + path + g)
+            k = key(nxt)
+            if k not in seen:
+                seen.add(k)
+                q.append((nxt, path + g))
+    return None
+
+
+def _solve_mehta_6cp_search(cube):
+    """Mehta Step 5: 6CP — permute all 6 remaining corners preserving FB + full E-belt + EO + CO."""
+    c, norm_rot = cube.normalize_centers()
+    six_c = (0, 1, 2, 3, 4, 7)
+
+    def _goal(st):
+        if not (st.cp[4] == 4 and st.cp[7] == 7):
+            return False
+        for auf in AUF_SEQS:
+            t = st.apply_moves(auf)
+            if all(t.cp[i] == i for i in (0, 1, 2, 3)):
+                return True
+        return False
+
+    if _goal(c):
+        return simplify_moves(norm_rot)
+
+    gens = [
+        parse_moves(s)[0] for s in (
+            "U", "U'", "U2",
+            "R2 U R2", "R2 U' R2", "R2 U2 R2",
+            "R U R' F' R U R' U' R' F R2 U' R'",
+            "F R U' R' U' R U R' F' R U R' U' R' F R F'",
+        )
+    ]
+
+    def key(st):
+        return tuple(st.cp[i] for i in six_c)
+
+    q = deque([(c, [])])
+    seen = {key(c)}
+    while q:
+        cur, path = q.popleft()
+        for g in gens:
+            nxt = cur.apply_moves(g)
+            if _goal(nxt):
+                return simplify_moves(norm_rot + path + g)
+            k = key(nxt)
+            if k not in seen:
+                seen.add(k)
+                q.append((nxt, path + g))
+    return None
+
+
+def _solve_mehta_l5ep_search(cube):
+    """Mehta Step 6: L5EP — permute last 5 oriented edges (UR, UF, UL, UB, DR) + AUF to solve cube."""
+    c, norm_rot = cube.normalize_centers()
+    for auf in AUF_SEQS:
+        if c.apply_moves(auf).is_solved():
+            return simplify_moves(norm_rot + auf)
+
+    gens = [
+        parse_moves(s)[0] for s in (
+            "U", "U'", "U2",
+            "R' U' R U R U R U' R' U'",
+            "U R U R' U' R' U' R' U R",
+            "R U' R U R U R U' R' U' R2",
+            "R2 U R U R' U' R' U' R' U R'",
+            "M2 U M2 U2 M2 U M2",
+            "M' U M2 U M2 U M' U2 M2",
+        )
+    ]
+
+    def key(st):
+        return (st.cp[0], st.ep[0], st.ep[1], st.ep[2], st.ep[3], st.ep[4])
+
+    q = deque([(c, [])])
+    seen = {key(c)}
+    while q:
+        cur, path = q.popleft()
+        for g in gens:
+            nxt = cur.apply_moves(g)
+            for auf in AUF_SEQS:
+                if nxt.apply_moves(auf).is_solved():
+                    return simplify_moves(norm_rot + path + g + auf)
+            k = key(nxt)
+            if k not in seen:
+                seen.add(k)
+                q.append((nxt, path + g))
+    return None
+
+
+# --- Corners-First (Waterman / Classic 3x3) Solvers ---
+
+def _get_2corner_pdb(c1, c2):
+    """Exact face-turn PDB for any 2 corners (504 states, instant)."""
+    key = ("2c", c1, c2)
+    if key in _PDB_CACHE:
+        return _PDB_CACHE[key]
+    fwd = []
+    for tok in FACE_MOVES_18:
+        mcp, mco, _, _, _ = MOVE_TABLES[tok]
+        fp, fo = [0] * 8, [0] * 8
+        for ns in range(8):
+            fp[mcp[ns]] = ns
+            fo[mcp[ns]] = mco[ns]
+        fwd.append((fp, fo))
+    start = (c1, 0, c2, 0)
+    dist = {start: 0}
+    q = deque([start])
+    while q:
+        p1, o1, p2, o2 = q.popleft()
+        d = dist[(p1, o1, p2, o2)] + 1
+        for fp, fo in fwd:
+            ns = (fp[p1], (o1 + fo[p1]) % 3, fp[p2], (o2 + fo[p2]) % 3)
+            if ns not in dist:
+                dist[ns] = d
+                q.append(ns)
+    _PDB_CACHE[key] = dist
+    return dist
+
+
+def _solve_cf_corners_search(cube, user_algs=None, strict_user=False):
+    """Corners-First Step 1: Solve all 8 corners (D-corners via IDA* + U-corners via 1-look CMLL)."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+    sub_steps = []
+
+    # 1a: Solve all 4 D-corners (4, 5, 6, 7)
+    if not all(c.cp[i] == i and c.co[i] == 0 for i in (4, 5, 6, 7)):
+        pdb_a = _get_2corner_pdb(4, 5)
+        pdb_b = _get_2corner_pdb(6, 7)
+
+        def goal_d(st):
+            return all(st.cp[i] == i and st.co[i] == 0 for i in (4, 5, 6, 7))
+
+        def heur_d(st):
+            p4, o4 = _find_corner_pos_ori(st, 4)
+            p5, o5 = _find_corner_pos_ori(st, 5)
+            p6, o6 = _find_corner_pos_ori(st, 6)
+            p7, o7 = _find_corner_pos_ori(st, 7)
+            return max(pdb_a[(p4, o4, p5, o5)], pdb_b[(p6, o6, p7, o7)])
+
+        d_sol = _ida_star_face18(c, goal_d, heur_d, max_depth=9)
+        if d_sol is None:
+            return simplify_moves(all_moves), sub_steps, False
+        c = c.apply_moves(d_sol)
+        all_moves.extend(d_sol)
+        if d_sol:
+            sub_steps.append(("D-Layer Corners", d_sol))
+
+    # 1b: Solve U-corners (0, 1, 2, 3) preserving D-corners using user_algs or Full CMLL
+    algs_pool = user_algs if user_algs else BUILTIN_ALG_SETS["roux_full_cmll_kian"]["algs"]
+    u_stage = {
+        "goal_fn": lambda st: all(st.cp[i] == i and st.co[i] == 0 for i in range(8)),
+        "preserve_fn": lambda st: all(st.cp[i] == i and st.co[i] == 0 for i in (4, 5, 6, 7)),
+        "mask_key_fn": lambda st: (st.cp[:4], st.co[:4]),
+        "allow_post_auf": True,
+    }
+    ok, u_sol, u_lbls = _solve_with_alg_pool(c, u_stage, algs_pool, max_depth=2, allow_override=False)
+    if not ok:
+        return simplify_moves(all_moves), sub_steps, False
+    all_moves.extend(u_sol)
+    if u_sol:
+        sub_steps.append(("U-Corners: " + " + ".join(u_lbls), u_sol))
+    return simplify_moves(all_moves), sub_steps, True
+
+
+def _get_cf_lr_slot_macros():
+    """Precompute short corner-preserving edge macros for Corners-First L/R edge insertion."""
+    if "cf_lr_macros" in _PDB_CACHE:
+        return _PDB_CACHE["cf_lr_macros"]
+
+    # Base pure 8-move commutators [A, B] that preserve ALL 8 corners & 6 centers and touch ONLY UL(2)/UR(0) + M-slice!
+    ul_cores = [
+        "U' M U M U' M' U M'",
+        "M U' M U M' U' M' U",
+        "U' M U M' U' M' U M",
+        "M' U' M U M U' M' U",
+        "U' M U M2 U' M' U M2",
+        "M2 U' M U M2 U' M' U",
+    ]
+    ur_cores = [
+        "U M U' M U M' U' M'",
+        "M U M U' M' U M' U'",
+        "U M U' M' U M' U' M",
+        "M' U M U' M U M' U'",
+        "U M U' M2 U M' U' M2",
+        "M2 U M U' M2 U M' U'",
+    ]
+    m_cores = [
+        "M' U2 M U2", "M U2 M' U2",
+        "U2 M' U2 M", "U2 M U2 M'",
+        "E2 M E2 M'", "E2 M' E2 M",
+    ]
+
+    # Conjugate L-cores onto each L-slot (2=UL, 9=FL, 6=DL, 10=BL) and R-cores onto each R-slot (0=UR, 8=FR, 4=DR, 11=BR)
+    slot_setups = {
+        2:  ("", ul_cores),
+        9:  ("L'", ul_cores),
+        6:  ("L2", ul_cores),
+        10: ("L", ul_cores),
+        0:  ("", ur_cores),
+        8:  ("R", ur_cores),
+        4:  ("R2", ur_cores),
+        11: ("R'", ur_cores),
+    }
+    by_slot = {}
+    for ei, (sup, cores) in slot_setups.items():
+        stoks = parse_moves(sup)[0]
+        inv_s = invert_moves(stoks)
+        mlist = []
+        for cs in cores:
+            full = simplify_moves(stoks + parse_moves(cs)[0] + inv_s)
+            eff = SOLVED_CUBE.apply_moves(full)
+            # Keep only macros that preserve ALL 8 corners & centers AND touch only slot ei + M-slice (1,3,5,7)
+            if eff.cp == tuple(range(8)) and eff.co == (0,) * 8 and eff.ct == (0, 1, 2, 3, 4, 5):
+                touched = {k for k in range(12) if eff.ep[k] != k or eff.eo[k] != 0}
+                if ei in touched and touched.issubset({ei, 1, 3, 5, 7}):
+                    mlist.append(full)
+        by_slot[ei] = mlist
+
+    m_only = []
+    for cs in m_cores:
+        full = parse_moves(cs)[0]
+        eff = SOLVED_CUBE.apply_moves(full)
+        if eff.cp == tuple(range(8)) and eff.co == (0,) * 8 and eff.ct == (0, 1, 2, 3, 4, 5):
+            touched = {k for k in range(12) if eff.ep[k] != k or eff.eo[k] != 0}
+            if touched.issubset({1, 3, 5, 7}):
+                m_only.append(full)
+
+    # Also add a pure 2-edge flip for (ei, UF) = conjugate (M' U)*3... or (M' U M' U M' U2 M U M U M U2)
+    flip_uf_ub = parse_moves("M' U M' U M' U2 M U M U M U2")[0]
+    m_only.append(flip_uf_ub)
+
+    res = (by_slot, m_only)
+    _PDB_CACHE["cf_lr_macros"] = res
+    return res
+
+
+def _solve_cf_lr_edges_search(cube):
+    """Corners-First Step 2: Solve all 8 L/R edges (UL, DL, FL, BL, UR, DR, FR, BR) preserving all 8 corners."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+    sub_steps = []
+    by_slot, m_only = _get_cf_lr_slot_macros()
+
+    lr_order = [
+        (2, "UL"), (9, "FL"), (6, "DL"), (10, "BL"),
+        (0, "UR"), (8, "FR"), (4, "DR"), (11, "BR"),
+    ]
+    m_slots = {1, 3, 5, 7}
+
+    for ei, ename in lr_order:
+        if c.ep[ei] == ei and c.eo[ei] == 0:
+            continue
+
+        # If edge ei is currently parked in another unsolved L/R slot, pop it into the M-slice first
+        cur_p, _ = _find_edge_pos_ori(c, ei)
+        pop_moves = []
+        if cur_p not in m_slots and cur_p != ei:
+            for mseq in by_slot[cur_p]:
+                nxt = c.apply_moves(mseq)
+                np_, _ = _find_edge_pos_ori(nxt, ei)
+                if np_ in m_slots:
+                    pop_moves = mseq
+                    c = nxt
+                    break
+
+        # Now ei is in {ei, 1, 3, 5, 7}; BFS over (slot_macros[ei] + m_only) — only 10 states!
+        gens = by_slot[ei] + m_only
+        q = deque([(c, [])])
+        seen = {_find_edge_pos_ori(c, ei)}
+        ins_moves = None
+        while q:
+            cur, path = q.popleft()
+            if cur.ep[ei] == ei and cur.eo[ei] == 0:
+                ins_moves = path
+                break
+            if len(path) >= 24:
+                continue
+            for g in gens:
+                nxt = cur.apply_moves(g)
+                k = _find_edge_pos_ori(nxt, ei)
+                if k not in seen:
+                    seen.add(k)
+                    q.append((nxt, path + g))
+        if ins_moves is None:
+            return simplify_moves(all_moves), sub_steps, False
+        c = c.apply_moves(ins_moves)
+        step_m = simplify_moves(pop_moves + ins_moves)
+        all_moves.extend(step_m)
+        sub_steps.append((f"Edge {ename}", step_m))
+
+    return simplify_moves(all_moves), sub_steps, True
+
+
+def _solve_cf_mid_edges_search(cube):
+    """Corners-First Step 3: Solve the 4 M-slice edges (UF, UB, DF, DB) + M-centers preserving all 8 corners & 8 L/R edges."""
+    c = cube
+    if c.is_solved():
+        return []
+    gens = [
+        parse_moves(s)[0] for s in (
+            "M", "M'", "M2",
+            "M' U2 M U2", "M U2 M' U2",
+            "U2 M' U2 M", "U2 M U2 M'",
+            "E2 M E2 M'", "E2 M' E2 M",
+            "M' U M' U M' U2 M U M U M U2",
+            "U2 M' U M' U M' U2 M U M U M",
+        )
+    ]
+
+    def key(st):
+        return (st.ep[1], st.eo[1], st.ep[3], st.eo[3], st.ep[5], st.eo[5], st.ep[7], st.eo[7], st.ct[0])
+
+    q = deque([(c, [])])
+    seen = {key(c)}
+    while q:
+        cur, path = q.popleft()
+        if len(path) >= 32:
+            continue
+        for g in gens:
+            nxt = cur.apply_moves(g)
+            if nxt.is_solved():
+                return simplify_moves(path + g)
+            k = key(nxt)
+            if k not in seen:
+                seen.add(k)
+                q.append((nxt, path + g))
+    return None
+
+
+# --- Blindfolded: Old Pochmann (3BLD) with Authentic Speffz Letter-Pair Memo ---
+
+_OP_EDGE_CORES = {
+    "T":  parse_moves("R U R' U' R' F R2 U' R' U' R U R' F'")[0],
+    "Jb": parse_moves("R U R' F' R U R' U' R' F R2 U' R' U'")[0],
+    "Ja": parse_moves("U2 L' U' L F L' U' L U L F' L2 U L U'")[0],
+}
+_OP_PARITY_RA = parse_moves("R U' R' U' R U R D R' U' R D' R' U2 R' U'")[0]
+_OP_CORNER_MOD_Y = parse_moves("R U' R' U' R U R' F' R U R' U' R' F R")[0]
+
+# Verified 22/22 Speffz Edge Targets for UR buffer (B/M): (slot, ori) -> (speffz_letter, setup_str, core_key)
+_OP_EDGE_TABLE = {
+    (1, 0):  ("C", "",           "Jb"),
+    (1, 1):  ("I", "l D' L2",    "T"),
+    (2, 0):  ("D", "",           "T"),
+    (2, 1):  ("E", "L d' L",     "T"),
+    (3, 0):  ("A", "",           "Ja"),
+    (3, 1):  ("Q", "l' D L2",    "T"),
+    (4, 0):  ("V", "D2 L2",      "T"),
+    (4, 1):  ("O", "D2 L d L'",  "T"),
+    (5, 0):  ("U", "D' L2",      "T"),
+    (5, 1):  ("K", "l D L2",     "T"),
+    (6, 0):  ("X", "L2",         "T"),
+    (6, 1):  ("G", "L d L'",     "T"),
+    (7, 0):  ("W", "D L2",       "T"),
+    (7, 1):  ("S", "l' D' L2",   "T"),
+    (8, 0):  ("J", "d2 L",       "T"),
+    (8, 1):  ("P", "d' L'",      "T"),
+    (9, 0):  ("L", "L'",         "T"),
+    (9, 1):  ("F", "d' L",       "T"),
+    (10, 0): ("R", "L",          "T"),
+    (10, 1): ("H", "d L'",       "T"),
+    (11, 0): ("T", "d2 L'",      "T"),
+    (11, 1): ("N", "d L",        "T"),
+}
+
+# Verified 21/21 Speffz Corner Targets for ULB-L ('E') buffer: (slot, co_in_buffer) -> (speffz_letter, setup_str)
+_OP_CORNER_TABLE = {
+    (0, 0): ("M", "F"),
+    (0, 1): ("C", "R2 D'"),
+    (0, 2): ("J", "R'"),
+    (1, 0): ("I", "F R'"),
+    (1, 1): ("D", "F2"),
+    (1, 2): ("F", "F' D"),
+    (3, 0): ("Q", "R D'"),
+    (3, 1): ("B", "R2"),
+    (3, 2): ("N", "R' F"),
+    (4, 0): ("K", "R' D'"),
+    (4, 1): ("V", ""),
+    (4, 2): ("P", "R F"),
+    (5, 0): ("G", "F'"),
+    (5, 1): ("U", "D"),
+    (5, 2): ("L", "F2 R'"),
+    (6, 0): ("S", "D F'"),
+    (6, 1): ("X", "D2"),
+    (6, 2): ("H", "D' R"),
+    (7, 0): ("O", "R2 F"),
+    (7, 1): ("W", "D'"),
+    (7, 2): ("T", "R"),
+}
+
+
+def _format_speffz_pairs(letters):
+    if not letters:
+        return "(None — Already Solved)"
+    pairs = ["".join(letters[i:i + 2]) for i in range(0, len(letters), 2)]
+    return " ".join(pairs)
+
+
+def _solve_bld_op_edges(cube):
+    """Old Pochmann 3BLD Step 1: Solve all 12 edges from UR buffer (B) using T / Ja / Jb perms."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+    memo = []
+    guard = 0
+
+    while guard < 30:
+        if all(c.ep[i] == i and c.eo[i] == 0 for i in range(12)):
+            break
+        guard += 1
+        p = c.ep[0]
+        o = c.eo[0]
+        if p == 0:
+            # Buffer piece is in UR; cycle-break to the first unsolved non-buffer edge
+            nxt_slot = next((i for i in range(1, 12) if c.ep[i] != i or c.eo[i] != 0), None)
+            if nxt_slot is None:
+                break
+            tgt = (nxt_slot, 0)
+        else:
+            tgt = (p, o)
+
+        ltr, sup_str, core_key = _OP_EDGE_TABLE[tgt]
+        sup_toks = parse_moves(sup_str)[0]
+        seq = simplify_moves(sup_toks + _OP_EDGE_CORES[core_key] + invert_moves(sup_toks))
+        c = c.apply_moves(seq)
+        all_moves.extend(seq)
+        memo.append(ltr)
+
+    ok = all(c.ep[i] == i and c.eo[i] == 0 for i in range(12))
+    lbl = f"Edge Memo ({len(memo)} swaps): {_format_speffz_pairs(memo)}"
+    return simplify_moves(all_moves), [lbl], ok
+
+
+def _solve_bld_op_parity(cube):
+    """Old Pochmann 3BLD Step 2: Check for odd corner/edge parity and apply Ra-perm if needed."""
+    c, norm_rot = cube.normalize_centers()
+    # Count permutation parity of corners: odd number of transpositions means parity is present!
+    visited = [False] * 8
+    swaps = 0
+    for i in range(8):
+        if not visited[i]:
+            cur = i
+            clen = 0
+            while not visited[cur]:
+                visited[cur] = True
+                cur = c.cp[cur]
+                clen += 1
+            if clen > 1:
+                swaps += clen - 1
+    if swaps % 2 == 1:
+        seq = simplify_moves(list(norm_rot) + _OP_PARITY_RA)
+        return seq, ["Parity Detected -> Ra Perm"], True
+    return list(norm_rot), ["No Parity (Even Swaps)"], True
+
+
+def _solve_bld_op_corners(cube):
+    """Old Pochmann 3BLD Step 3: Solve all 8 corners from ULB buffer (E) using Modified Y-perm."""
+    c, norm_rot = cube.normalize_centers()
+    all_moves = list(norm_rot)
+    memo = []
+    guard = 0
+
+    while guard < 24:
+        if all(c.cp[i] == i and c.co[i] == 0 for i in range(8)):
+            break
+        guard += 1
+        p = c.cp[2]
+        o = c.co[2]
+        if p == 2:
+            # Buffer piece is in ULB; cycle-break to first unsolved non-buffer corner
+            nxt_slot = next((i for i in range(8) if i != 2 and (c.cp[i] != i or c.co[i] != 0)), None)
+            if nxt_slot is None:
+                break
+            tgt = (nxt_slot, 1)  # Shoot to U/D sticker (V, C, D, B, U, X, W)
+        else:
+            tgt = (p, o)
+
+        ltr, sup_str = _OP_CORNER_TABLE[tgt]
+        sup_toks = parse_moves(sup_str)[0]
+        seq = simplify_moves(sup_toks + _OP_CORNER_MOD_Y + invert_moves(sup_toks))
+        c = c.apply_moves(seq)
+        all_moves.extend(seq)
+        memo.append(ltr)
+
+    ok = c.is_solved()
+    lbl = f"Corner Memo ({len(memo)} swaps): {_format_speffz_pairs(memo)}"
+    return simplify_moves(all_moves), [lbl], ok
+
+
 # ==============================================================================
 # SECTION 5: Universal Algorithm-Set Indexer, Stage Registry & Method Profiles
 # ==============================================================================
@@ -2186,6 +3434,79 @@ def _is_u_corners_perm_mod_auf(c):
         t = c.apply_moves(auf)
         if all(t.cp[i] == i for i in (0, 1, 2, 3)):
             return True
+    return False
+
+def _is_u_cross_solved(c):
+    return all(c.ep[i] == i and c.eo[i] == 0 for i in (0, 1, 2, 3))
+
+def _is_u_fl_solved(c):
+    return _is_u_cross_solved(c) and all(c.cp[i] == i and c.co[i] == 0 for i in (0, 1, 2, 3))
+
+def _is_all_u_pos_mod_auf(c):
+    for auf in AUF_SEQS:
+        t = c.apply_moves(auf)
+        if all(t.cp[i] == i for i in (0, 1, 2, 3)) and all(t.ep[i] == i for i in (0, 1, 2, 3)):
+            return True
+    return False
+
+def _is_u_pos_and_co_mod_auf(c):
+    for auf in AUF_SEQS:
+        t = c.apply_moves(auf)
+        if (
+            all(t.cp[i] == i and t.co[i] == 0 for i in (0, 1, 2, 3))
+            and all(t.ep[i] == i for i in (0, 1, 2, 3))
+        ):
+            return True
+    return False
+
+def _is_petrus_2x2x2_solved(c):
+    return c.cp[6] == 6 and c.co[6] == 0 and all(c.ep[i] == i and c.eo[i] == 0 for i in (6, 7, 10))
+
+def _is_petrus_2x2x3_solved(c):
+    return (
+        _is_petrus_2x2x2_solved(c)
+        and c.cp[5] == 5 and c.co[5] == 0
+        and c.ep[5] == 5 and c.eo[5] == 0
+        and c.ep[9] == 9 and c.eo[9] == 0
+    )
+
+def _is_mehta_fb_solved(c):
+    return (
+        all(c.ep[i] == i and c.eo[i] == 0 for i in (5, 6, 7))
+        and all(c.cp[i] == i and c.co[i] == 0 for i in (5, 6))
+    )
+
+def _is_mehta_3qb_solved(c):
+    return _is_mehta_fb_solved(c) and all(c.ep[i] == i and c.eo[i] == 0 for i in (9, 10, 11))
+
+def _is_mehta_eole_solved(c):
+    return _is_mehta_3qb_solved(c) and c.ep[8] == 8 and c.eo[8] == 0 and not any(c.eo)
+
+def _is_mehta_6co_solved(c):
+    return _is_mehta_eole_solved(c) and all(c.co[i] == 0 for i in (0, 1, 2, 3, 4, 7))
+
+def _is_mehta_6cp_solved(c):
+    if not (_is_mehta_6co_solved(c) and c.cp[4] == 4 and c.cp[7] == 7):
+        return False
+    return _is_u_corners_solved_mod_auf(c)
+
+def _is_all_corners_solved(c):
+    return all(c.cp[i] == i and c.co[i] == 0 for i in range(8))
+
+def _is_cf_lr_solved(c):
+    return _is_all_corners_solved(c) and all(c.ep[i] == i and c.eo[i] == 0 for i in (0, 2, 4, 6, 8, 9, 10, 11))
+
+def _is_all_edges_solved(c):
+    return all(c.ep[i] == i and c.eo[i] == 0 for i in range(12))
+
+def _method_uses_top_first(method_profile):
+    """Return True if the first non-custom stage in method_profile is marked top_first (e.g. Don Taylor 1980)."""
+    for st in method_profile.get("stages", []):
+        sid = st.get("stage_id", "")
+        if sid == "custom_moves":
+            continue
+        sd = STAGE_DEFS.get(sid)
+        return bool(sd and sd.get("top_first"))
     return False
 
 
@@ -2396,6 +3717,226 @@ STAGE_DEFS = {
         "mask_key_fn": lambda c: (c.cp, c.co, c.ep, c.eo),
         "allow_post_auf": True, "max_alg_depth": 3,
     },
+    "u_cross": {
+        "id": "u_cross", "name": "Top-Layer Cross (U-Edges)", "category": "Classic (Don Taylor)",
+        "desc": "Solves the 4 top (U) cross edges first (Don Taylor Step 1; honors top-first orientation).",
+        "requires": set(), "provides": {"u_cross"}, "disturbs": set(), "top_first": True,
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": _is_u_cross_solved,
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: tuple(_find_edge_pos_ori(c, i) for i in (0, 1, 2, 3)),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "u_fl_corners": {
+        "id": "u_fl_corners", "name": "Top-Layer Corners (Don Taylor Step 2)", "category": "Classic (Don Taylor)",
+        "desc": "Solves the 4 top (U) corners preserving the top cross using ADF + user algorithms.",
+        "requires": {"u_cross"}, "provides": {"u_cross", "u_fl"}, "disturbs": set(), "top_first": True,
+        "has_search": True, "default_alg_set": "dt1980_u_corners", "default_mode": "algs_first",
+        "goal_fn": _is_u_fl_solved,
+        "preserve_fn": _is_u_cross_solved,
+        "mask_key_fn": lambda c: tuple(_find_corner_pos_ori(c, i) for i in (0, 1, 2, 3)),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "ll_cpos": {
+        "id": "ll_cpos", "name": "LL Corner Positions (Ignore Ori)", "category": "Classic (Don Taylor)",
+        "desc": "Permutes all 4 Last Layer corners into home slots ignoring orientation (Don Taylor Step 4a).",
+        "requires": {"f2l"}, "provides": {"ll_cpos"}, "disturbs": {"oll", "pll"},
+        "has_search": False, "default_alg_set": "dt1980_ll_cpos", "default_mode": "algs_only",
+        "goal_fn": _is_u_corners_perm_mod_auf,
+        "preserve_fn": _is_f2l_solved,
+        "mask_key_fn": lambda c: c.cp[:4],
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "ll_epos": {
+        "id": "ll_epos", "name": "LL Edge Positions (Preserve Corner Pos)", "category": "Classic (Don Taylor)",
+        "desc": "Permutes all 4 Last Layer edges preserving corner positions, ignoring orientation (Step 4b).",
+        "requires": {"f2l", "ll_cpos"}, "provides": {"ll_cpos", "ll_epos"}, "disturbs": {"oll", "pll"},
+        "has_search": False, "default_alg_set": "dt1980_ll_epos", "default_mode": "algs_only",
+        "goal_fn": _is_all_u_pos_mod_auf,
+        "preserve_fn": lambda c: _is_f2l_solved(c) and _is_u_corners_perm_mod_auf(c),
+        "mask_key_fn": lambda c: (c.cp[:4], c.ep[:4]),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "ll_ctwist": {
+        "id": "ll_ctwist", "name": "LL Corner Twirl (Pure Orientation)", "category": "Classic (Don Taylor)",
+        "desc": "Twists Last Layer corners in place while preserving F2L and all piece positions (Step 5a).",
+        "requires": {"f2l", "ll_cpos", "ll_epos"}, "provides": {"ll_ctwist"}, "disturbs": set(),
+        "has_search": False, "default_alg_set": "dt1980_ll_ctwist", "default_mode": "algs_only",
+        "goal_fn": _is_u_pos_and_co_mod_auf,
+        "preserve_fn": lambda c: _is_f2l_solved(c) and _is_all_u_pos_mod_auf(c),
+        "mask_key_fn": lambda c: (c.cp[:4], c.co[:4]),
+        "allow_post_auf": False, "max_alg_depth": 3,
+    },
+    "ll_eflip": {
+        "id": "ll_eflip", "name": "LL Edge Flip (Pure Orientation + AUF)", "category": "Classic (Don Taylor)",
+        "desc": "Flips Last Layer edges in place and aligns AUF to finish the cube (Step 5b).",
+        "requires": {"f2l", "ll_cpos", "ll_epos", "ll_ctwist"}, "provides": {"solved"}, "disturbs": set(),
+        "has_search": False, "default_alg_set": "dt1980_ll_eflip", "default_mode": "algs_only",
+        "goal_fn": lambda c: c.is_solved(),
+        "preserve_fn": lambda c: _is_f2l_solved(c) and _is_u_pos_and_co_mod_auf(c),
+        "mask_key_fn": lambda c: (c.cp[:4], c.eo[:4]),
+        "allow_post_auf": True, "max_alg_depth": 2,
+    },
+    "petrus_2x2x2": {
+        "id": "petrus_2x2x2", "name": "Petrus 2x2x2 Block (DBL)", "category": "Petrus",
+        "desc": "Builds the 2x2x2 corner-edge block in back-bottom-left (DBL, DL, DB, BL).",
+        "requires": set(), "provides": {"petrus_222"}, "disturbs": {"cross", "f2l", "eo"},
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": _is_petrus_2x2x2_solved,
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: (c.cp[6], c.co[6], c.ep[6], c.eo[6], c.ep[7], c.eo[7], c.ep[10], c.eo[10]),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "petrus_2x2x3": {
+        "id": "petrus_2x2x3", "name": "Petrus 2x2x3 Block (Left)", "category": "Petrus",
+        "desc": "Expands the DBL 2x2x2 block into a 2x2x3 block on the Left (+ DF, FL, DLF).",
+        "requires": {"petrus_222"}, "provides": {"petrus_222", "petrus_223"}, "disturbs": {"eo"},
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": _is_petrus_2x2x3_solved,
+        "preserve_fn": _is_petrus_2x2x2_solved,
+        "mask_key_fn": lambda c: (c.cp[5], c.co[5], c.ep[5], c.eo[5], c.ep[9], c.eo[9]),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "petrus_eo": {
+        "id": "petrus_eo", "name": "Petrus Edge Orientation (EO)", "category": "Petrus",
+        "desc": "Orients all 7 remaining bad edges while preserving the 2x2x3 block.",
+        "requires": {"petrus_223"}, "provides": {"petrus_223", "eo"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": lambda c: _is_petrus_2x2x3_solved(c) and not any(c.eo),
+        "preserve_fn": _is_petrus_2x2x3_solved,
+        "mask_key_fn": lambda c: c.eo,
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "petrus_f2l": {
+        "id": "petrus_f2l", "name": "Petrus Finish F2L (<R, U>)", "category": "Petrus",
+        "desc": "Completes DR + BR + FR strictly in <R, U>, preserving 2x2x3 and all edge orientations.",
+        "requires": {"petrus_223", "eo"}, "provides": {"cross", "fl", "f2l", "eo", "ll_eo"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": lambda c: _is_f2l_solved(c) and not any(c.eo),
+        "preserve_fn": lambda c: _is_petrus_2x2x3_solved(c) and not any(c.eo),
+        "mask_key_fn": lambda c: (c.cp[4], c.co[4], c.cp[7], c.co[7], c.ep[4], c.ep[8], c.ep[11]),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "mehta_fb": {
+        "id": "mehta_fb", "name": "Mehta First Block (1x2x3 on D)", "category": "Mehta",
+        "desc": "Builds the 1x2x3 First Block on D-Left (DL, DF, DB, DLF, DBL).",
+        "requires": set(), "provides": {"mehta_fb"}, "disturbs": {"cross", "f2l", "eo"},
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": _is_mehta_fb_solved,
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: (c.ep[5], c.ep[6], c.ep[7], c.cp[5], c.cp[6]),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "mehta_3qb": {
+        "id": "mehta_3qb", "name": "Mehta 3QB (3/4 E-Slice Belt)", "category": "Mehta",
+        "desc": "Solves 3 of the 4 E-slice belt edges (BL, FL, BR) while preserving Mehta First Block.",
+        "requires": {"mehta_fb"}, "provides": {"mehta_fb", "mehta_3qb"}, "disturbs": {"eo"},
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": _is_mehta_3qb_solved,
+        "preserve_fn": _is_mehta_fb_solved,
+        "mask_key_fn": lambda c: (c.ep[9], c.eo[9], c.ep[10], c.eo[10], c.ep[11], c.eo[11]),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "mehta_eole": {
+        "id": "mehta_eole", "name": "Mehta EOLE (Finish Belt + All EO)", "category": "Mehta",
+        "desc": "Places the final belt edge (FR) and orients all remaining edges preserving FB + 3QB.",
+        "requires": {"mehta_fb", "mehta_3qb"}, "provides": {"mehta_eole", "eo"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": _is_mehta_eole_solved,
+        "preserve_fn": _is_mehta_3qb_solved,
+        "mask_key_fn": lambda c: (c.ep[8], c.eo),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "mehta_6co": {
+        "id": "mehta_6co", "name": "Mehta 6CO (Orient All 6 Corners)", "category": "Mehta",
+        "desc": "Orients all 6 remaining corners (U-layer + DFR/DRB) preserving FB, belt, and EO.",
+        "requires": {"mehta_eole"}, "provides": {"mehta_6co"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "mehta_6co_core", "default_mode": "algs_first",
+        "goal_fn": _is_mehta_6co_solved,
+        "preserve_fn": _is_mehta_eole_solved,
+        "mask_key_fn": lambda c: (c.co[0], c.co[1], c.co[2], c.co[3], c.co[4], c.co[7]),
+        "allow_post_auf": False, "max_alg_depth": 3,
+    },
+    "mehta_6cp": {
+        "id": "mehta_6cp", "name": "Mehta 6CP (Permute All 6 Corners)", "category": "Mehta",
+        "desc": "Permutes DFR/DRB and all 4 U-corners preserving FB, belt, EO, and CO.",
+        "requires": {"mehta_6co"}, "provides": {"mehta_6cp"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "mehta_6cp_core", "default_mode": "algs_first",
+        "goal_fn": _is_mehta_6cp_solved,
+        "preserve_fn": _is_mehta_6co_solved,
+        "mask_key_fn": lambda c: (c.cp[0], c.cp[1], c.cp[2], c.cp[3], c.cp[4], c.cp[7]),
+        "allow_post_auf": False, "max_alg_depth": 3,
+    },
+    "mehta_l5ep": {
+        "id": "mehta_l5ep", "name": "Mehta L5EP (Last 5 Edges + AUF)", "category": "Mehta",
+        "desc": "Permutes the last 5 oriented edges (UR, UF, UL, UB, DR) and AUF to finish the cube.",
+        "requires": {"mehta_6cp"}, "provides": {"solved"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "mehta_l5ep_core", "default_mode": "algs_first",
+        "goal_fn": lambda c: c.is_solved(),
+        "preserve_fn": _is_mehta_6cp_solved,
+        "mask_key_fn": lambda c: (c.cp[0], c.ep[0], c.ep[1], c.ep[2], c.ep[3], c.ep[4]),
+        "allow_post_auf": True, "max_alg_depth": 3,
+    },
+    "cf_corners": {
+        "id": "cf_corners", "name": "Corners-First: All 8 Corners", "category": "Corners-First",
+        "desc": "Solves all 8 corners first (D-layer corners + 1-look CMLL for U-layer corners).",
+        "requires": set(), "provides": {"cf_corners"}, "disturbs": {"cross", "f2l", "eo"},
+        "has_search": True, "default_alg_set": "roux_full_cmll_kian", "default_mode": "algs_first",
+        "goal_fn": _is_all_corners_solved,
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: (c.cp, c.co),
+        "allow_post_auf": True, "max_alg_depth": 2,
+    },
+    "cf_lr_edges": {
+        "id": "cf_lr_edges", "name": "Corners-First: L & R Layer Edges", "category": "Corners-First",
+        "desc": "Solves all 8 Left & Right layer edges using corner-preserving slice commutators.",
+        "requires": {"cf_corners"}, "provides": {"cf_corners", "cf_lr"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": _is_cf_lr_solved,
+        "preserve_fn": _is_all_corners_solved,
+        "mask_key_fn": lambda c: tuple((c.ep[i], c.eo[i]) for i in (0, 2, 4, 6, 8, 9, 10, 11)),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "cf_mid_edges": {
+        "id": "cf_mid_edges", "name": "Corners-First: M-Slice Edges & Centers", "category": "Corners-First",
+        "desc": "Solves the final 4 M-slice edges (UF, UB, DF, DB) and M-centers preserving all corners & L/R edges.",
+        "requires": {"cf_lr"}, "provides": {"solved"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "", "default_mode": "search_only",
+        "goal_fn": lambda c: c.is_solved(),
+        "preserve_fn": _is_cf_lr_solved,
+        "mask_key_fn": lambda c: (c.ep[1], c.eo[1], c.ep[3], c.eo[3], c.ep[5], c.eo[5], c.ep[7], c.eo[7], c.ct[0]),
+        "allow_post_auf": False, "max_alg_depth": 2,
+    },
+    "bld_op_edges": {
+        "id": "bld_op_edges", "name": "Old Pochmann: Edges (UR Buffer + Speffz Memo)", "category": "Blindfolded (3BLD)",
+        "desc": "Solves all 12 edges one-by-one from the UR buffer (T/Ja/Jb perms) and reports Speffz edge memo.",
+        "requires": set(), "provides": {"bld_edges"}, "disturbs": {"cross", "f2l", "eo"},
+        "has_search": True, "default_alg_set": "bld_op_core", "default_mode": "search_only",
+        "goal_fn": _is_all_edges_solved,
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: (c.ep, c.eo),
+        "allow_post_auf": False, "max_alg_depth": 1,
+    },
+    "bld_op_parity": {
+        "id": "bld_op_parity", "name": "Old Pochmann: Parity Check (Ra Perm)", "category": "Blindfolded (3BLD)",
+        "desc": "Applies Ra-perm when edge swaps were odd to fix URF<->UBR corners and stage UL<->UB for corners.",
+        "requires": {"bld_edges"}, "provides": {"bld_parity"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "bld_op_core", "default_mode": "search_only",
+        "goal_fn": lambda _c: True,
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: (c.cp, c.ep),
+        "allow_post_auf": False, "max_alg_depth": 1,
+    },
+    "bld_op_corners": {
+        "id": "bld_op_corners", "name": "Old Pochmann: Corners (ULB Buffer + Speffz Memo)", "category": "Blindfolded (3BLD)",
+        "desc": "Solves all 8 corners one-by-one from the ULB buffer (Modified Y-perm) and reports Speffz corner memo.",
+        "requires": {"bld_edges", "bld_parity"}, "provides": {"solved"}, "disturbs": set(),
+        "has_search": True, "default_alg_set": "bld_op_core", "default_mode": "search_only",
+        "goal_fn": lambda c: c.is_solved(),
+        "preserve_fn": lambda _c: True,
+        "mask_key_fn": lambda c: (c.cp, c.co),
+        "allow_post_auf": False, "max_alg_depth": 1,
+    },
     "custom_moves": {
         "id": "custom_moves", "name": "Custom Moves / Rotations", "category": "Custom",
         "desc": "Executes your exact custom move sequence and/or cube rotations (x, y, z) at this point in the pipeline.",
@@ -2410,8 +3951,13 @@ STAGE_DEFS = {
 
 STAGE_ORDER_FOR_UI = [
     "cross", "fl_corners", "ml_edges", "f2l",
+    "u_cross", "u_fl_corners", "ll_cpos", "ll_epos", "ll_ctwist", "ll_eflip",
     "roux_fb", "roux_sb", "cmll", "roux_lse",
     "zz_eoline", "zz_eocross", "zz_f2l",
+    "petrus_2x2x2", "petrus_2x2x3", "petrus_eo", "petrus_f2l",
+    "mehta_fb", "mehta_3qb", "mehta_eole", "mehta_6co", "mehta_6cp", "mehta_l5ep",
+    "cf_corners", "cf_lr_edges", "cf_mid_edges",
+    "bld_op_edges", "bld_op_parity", "bld_op_corners",
     "oll_eo", "ocll", "oll", "cpll", "epll", "pll", "coll", "zbll",
     "custom_macro", "custom_moves",
 ]
@@ -2528,10 +4074,87 @@ def build_builtin_methods():
                 _make_stage("epll", "zz_epll", "algs_only", 2),
             ],
         },
+        {
+            "id": "don_taylor_1980",
+            "name": "Classic: Don Taylor (1980 — Mastering Rubik's Cube)",
+            "category": "Classic",
+            "locked": True,
+            "default_first_face": "blue",
+            "desc": "1980 Top-First & Permute-First method: Top Cross -> Top Corners -> x2 Flip -> FL-Slot Middle Edges -> Permute Corners -> Permute Edges -> Pure Corner Twirl -> Pure Edge Flip.",
+            "stages": [
+                _make_stage("u_cross", "", "search_only"),
+                _make_stage("u_fl_corners", "dt1980_u_corners", "algs_only"),
+                _make_stage("custom_moves", custom_name="Turn Cube Upside Down (x2)", custom_moves="x2"),
+                _make_stage("ml_edges", "dt1980_ml_edges_fl", "algs_only"),
+                _make_stage("ll_cpos", "dt1980_ll_cpos", "algs_only", 2),
+                _make_stage("ll_epos", "dt1980_ll_epos", "algs_only", 2),
+                _make_stage("ll_ctwist", "dt1980_ll_ctwist", "algs_only", 3),
+                _make_stage("ll_eflip", "dt1980_ll_eflip", "algs_only", 2),
+            ],
+        },
+        {
+            "id": "petrus_coll",
+            "name": "Petrus: 2x2x2 -> 2x2x3 -> EO -> <R,U> F2L -> COLL + EPLL",
+            "category": "Petrus",
+            "locked": True,
+            "desc": "Lars Petrus blockbuilding: 2x2x2 (DBL) -> 2x2x3 (Left) -> Edge Orientation -> <R, U> F2L -> COLL (40 algs) -> EPLL.",
+            "stages": [
+                _make_stage("petrus_2x2x2", "", "search_only"),
+                _make_stage("petrus_2x2x3", "", "search_only"),
+                _make_stage("petrus_eo", "", "search_only"),
+                _make_stage("petrus_f2l", "", "search_only"),
+                _make_stage("coll", "zz_coll_phil", "algs_only", 2),
+                _make_stage("epll", "zz_epll", "algs_only", 2),
+            ],
+        },
+        {
+            "id": "mehta_os",
+            "name": "Mehta: FB -> 3QB -> EOLE -> 6CO -> 6CP -> L5EP",
+            "category": "Mehta",
+            "locked": True,
+            "desc": "Mehta-OS: 1x2x3 First Block on D -> 3/4 E-Belt -> EOLE -> 6CO -> 6CP -> L5EP.",
+            "stages": [
+                _make_stage("mehta_fb", "", "search_only"),
+                _make_stage("mehta_3qb", "", "search_only"),
+                _make_stage("mehta_eole", "", "search_only"),
+                _make_stage("mehta_6co", "mehta_6co_core", "algs_first", 3),
+                _make_stage("mehta_6cp", "mehta_6cp_core", "algs_first", 3),
+                _make_stage("mehta_l5ep", "mehta_l5ep_core", "algs_first", 3),
+            ],
+        },
+        {
+            "id": "corners_first",
+            "name": "Corners-First: 8 Corners -> L/R Edges -> M-Slice",
+            "category": "Corners-First",
+            "locked": True,
+            "desc": "Classic Waterman-style Corners-First: Solve all 8 corners -> L & R layer edges -> Middle slice edges & centers.",
+            "stages": [
+                _make_stage("cf_corners", "roux_full_cmll_kian", "algs_first", 2),
+                _make_stage("cf_lr_edges", "", "search_only"),
+                _make_stage("cf_mid_edges", "", "search_only"),
+            ],
+        },
+        {
+            "id": "bld_old_pochmann",
+            "name": "Blindfolded: Old Pochmann (3BLD + Speffz Memo)",
+            "category": "Blindfolded",
+            "locked": True,
+            "default_first_face": "yellow",
+            "desc": "Authentic 3BLD buffer solver: Edges from UR (T/Ja/Jb) -> Ra Parity -> Corners from ULB (Modified Y-perm) with Speffz letter-pair memo.",
+            "stages": [
+                _make_stage("bld_op_edges", "bld_op_core", "search_only"),
+                _make_stage("bld_op_parity", "bld_op_core", "search_only"),
+                _make_stage("bld_op_corners", "bld_op_core", "search_only"),
+            ],
+        },
     ]
 
 
 BUILTIN_METHODS = build_builtin_methods()
+METHOD_CATEGORIES = [
+    "All", "Beginner", "Classic", "CFOP", "Roux", "ZZ",
+    "Petrus", "Mehta", "Corners-First", "Blindfolded", "Custom / Hybrid",
+]
 
 
 def check_pipeline_compatibility(stages):
@@ -2541,7 +4164,7 @@ def check_pipeline_compatibility(stages):
         return ["Pipeline has no stages."]
 
     solved_props = set()
-    # Note: F2L implies Roux FB + SB!
+    # Note: F2L implies Roux FB + SB; x2/z2 flips swap top-layer (u_cross/u_fl) <-> bottom-layer (cross/fl)!
     def _expand(props):
         p = set(props)
         if "f2l" in p:
@@ -2564,6 +4187,22 @@ def check_pipeline_compatibility(stages):
                 warnings.append(f"Stage {idx} ({cname}) has no valid moves or cube rotations configured.")
             elif bad:
                 warnings.append(f"Stage {idx} ({cname}) contains unrecognized tokens: {' '.join(bad)}.")
+            else:
+                # Track pure U<->D 180-degree flips (e.g. Don Taylor's x2 step flipping Top Layer to Bottom Layer)
+                if all(b in ("x", "y", "z") for b, _m in toks):
+                    rot_st = SOLVED_CUBE.apply_moves(toks)
+                    if rot_st.ct[0] == 3 and rot_st.ct[3] == 0:
+                        new_p = set(solved_props)
+                        for a, b in (("u_cross", "cross"), ("u_fl", "fl")):
+                            has_a = a in solved_props
+                            has_b = b in solved_props
+                            new_p.discard(a)
+                            new_p.discard(b)
+                            if has_a:
+                                new_p.add(b)
+                            if has_b:
+                                new_p.add(a)
+                        solved_props = new_p
             continue
         avail = _expand(solved_props)
         missing = sd["requires"] - avail
@@ -2584,7 +4223,8 @@ def check_pipeline_compatibility(stages):
 
     if "solved" not in solved_props:
         warnings.append(
-            "Pipeline does not end with a finishing stage (PLL, EPLL, Roux LSE, ZBLL, or Custom Macro); "
+            "Pipeline does not end with a finishing stage (PLL, EPLL, Roux LSE, ZBLL, LL Edge Flip, "
+            "Mehta L5EP, Corners-First M-Slice, Old Pochmann Corners, or Custom Macro); "
             "cube may finish partially solved."
         )
     return warnings
@@ -2741,7 +4381,10 @@ def compute_alg_set_coverage(stage_id, algs_list):
             sigs.append(mask_key_fn(t))
         unique_cases.add(min(sigs))
 
-    targets = {"oll": 57, "pll": 21, "cmll": 42, "coll": 40, "ocll": 7, "epll": 4, "oll_eo": 3}
+    targets = {
+        "oll": 57, "pll": 21, "cmll": 42, "coll": 40, "ocll": 7, "epll": 4, "oll_eo": 3,
+        "ll_cpos": 4, "ll_epos": 4, "ll_ctwist": 26, "ll_eflip": 3,
+    }
     tgt = targets.get(stage_id)
     msg = f"{len(entries)} algs • {len(unique_cases)} unique case(s)"
     if tgt:
@@ -2839,6 +4482,12 @@ class MethodSolver:
             moves, subs, ok = _solve_fl_corners_search(local_cube, user_algs=u_algs, strict_user=strict)
             labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
 
+        elif stage_id == "u_fl_corners":
+            strict = (mode == "algs_only")
+            u_algs = algs if mode != "search_only" else None
+            moves, subs, ok = _solve_u_fl_corners_search(local_cube, user_algs=u_algs, strict_user=strict)
+            labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
+
         elif stage_id == "ml_edges":
             strict = (mode == "algs_only")
             u_algs = algs if mode != "search_only" else None
@@ -2850,6 +4499,35 @@ class MethodSolver:
             u_algs = algs if mode != "search_only" else None
             moves, subs, ok = _solve_zz_f2l_search(local_cube, user_algs=u_algs, strict_user=strict)
             labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
+
+        elif stage_id == "petrus_f2l":
+            strict = (mode == "algs_only")
+            u_algs = algs if mode != "search_only" else None
+            moves, subs, ok = _solve_petrus_f2l_search(local_cube, user_algs=u_algs, strict_user=strict)
+            labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
+
+        elif stage_id == "mehta_3qb":
+            moves, subs, ok = _solve_mehta_3qb_search(local_cube)
+            labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
+
+        elif stage_id == "cf_corners":
+            strict = (mode == "algs_only")
+            u_algs = algs if mode != "search_only" else None
+            moves, subs, ok = _solve_cf_corners_search(local_cube, user_algs=u_algs, strict_user=strict)
+            labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
+
+        elif stage_id == "cf_lr_edges":
+            moves, subs, ok = _solve_cf_lr_edges_search(local_cube)
+            labels = [lbl for lbl, _m in subs] or (["Skip"] if ok else ["Unsolved"])
+
+        elif stage_id == "bld_op_edges":
+            moves, labels, ok = _solve_bld_op_edges(local_cube)
+
+        elif stage_id == "bld_op_parity":
+            moves, labels, ok = _solve_bld_op_parity(local_cube)
+
+        elif stage_id == "bld_op_corners":
+            moves, labels, ok = _solve_bld_op_corners(local_cube)
 
         elif stage_id == "roux_lse":
             strict = (mode == "algs_only")
@@ -2870,6 +4548,8 @@ class MethodSolver:
                 sol = None
                 if stage_id == "cross":
                     sol = _solve_cross_search(local_cube)
+                elif stage_id == "u_cross":
+                    sol = _solve_u_cross_search(local_cube)
                 elif stage_id == "roux_fb":
                     sol = _solve_roux_fb_search(local_cube)
                 elif stage_id == "roux_sb":
@@ -2878,6 +4558,24 @@ class MethodSolver:
                     sol = _solve_zz_eoline_search(local_cube)
                 elif stage_id == "zz_eocross":
                     sol = _solve_zz_eocross_search(local_cube)
+                elif stage_id == "petrus_2x2x2":
+                    sol = _solve_petrus_2x2x2_search(local_cube)
+                elif stage_id == "petrus_2x2x3":
+                    sol = _solve_petrus_2x2x3_search(local_cube)
+                elif stage_id == "petrus_eo":
+                    sol = _solve_petrus_eo_search(local_cube)
+                elif stage_id == "mehta_fb":
+                    sol = _solve_mehta_fb_search(local_cube)
+                elif stage_id == "mehta_eole":
+                    sol = _solve_mehta_eole_search(local_cube)
+                elif stage_id == "mehta_6co":
+                    sol = _solve_mehta_6co_search(local_cube)
+                elif stage_id == "mehta_6cp":
+                    sol = _solve_mehta_6cp_search(local_cube)
+                elif stage_id == "mehta_l5ep":
+                    sol = _solve_mehta_l5ep_search(local_cube)
+                elif stage_id == "cf_mid_edges":
+                    sol = _solve_cf_mid_edges_search(local_cube)
                 if sol is not None:
                     moves = sol
                     ok = True
@@ -2910,7 +4608,10 @@ class MethodSolver:
         warnings = check_pipeline_compatibility(method_profile.get("stages", []))
 
         ff_key = first_face_key if first_face_key in FIRST_FACE_MAP and first_face_key != "auto" else DEFAULT_FIRST_FACE
-        ff_label, ff_rot_str = FIRST_FACE_MAP[ff_key]
+        if _method_uses_top_first(method_profile):
+            ff_label, ff_rot_str = FIRST_FACE_TOP_MAP[ff_key]
+        else:
+            ff_label, ff_rot_str = FIRST_FACE_MAP[ff_key]
         insp_tokens, _ = parse_moves(ff_rot_str or "")
 
         stage_results = []
@@ -2919,7 +4620,7 @@ class MethodSolver:
         cur_cube = cube
         frame_state = SOLVED_CUBE
 
-        # Apply initial inspection rotation if needed to place chosen First Face on bottom (D)
+        # Apply initial inspection rotation if needed to place chosen First Face on Bottom (D) or Top (U)
         if insp_tokens:
             cur_cube = cur_cube.apply_moves(insp_tokens)
             frame_state = frame_state.apply_moves(insp_tokens)
@@ -3191,6 +4892,202 @@ def export_benchmark_results(path, bench_data, fmt=None):
     _atomic_write(path, lambda f: f.write(payload))
 
 
+def _normalize_alg_pairs(raw_algs):
+    """Accept [[name, alg], ...] or [{'name': ..., 'alg': ...}, ...] and return [(name, alg), ...]."""
+    out = []
+    if not isinstance(raw_algs, list):
+        return out
+    for idx, item in enumerate(raw_algs, 1):
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            name = str(item[0]).strip() or f"Alg {idx}"
+            alg = str(item[1]).strip()
+            if alg:
+                out.append((name, alg))
+        elif isinstance(item, dict):
+            name = str(item.get("name", f"Alg {idx}")).strip() or f"Alg {idx}"
+            alg = str(item.get("alg", "")).strip()
+            if alg:
+                out.append((name, alg))
+    return out
+
+
+def build_method_export_bundle(method_profile, all_alg_sets):
+    """Build a self-contained v1.2 (schema_version=1) method JSON bundle including referenced alg sets."""
+    stages_out = []
+    referenced_ids = []
+    for st in method_profile.get("stages", []):
+        st_copy = {
+            "stage_id": st.get("stage_id", ""),
+            "alg_set_id": st.get("alg_set_id", ""),
+            "mode": st.get("mode", "algs_first"),
+            "max_depth": int(st.get("max_depth", 2)),
+        }
+        if st.get("custom_name"):
+            st_copy["custom_name"] = str(st["custom_name"])
+        if st.get("custom_moves"):
+            st_copy["custom_moves"] = str(st["custom_moves"])
+        stages_out.append(st_copy)
+        aid = st_copy["alg_set_id"]
+        if aid and aid in all_alg_sets and aid not in referenced_ids:
+            referenced_ids.append(aid)
+
+    bundled_sets = {}
+    for aid in referenced_ids:
+        aset = all_alg_sets[aid]
+        bundled_sets[aid] = {
+            "id": aid,
+            "name": str(aset.get("name", aid)),
+            "category": str(aset.get("category", "Custom")),
+            "stage_hints": list(aset.get("stage_hints", [])),
+            "description": str(aset.get("description", "")),
+            "algs": [[str(n), str(a)] for n, a in _normalize_alg_pairs(aset.get("algs", []))],
+        }
+
+    bundle = {
+        "schema_version": 1,
+        "app_version": APP_VERSION,
+        "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "id": str(method_profile.get("id", f"custom_{int(time.time())}")),
+        "name": str(method_profile.get("name", "Custom Method")),
+        "category": str(method_profile.get("category", "Custom")),
+        "description": str(method_profile.get("description", "")),
+        "stages": stages_out,
+    }
+    if method_profile.get("default_first_face"):
+        bundle["default_first_face"] = str(method_profile["default_first_face"])
+    if bundled_sets:
+        bundle["alg_sets"] = bundled_sets
+    return bundle
+
+
+def unpack_method_import_bundle(raw_data, existing_alg_sets, fallback_name="Imported Method"):
+    """Import v1.2 bundled method JSON (schema_version=1) or legacy v1.0/v1.1 method JSON.
+    Returns (method_dict, new_custom_alg_sets_dict, notes_list). Raises ValueError if invalid."""
+    if not isinstance(raw_data, dict):
+        raise ValueError("JSON root must be an object.")
+
+    # Allow wrapper {"method": {...}, "alg_sets": ...} OR direct method object
+    m_raw = raw_data.get("method") if isinstance(raw_data.get("method"), dict) else raw_data
+    raw_stages = m_raw.get("stages")
+    if not isinstance(raw_stages, list) or not raw_stages:
+        raise ValueError("Method JSON must contain a non-empty 'stages' list.")
+
+    notes = []
+    new_sets = {}
+    id_remap = {}
+
+    # Unpack bundled alg_sets (supports dict {id: {...}} or list [{id: ...}])
+    raw_sets = raw_data.get("alg_sets")
+    if raw_sets is None and isinstance(m_raw, dict):
+        raw_sets = m_raw.get("alg_sets")
+
+    set_items = []
+    if isinstance(raw_sets, dict):
+        for k, v in raw_sets.items():
+            if isinstance(v, dict):
+                item = dict(v)
+                item.setdefault("id", str(k))
+                set_items.append(item)
+    elif isinstance(raw_sets, list):
+        for idx, v in enumerate(raw_sets, 1):
+            if isinstance(v, dict):
+                item = dict(v)
+                item.setdefault("id", f"imported_set_{idx}")
+                set_items.append(item)
+
+    used_ids = set(existing_alg_sets.keys())
+    for item in set_items:
+        orig_id = str(item.get("id", "")).strip()
+        algs = _normalize_alg_pairs(item.get("algs", []))
+        if not orig_id or not algs:
+            continue
+        # If identical alg set already exists (built-in or custom), reuse cleanly without duplicating
+        if orig_id in existing_alg_sets:
+            existing_algs = _normalize_alg_pairs(existing_alg_sets[orig_id].get("algs", []))
+            if existing_algs == algs:
+                id_remap[orig_id] = orig_id
+                continue
+            # Collision with different contents -> mint unique ID and remap
+            n = 2
+            new_id = f"{orig_id}_imp{n}"
+            while new_id in used_ids:
+                n += 1
+                new_id = f"{orig_id}_imp{n}"
+            id_remap[orig_id] = new_id
+            used_ids.add(new_id)
+            notes.append(f"Renamed colliding alg set '{orig_id}' -> '{new_id}'")
+        else:
+            new_id = orig_id
+            id_remap[orig_id] = new_id
+            used_ids.add(new_id)
+
+        new_sets[new_id] = {
+            "id": new_id,
+            "name": str(item.get("name", new_id)).strip() or new_id,
+            "category": str(item.get("category", "Custom")).strip() or "Custom",
+            "stage_hints": [str(s) for s in item.get("stage_hints", []) if str(s) in STAGE_DEFS],
+            "description": str(item.get("description", "")),
+            "locked": False,
+            "algs": algs,
+        }
+
+    # Validate and remap stages
+    clean_stages = []
+    for st in raw_stages:
+        if not isinstance(st, dict):
+            continue
+        sid = str(st.get("stage_id", "")).strip()
+        if sid not in STAGE_DEFS:
+            notes.append(f"Skipped unknown stage '{sid}'")
+            continue
+        aid = str(st.get("alg_set_id", "") or "").strip()
+        if aid in id_remap:
+            aid = id_remap[aid]
+        mode = str(st.get("mode", STAGE_DEFS[sid]["default_mode"]))
+        if mode not in ("algs_only", "algs_first", "search_only"):
+            mode = STAGE_DEFS[sid]["default_mode"]
+        try:
+            mdepth = max(1, min(6, int(st.get("max_depth", 2))))
+        except Exception:
+            mdepth = 2
+        clean_stages.append(_make_stage(
+            sid,
+            alg_set_id=aid,
+            mode=mode,
+            max_depth=mdepth,
+            custom_name=str(st.get("custom_name", "") or ""),
+            custom_moves=str(st.get("custom_moves", "") or ""),
+        ))
+
+    if not clean_stages:
+        raise ValueError("Method JSON did not contain any recognized stages.")
+
+    method_dict = {
+        "id": f"custom_{int(time.time() * 1000)}",
+        "name": str(m_raw.get("name", fallback_name)).strip() or fallback_name,
+        "category": str(m_raw.get("category", "Custom")).strip() or "Custom",
+        "description": str(m_raw.get("description", "Imported method profile.")),
+        "builtin": False,
+        "stages": clean_stages,
+    }
+    dff = str(m_raw.get("default_first_face", "") or "").strip().lower()
+    if dff in FIRST_FACE_MAP:
+        method_dict["default_first_face"] = dff
+    return method_dict, new_sets, notes
+
+
+def default_skins_settings():
+    return {
+        "global_gaps": True,
+        "crop_mode": "crop",
+        "anim_paused": False,
+        "faces": {
+            f: {"path": "", "mode": "picture", "gaps": "default"}
+            for f in SKIN_FACE_ORDER
+        },
+    }
+
+
 def default_settings():
     return {
         "version": APP_VERSION,
@@ -3206,30 +5103,65 @@ def default_settings():
         "first_face": DEFAULT_FIRST_FACE,
         "allow_incompatible_override": False,
         "active_method_id": "cfop_full",
+        "method_category_filter": "All Methods",
         "custom_methods": [],
         "custom_alg_sets": {},
+        "skins": default_skins_settings(),
     }
 
 
 def load_settings(path=SETTINGS_FILE):
     d = default_settings()
-    if os.path.exists(path):
+    source_path = path if os.path.exists(path) else None
+    migrated_from = None
+    if source_path is None and path == SETTINGS_FILE:
+        for legacy in LEGACY_SETTINGS_FILES:
+            if os.path.exists(legacy):
+                source_path = legacy
+                migrated_from = legacy
+                break
+
+    if source_path is not None:
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(source_path, "r", encoding="utf-8") as f:
                 raw = json.load(f)
             if isinstance(raw, dict):
                 for k in d:
-                    if k in raw:
-                        d[k] = raw[k]
+                    if k in raw and k != "version":
+                        if k == "skins" and isinstance(raw[k], dict):
+                            sk = default_skins_settings()
+                            sk["global_gaps"] = bool(raw[k].get("global_gaps", True))
+                            cm = raw[k].get("crop_mode", "crop")
+                            sk["crop_mode"] = cm if cm in ("crop", "stretch") else "crop"
+                            sk["anim_paused"] = bool(raw[k].get("anim_paused", False))
+                            rfaces = raw[k].get("faces", {})
+                            if isinstance(rfaces, dict):
+                                for fc in SKIN_FACE_ORDER:
+                                    rf = rfaces.get(fc)
+                                    if isinstance(rf, dict):
+                                        sk["faces"][fc] = {
+                                            "path": str(rf.get("path", "") or ""),
+                                            "mode": rf.get("mode") if rf.get("mode") in ("picture", "repeat") else "picture",
+                                            "gaps": rf.get("gaps") if rf.get("gaps") in ("default", "gaps", "seamless") else "default",
+                                        }
+                            d["skins"] = sk
+                        else:
+                            d[k] = raw[k]
         except Exception:
-            try:
-                shutil.copy2(path, f"{path}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
-            except Exception:
-                pass
+            if migrated_from is None:
+                try:
+                    shutil.copy2(source_path, f"{source_path}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
+                except Exception:
+                    pass
+    d["version"] = APP_VERSION
     if d.get("theme") not in BUILTIN_SCHEMES:
         d["theme"] = DEFAULT_THEME
     if d.get("first_face") not in FIRST_FACE_MAP:
         d["first_face"] = DEFAULT_FIRST_FACE
+    if d.get("method_category_filter") not in METHOD_CATEGORIES:
+        d["method_category_filter"] = "All Methods"
+    if migrated_from is not None:
+        save_settings(d, path)
     return d
 
 
@@ -3242,9 +5174,9 @@ def save_settings(settings, path=SETTINGS_FILE):
 
 
 def run_headless_self_test(n_scrambles=25):
-    """Comprehensive CLI self-test verifying FastCube3 accuracy, all built-in methods,
-    all 6 first-face orientations + Auto color neutrality, custom move/rotation steps,
-    user-defined algs at early/late stages, and hybrid override."""
+    """Comprehensive CLI self-test verifying FastCube3 accuracy, all 12 built-in methods,
+    Don Taylor Blue Top-First orientation, all 6 first-face orientations + Auto color neutrality,
+    custom move/rotation steps, bundled v1.2 JSON import/export, user-defined algs, and override."""
     print(f"=== {APP_NAME} v{APP_VERSION} — Headless Self-Test ===")
     # 1. Verify FastCube3 matches NxNCubeState(3) across random move sequences (including wide, slices, rotations)
     rng = random.Random(42)
@@ -3266,19 +5198,31 @@ def run_headless_self_test(n_scrambles=25):
         if status == "FAIL":
             all_ok = False
         print(
-            f"[{status}] {s['method_name']:<40} | "
+            f"[{status}] {s['method_name']:<48} | "
             f"{s['solved_count']}/{n_scrambles} ({s['success_rate_pct']:>5.1f}%) | "
             f"Avg HTM: {s['avg_htm']} | Avg STM: {s['avg_stm']} | Avg Time: {s['avg_time_ms']} ms"
         )
 
-    # 2. Verify all 6 First-Face orientations + Auto Color Neutral across CFOP, Roux, ZZ
+    # 2. Verify Don Taylor (1980) with Blue Top-First (book default) + Auto Color Neutral on physical NxNCubeState(3)
+    dt_method = next(x for x in BUILTIN_METHODS if x["id"] == "don_taylor_1980")
+    dt_ok = True
+    for ff in ("blue", "white", "auto"):
+        r_dt = solver.solve(generate_random_scramble_3x3(20, rng=rng), dt_method, first_face=ff)
+        nxn_v = NxNCubeState(3)
+        nxn_v.apply_tokens(r_dt["scramble_tokens"])
+        nxn_v.apply_tokens(r_dt["solution_tokens"])
+        if not (r_dt["solved"] and FastCube3.from_nxn(nxn_v).is_solved_any_orientation()):
+            dt_ok = False
+            all_ok = False
+    print(f"[{'PASS' if dt_ok else 'FAIL'}] Don Taylor (1980) Top-First Blue + White + Auto Color Neutral verified on NxNCubeState(3).")
+
+    # 3. Verify all 6 First-Face orientations + Auto Color Neutral across CFOP, Roux, ZZ
     scr_ff = generate_random_scramble_3x3(20, rng=rng)
     ff_ok = True
     for mid in ("cfop_full", "roux_full", "zz_coll_epll"):
         mp = next(x for x in BUILTIN_METHODS if x["id"] == mid)
         for ff in FIRST_FACE_COLORS + ["auto"]:
             r_ff = solver.solve(scr_ff, mp, first_face=ff)
-            # Also verify physical NxNCubeState(3) reaches a truly solved cube!
             nxn_v = NxNCubeState(3)
             nxn_v.apply_tokens(r_ff["scramble_tokens"])
             nxn_v.apply_tokens(r_ff["solution_tokens"])
@@ -3289,7 +5233,7 @@ def run_headless_self_test(n_scrambles=25):
                 print(f"[FAIL] First-face {ff} on {mid} failed!")
     print(f"[{'PASS' if ff_ok else 'FAIL'}] All 6 First-Face colors + Auto Color Neutral verified on CFOP, Roux, and ZZ.")
 
-    # 3. Verify Custom Moves & Cube Rotation steps mid-pipeline (e.g. y rotation + trigger between stages)
+    # 4. Verify Custom Moves & Cube Rotation steps mid-pipeline (e.g. y rotation + trigger between stages)
     rot_method = {
         "id": "custom_rot_test",
         "name": "Custom Rotation + Moves Pipeline",
@@ -3317,7 +5261,20 @@ def run_headless_self_test(n_scrambles=25):
         all_ok = False
     print(f"[{'PASS' if rot_solved == 10 else 'FAIL'}] Custom Move & Cube Rotation mid-pipeline steps (Green First Face): {rot_solved}/10 solved.")
 
-    # 4. Test hybrid mix with compatibility guard + override (CFOP F2L -> Roux CMLL -> PLL)
+    # 5. Verify v1.2 bundled JSON export/import round-trip + ID collision remapping
+    bundle = build_method_export_bundle(dt_method, BUILTIN_ALG_SETS)
+    assert bundle["schema_version"] == 1 and "alg_sets" in bundle and len(bundle["alg_sets"]) == 6
+    # Simulate an ID collision by mutating one alg in the bundle before re-importing
+    bundle_col = json.loads(json.dumps(bundle))
+    bundle_col["alg_sets"]["dt1980_ll_eflip"]["algs"].append(["Extra", "R U R' U'"])
+    imp_m, imp_sets, imp_notes = unpack_method_import_bundle(bundle_col, BUILTIN_ALG_SETS)
+    assert len(imp_sets) == 1, f"Expected 1 remapped colliding set, got {len(imp_sets)}"
+    remapped_id = next(iter(imp_sets.keys()))
+    assert imp_m["stages"][-1]["alg_set_id"] == remapped_id
+    assert imp_m.get("default_first_face") == "blue"
+    print(f"[PASS] v1.2 Bundled JSON export/import round-trip + collision remap ({remapped_id}) verified.")
+
+    # 6. Test hybrid mix with compatibility guard + override (CFOP F2L -> Roux CMLL -> PLL)
     hybrid = {
         "id": "test_hybrid",
         "name": "Hybrid: CFOP F2L + Roux CMLL + PLL",
@@ -3337,7 +5294,7 @@ def run_headless_self_test(n_scrambles=25):
         f"(result: {h_status})."
     )
 
-    # 5. Test custom user-defined alg set at BOTH F2L and OLL (only 2 algs in OLL: Line + Sune!)
+    # 7. Test custom user-defined alg set at BOTH F2L and OLL (only 2 algs in OLL: Line + Sune!)
     custom_sets = dict(BUILTIN_ALG_SETS)
     custom_sets["tiny_oll"] = {
         "id": "tiny_oll", "name": "Tiny 2-Alg OLL", "category": "Custom",
@@ -3372,19 +5329,20 @@ def run_headless_self_test(n_scrambles=25):
 
 
 # ==============================================================================
-# SECTION 8: PySide6 GUI Imports, 3D Cube Viewport (OpenGL + QPainter) & 2D Net
+# SECTION 8: PySide6 GUI Imports, Cube Skins, 3D Viewport & 2D Net
 # ==============================================================================
 
 HAS_PYSIDE6 = False
 HAS_QT_OPENGL = False
 HAS_PYOPENGL = False
+HAS_MULTIMEDIA = False
 PYSIDE6_VERSION = "Not Installed"
 PYOPENGL_VERSION = "Not Installed"
 GL = None
 
 try:
     import PySide6
-    from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
+    from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
     from PySide6.QtGui import (
         QAction,
         QActionGroup,
@@ -3392,16 +5350,23 @@ try:
         QColor,
         QFont,
         QFontMetrics,
+        QImage,
+        QImageReader,
+        QMovie,
         QPainter,
+        QPainterPath,
         QPen,
+        QPixmap,
         QPolygonF,
         QSurfaceFormat,
         QTextCharFormat,
         QTextCursor,
+        QTransform,
     )
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QApplication,
+        QButtonGroup,
         QCheckBox,
         QComboBox,
         QDialog,
@@ -3458,6 +5423,58 @@ if HAS_PYSIDE6:
         GL = None
         HAS_PYOPENGL = False
 
+    try:
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+        HAS_MULTIMEDIA = True
+    except Exception:
+        QAudioOutput = QMediaPlayer = QVideoSink = None
+        HAS_MULTIMEDIA = False
+
+
+def refresh_supported_media_formats():
+    """Query Qt's live image plugins (QImageReader / QMovie) so every format Qt can decode works."""
+    global STATIC_IMAGE_EXTS, ANIM_IMAGE_EXTS, SKIN_IMAGE_EXTS, SKIN_MEDIA_EXTS
+    if not HAS_PYSIDE6:
+        return
+    anim_set = set(_CORE_ANIM_EXTS)
+    static_set = set(_CORE_STATIC_EXTS)
+    try:
+        for fmt in QMovie.supportedFormats():
+            ext = "." + bytes(fmt).decode("ascii", "ignore").lower().strip(".")
+            if len(ext) > 1:
+                anim_set.add(ext)
+    except Exception:
+        pass
+    try:
+        for fmt in QImageReader.supportedImageFormats():
+            ext = "." + bytes(fmt).decode("ascii", "ignore").lower().strip(".")
+            if len(ext) > 1 and ext not in anim_set:
+                static_set.add(ext)
+    except Exception:
+        pass
+    preferred_static = [
+        ".jpg", ".jpeg", ".png", ".bmp", ".svg", ".svgz", ".tif", ".tiff",
+        ".ico", ".cur", ".ppm", ".pgm", ".pbm", ".xbm", ".xpm", ".tga", ".icns",
+    ]
+    preferred_anim = [".gif", ".webp"]
+    STATIC_IMAGE_EXTS = tuple(
+        [e for e in preferred_static if e in static_set] + sorted(static_set - set(preferred_static))
+    )
+    ANIM_IMAGE_EXTS = tuple(
+        [e for e in preferred_anim if e in anim_set] + sorted(anim_set - set(preferred_anim))
+    )
+    SKIN_IMAGE_EXTS = STATIC_IMAGE_EXTS + ANIM_IMAGE_EXTS
+    SKIN_MEDIA_EXTS = SKIN_IMAGE_EXTS + (VIDEO_EXTS if HAS_MULTIMEDIA else ())
+
+
+def skin_format_summary_text():
+    """Human-readable summary of all supported Cube Skin formats."""
+    img_list = ", ".join(e.lstrip(".").upper() for e in SKIN_IMAGE_EXTS)
+    if HAS_MULTIMEDIA:
+        vid_list = ", ".join(e.lstrip(".").upper() for e in VIDEO_EXTS)
+        return f"Images ({img_list})  •  Animated GIF / WebP  •  Looping Videos ({vid_list})"
+    return f"Images ({img_list})  •  Animated GIF / WebP"
+
 
 def set_windows_titlebar_dark(widget, is_dark):
     if sys.platform != "win32":
@@ -3477,8 +5494,413 @@ if HAS_PYSIDE6:
     def cached_font(family, size, bold=False):
         return QFont(family, size, QFont.Weight.Bold if bold else QFont.Weight.Normal)
 
+    class SkinManager(QObject):
+        """Manages per-face Cube Skins: static images (EXIF + crisp SVG), animated GIF/WebP (QMovie),
+        and optional muted looping videos (QtMultimedia). Matches v91b behavior and settings."""
+
+        frame_updated = Signal(str)
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.global_gaps = True
+            self.crop_mode = "crop"
+            self._user_paused = False
+            self._minimized_paused = False
+            self._faces = {}
+            for f in SKIN_FACE_ORDER:
+                self._faces[f] = {
+                    "path": "",
+                    "mode": "picture",
+                    "gaps": "default",
+                    "kind": None,
+                    "qimage": None,
+                    "rgba_bytes": None,
+                    "tex_w": 0,
+                    "tex_h": 0,
+                    "has_alpha": False,
+                    "seq": 0,
+                    "movie": None,
+                    "player": None,
+                    "audio": None,
+                    "sink": None,
+                }
+
+        def get_face_cfg(self, face):
+            st = self._faces[face]
+            return {"path": st["path"], "mode": st["mode"], "gaps": st["gaps"]}
+
+        def get_face_render(self, face):
+            st = self._faces[face]
+            if st["qimage"] is None:
+                return None
+            return st
+
+        def face_uses_gaps(self, face):
+            g = self._faces[face]["gaps"]
+            if g == "gaps":
+                return True
+            if g == "seamless":
+                return False
+            return bool(self.global_gaps)
+
+        def has_any_skin(self):
+            return any(self._faces[f]["qimage"] is not None for f in SKIN_FACE_ORDER)
+
+        def has_any_animated(self):
+            return any(self._faces[f]["kind"] in ("anim", "video") for f in SKIN_FACE_ORDER)
+
+        def is_anim_paused(self):
+            return bool(self._user_paused)
+
+        def _is_effectively_paused(self):
+            return bool(self._user_paused or self._minimized_paused)
+
+        def _apply_pause_state(self):
+            paused = self._is_effectively_paused()
+            for f in SKIN_FACE_ORDER:
+                st = self._faces[f]
+                if st["movie"] is not None:
+                    try:
+                        st["movie"].setPaused(paused)
+                    except Exception:
+                        pass
+                if st["player"] is not None:
+                    try:
+                        if paused:
+                            st["player"].pause()
+                        else:
+                            st["player"].play()
+                    except Exception:
+                        pass
+
+        def set_anim_paused(self, paused):
+            self._user_paused = bool(paused)
+            self._apply_pause_state()
+
+        def set_minimized_paused(self, minimized):
+            minimized = bool(minimized)
+            if self._minimized_paused != minimized:
+                self._minimized_paused = minimized
+                self._apply_pause_state()
+
+        def _prepare_qimage(self, img):
+            if img is None or img.isNull():
+                return None, None, 0, 0, False
+            w, h = img.width(), img.height()
+            if w <= 0 or h <= 0:
+                return None, None, 0, 0, False
+            if self.crop_mode == "crop":
+                side = min(w, h)
+                ox = (w - side) // 2
+                oy = (h - side) // 2
+                if w != h:
+                    img = img.copy(ox, oy, side, side)
+                target = min(side, 1024)
+            else:
+                target = min(max(w, h), 1024)
+            if img.width() != target or img.height() != target:
+                img = img.scaled(
+                    target, target,
+                    Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            has_alpha = img.hasAlphaChannel()
+            rgba = img.convertToFormat(QImage.Format.Format_RGBA8888)
+            tw, th = rgba.width(), rgba.height()
+            try:
+                mv = rgba.constBits()
+                raw = bytes(mv[: tw * th * 4]) if hasattr(mv, "__getitem__") else mv.tobytes()
+            except Exception:
+                raw = rgba.bits().tobytes()
+            return rgba, raw, tw, th, has_alpha
+
+        def _stop_face_media(self, face):
+            st = self._faces[face]
+            if st["movie"] is not None:
+                try:
+                    st["movie"].stop()
+                    st["movie"].frameChanged.disconnect()
+                except Exception:
+                    pass
+                st["movie"].deleteLater()
+                st["movie"] = None
+            if st["player"] is not None:
+                try:
+                    st["player"].stop()
+                    st["player"].setVideoSink(None)
+                except Exception:
+                    pass
+                st["player"].deleteLater()
+                st["player"] = None
+            if st["audio"] is not None:
+                try:
+                    st["audio"].deleteLater()
+                except Exception:
+                    pass
+                st["audio"] = None
+            if st["sink"] is not None:
+                try:
+                    st["sink"].videoFrameChanged.disconnect()
+                except Exception:
+                    pass
+                st["sink"].deleteLater()
+                st["sink"] = None
+
+        def clear_face(self, face):
+            self._stop_face_media(face)
+            st = self._faces[face]
+            st["path"] = ""
+            st["kind"] = None
+            st["qimage"] = None
+            st["rgba_bytes"] = None
+            st["tex_w"] = 0
+            st["tex_h"] = 0
+            st["has_alpha"] = False
+            st["seq"] += 1
+            self.frame_updated.emit(face)
+
+        def clear_all(self):
+            for f in SKIN_FACE_ORDER:
+                self.clear_face(f)
+
+        def set_face_mode(self, face, mode):
+            if mode in ("picture", "repeat"):
+                self._faces[face]["mode"] = mode
+                self.frame_updated.emit(face)
+
+        def set_face_gaps(self, face, gaps):
+            if gaps in ("default", "gaps", "seamless"):
+                self._faces[face]["gaps"] = gaps
+                self.frame_updated.emit(face)
+
+        def set_global_gaps(self, use_gaps):
+            self.global_gaps = bool(use_gaps)
+            self.frame_updated.emit("*")
+
+        def set_crop_mode(self, crop_mode):
+            if crop_mode in ("crop", "stretch") and self.crop_mode != crop_mode:
+                self.crop_mode = crop_mode
+                self.reload_all()
+
+        def reload_all(self):
+            for f in SKIN_FACE_ORDER:
+                p = self._faces[f]["path"]
+                if p and os.path.isfile(p):
+                    self.set_face_media(f, p)
+                else:
+                    self.frame_updated.emit(f)
+
+        def _commit_face_image(self, face, qimg):
+            rgba, raw, tw, th, has_alpha = self._prepare_qimage(qimg)
+            if rgba is None:
+                return False
+            st = self._faces[face]
+            st["qimage"] = rgba
+            st["rgba_bytes"] = raw
+            st["tex_w"] = tw
+            st["tex_h"] = th
+            st["has_alpha"] = has_alpha
+            st["seq"] += 1
+            self.frame_updated.emit(face)
+            return True
+
+        def _on_movie_frame(self, face):
+            st = self._faces[face]
+            mv = st["movie"]
+            if mv is None:
+                return
+            img = mv.currentImage()
+            if not img.isNull():
+                self._commit_face_image(face, img)
+
+        def _on_video_frame(self, face, frame):
+            if frame is None or not frame.isValid():
+                return
+            img = frame.toImage()
+            if not img.isNull():
+                self._commit_face_image(face, img)
+
+        def set_face_media(self, face, path):
+            """Load an image, animated GIF/WebP, or looping video onto one face. Returns (ok, err_msg)."""
+            if face not in self._faces:
+                return False, f"Invalid face: {face}"
+            if not path or not os.path.isfile(path):
+                self.clear_face(face)
+                return False, "File not found."
+            ext = os.path.splitext(path)[1].lower()
+            self._stop_face_media(face)
+            st = self._faces[face]
+
+            if ext in VIDEO_EXTS:
+                if not HAS_MULTIMEDIA:
+                    return False, "Video skins require PySide6.QtMultimedia (not available in this Python environment)."
+                try:
+                    player = QMediaPlayer(self)
+                    audio = QAudioOutput(self)
+                    audio.setVolume(0.0)
+                    audio.setMuted(True)
+                    player.setAudioOutput(audio)
+                    sink = QVideoSink(self)
+                    sink.videoFrameChanged.connect(lambda fr, fc=face: self._on_video_frame(fc, fr))
+                    player.setVideoSink(sink)
+                    if hasattr(QMediaPlayer, "Infinite"):
+                        player.setLoops(QMediaPlayer.Infinite)
+                    else:
+                        player.setLoops(-1)
+                    player.setSource(QUrl.fromLocalFile(os.path.abspath(path)))
+                    st["path"] = os.path.abspath(path)
+                    st["kind"] = "video"
+                    st["player"] = player
+                    st["audio"] = audio
+                    st["sink"] = sink
+                    if not self._is_effectively_paused():
+                        player.play()
+                    else:
+                        player.play()
+                        QTimer.singleShot(150, self._apply_pause_state)
+                    return True, ""
+                except Exception as exc:
+                    self.clear_face(face)
+                    return False, f"Could not play video: {exc}"
+
+            if ext in ANIM_IMAGE_EXTS:
+                mv = QMovie(path, parent=self)
+                if mv.isValid() and mv.frameCount() != 1:
+                    mv.setCacheMode(QMovie.CacheMode.CacheAll)
+                    mv.frameChanged.connect(lambda _idx, fc=face: self._on_movie_frame(fc))
+                    st["path"] = os.path.abspath(path)
+                    st["kind"] = "anim"
+                    st["movie"] = mv
+                    mv.jumpToFrame(0)
+                    img0 = mv.currentImage()
+                    if not img0.isNull():
+                        self._commit_face_image(face, img0)
+                    mv.start()
+                    if self._is_effectively_paused():
+                        mv.setPaused(True)
+                    return True, ""
+                mv.deleteLater()
+
+            # Static image (uses QImageReader for EXIF auto-rotation and sharp high-res SVG rasterization)
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            if ext in (".svg", ".svgz"):
+                sz = reader.size()
+                if sz.isValid() and sz.width() > 0 and sz.height() > 0:
+                    scale_f = 1024.0 / float(max(sz.width(), sz.height()))
+                    reader.setScaledSize(QSize(max(1, int(round(sz.width() * scale_f))), max(1, int(round(sz.height() * scale_f)))))
+                else:
+                    reader.setScaledSize(QSize(1024, 1024))
+            img = reader.read()
+            if img.isNull():
+                img = QImage(path)
+            if img.isNull():
+                self.clear_face(face)
+                return False, f"Could not decode image file: {os.path.basename(path)}"
+            st["path"] = os.path.abspath(path)
+            st["kind"] = "static"
+            self._commit_face_image(face, img)
+            return True, ""
+
+        def load_from_folder(self, folder_path):
+            """Auto-match files named U/D/F/B/L/R or top/bottom/front/back/left/right in a folder."""
+            if not folder_path or not os.path.isdir(folder_path):
+                return 0, ["Folder does not exist."]
+            aliases = {
+                "u": "U", "up": "U", "top": "U", "white": "U",
+                "d": "D", "down": "D", "bottom": "D", "yellow": "D",
+                "f": "F", "front": "F", "green": "F",
+                "b": "B", "back": "B", "blue": "B",
+                "l": "L", "left": "L", "orange": "L",
+                "r": "R", "right": "R", "red": "R",
+            }
+            matched = {}
+            for entry in sorted(os.listdir(folder_path)):
+                full = os.path.join(folder_path, entry)
+                if not os.path.isfile(full):
+                    continue
+                stem, ext = os.path.splitext(entry)
+                if ext.lower() not in SKIN_MEDIA_EXTS:
+                    continue
+                key = stem.strip().lower()
+                fc = aliases.get(key)
+                if fc is None:
+                    for tok in re.split(r"[\s_\-]+", key):
+                        if tok in aliases:
+                            fc = aliases[tok]
+                            break
+                if fc and fc not in matched:
+                    matched[fc] = full
+            loaded = 0
+            errs = []
+            for fc, fpath in matched.items():
+                ok, err = self.set_face_media(fc, fpath)
+                if ok:
+                    loaded += 1
+                else:
+                    errs.append(f"{fc}: {err}")
+            return loaded, errs
+
+        def save_to_folder(self, folder_path):
+            """Copy currently assigned skin files into folder_path named U.<ext>, D.<ext>, etc."""
+            os.makedirs(folder_path, exist_ok=True)
+            copied = 0
+            for fc in SKIN_FACE_ORDER:
+                src = self._faces[fc]["path"]
+                if src and os.path.isfile(src):
+                    ext = os.path.splitext(src)[1] or ".png"
+                    dst = os.path.join(folder_path, f"{fc}{ext}")
+                    if os.path.abspath(src) != os.path.abspath(dst):
+                        shutil.copy2(src, dst)
+                    copied += 1
+            return copied
+
+        def export_settings_dict(self):
+            return {
+                "global_gaps": bool(self.global_gaps),
+                "crop_mode": self.crop_mode,
+                "anim_paused": bool(self._user_paused),
+                "faces": {
+                    f: {
+                        "path": self._faces[f]["path"],
+                        "mode": self._faces[f]["mode"],
+                        "gaps": self._faces[f]["gaps"],
+                    }
+                    for f in SKIN_FACE_ORDER
+                },
+            }
+
+        def apply_settings_dict(self, sk_dict):
+            if not isinstance(sk_dict, dict):
+                return
+            self.global_gaps = bool(sk_dict.get("global_gaps", True))
+            cm = sk_dict.get("crop_mode", "crop")
+            self.crop_mode = cm if cm in ("crop", "stretch") else "crop"
+            self._user_paused = bool(sk_dict.get("anim_paused", False))
+            faces = sk_dict.get("faces", {})
+            if isinstance(faces, dict):
+                for f in SKIN_FACE_ORDER:
+                    fc = faces.get(f, {})
+                    if not isinstance(fc, dict):
+                        continue
+                    mode = fc.get("mode", "picture")
+                    gaps = fc.get("gaps", "default")
+                    self._faces[f]["mode"] = mode if mode in ("picture", "repeat") else "picture"
+                    self._faces[f]["gaps"] = gaps if gaps in ("default", "gaps", "seamless") else "default"
+                    p = str(fc.get("path", "") or "")
+                    if p and os.path.isfile(p):
+                        self.set_face_media(f, p)
+                    else:
+                        self.clear_face(f)
+            self._apply_pause_state()
+
+        def shutdown(self):
+            for f in SKIN_FACE_ORDER:
+                self._stop_face_media(f)
+
+
     class CubeGLViewport(QOpenGLWidget):
-        """Hardware-accelerated 3D Rubik's Cube Viewport with automatic QPainter CPU fallback."""
+        """Hardware-accelerated 3D Rubik's Cube Viewport with Cube Skins & automatic QPainter CPU fallback."""
 
         mouse_pressed = Signal(float, float, int)
         mouse_dragged = Signal(float, float)
@@ -3489,6 +5911,9 @@ if HAS_PYSIDE6:
             self.setMinimumSize(320, 250)
             self._gl_ready = False
             self._gl_failed = False
+            self._tex_ids = {}
+            self._tex_seq = {}
+            self._tex_size = {}
 
             self.cube_state = NxNCubeState(3)
             self.rot_matrix = mat_mul(build_view_base_matrix(DEFAULT_VIEW_ELEV, DEFAULT_VIEW_YAW), flat_matrix_for("F", "U"))
@@ -3500,9 +5925,11 @@ if HAS_PYSIDE6:
             self.anim_state = None
             self.bg_hex = "#1F2230"
             self.fg_hex = "#E6EAF2"
+            self.skin_manager = None
 
         def set_render_state(self, cube_state, rot_matrix, trans_f, trans_t,
-                             projection, show_labels, show_letters, anim_state, bg_hex, fg_hex):
+                             projection, show_labels, show_letters, anim_state, bg_hex, fg_hex,
+                             skin_manager=None):
             self.cube_state = cube_state
             self.rot_matrix = rot_matrix
             self.trans_f = trans_f
@@ -3513,6 +5940,8 @@ if HAS_PYSIDE6:
             self.anim_state = anim_state
             self.bg_hex = bg_hex
             self.fg_hex = fg_hex
+            if skin_manager is not None:
+                self.skin_manager = skin_manager
             self.update()
 
         def mousePressEvent(self, event):
@@ -3542,6 +5971,61 @@ if HAS_PYSIDE6:
             if HAS_QT_OPENGL and HAS_PYOPENGL:
                 self._gl_ready = True
                 self._gl_failed = False
+
+        def cleanup_gl(self):
+            if not (HAS_QT_OPENGL and HAS_PYOPENGL and self._gl_ready and self._tex_ids):
+                return
+            try:
+                self.makeCurrent()
+                for tid in list(self._tex_ids.values()):
+                    if tid:
+                        GL.glDeleteTextures([tid])
+                self._tex_ids.clear()
+                self._tex_seq.clear()
+                self._tex_size.clear()
+                self.doneCurrent()
+            except Exception:
+                pass
+
+        def _sync_face_texture_gl(self, orig_face, skin_st):
+            seq = skin_st["seq"]
+            tid = self._tex_ids.get(orig_face)
+            if tid and self._tex_seq.get(orig_face) == seq:
+                return tid
+            if not tid:
+                tid = int(GL.glGenTextures(1))
+                self._tex_ids[orig_face] = tid
+            GL.glBindTexture(GL.GL_TEXTURE_2D, tid)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+            clamp = getattr(GL, "GL_CLAMP_TO_EDGE", GL.GL_CLAMP)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, clamp)
+            GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, clamp)
+            tw, th = skin_st["tex_w"], skin_st["tex_h"]
+            if self._tex_size.get(orig_face) == (tw, th):
+                GL.glTexSubImage2D(GL.GL_TEXTURE_2D, 0, 0, 0, tw, th, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, skin_st["rgba_bytes"])
+            else:
+                GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+                GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, tw, th, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, skin_st["rgba_bytes"])
+                self._tex_size[orig_face] = (tw, th)
+            self._tex_seq[orig_face] = seq
+            return tid
+
+        @staticmethod
+        def _sticker_uvs(st, n, mode):
+            if mode == "repeat":
+                u0, u1, v0, v1 = 0.0, 1.0, 0.0, 1.0
+            else:
+                c_i = st.get("col", 0)
+                r_i = st.get("row", 0)
+                u0, u1 = c_i / float(n), (c_i + 1) / float(n)
+                v0, v1 = r_i / float(n), (r_i + 1) / float(n)
+            # Quad vertex order: TL=(-1,1), BL=(-1,-1), BR=(1,-1), TR=(1,1)
+            uvs = [(u0, v0), (u0, v1), (u1, v1), (u1, v0)]
+            rot = st.get("rot_steps", 0) % 4
+            if rot:
+                uvs = uvs[rot:] + uvs[:rot]
+            return uvs
 
         @staticmethod
         def _project_pt(pt3, cx, cy, scale, is_persp):
@@ -3581,8 +6065,14 @@ if HAS_PYSIDE6:
             }
             v_F = FACE_DEFS[self.trans_f]["normal"]
             v_U = FACE_DEFS[self.trans_t]["normal"]
+            sm = self.skin_manager
 
-            base_quads, solid_stickers, outline_quads, letters = [], [], [], []
+            base_quads = []
+            solid_stickers = []
+            textured_by_face = {}
+            outline_quads = []
+            letters = []
+
             for cubie in self.cube_state.cubies:
                 ix, iy, iz = cubie["pos"]
                 center = (ix * step, iy * step, iz * step)
@@ -3619,7 +6109,10 @@ if HAS_PYSIDE6:
                     base_quads.append(b_verts)
 
                     if st is not None:
-                        s_half = half_c * 0.86
+                        of = st["orig_face"]
+                        skin_st = sm.get_face_render(of) if sm is not None else None
+                        use_gaps = sm.face_uses_gaps(of) if (sm is not None and skin_st is not None) else True
+                        s_half = half_c * (0.86 if use_gaps else 1.004)
                         sc_cam = (fc_cam[0] + fn_cam[0] * 0.008, fc_cam[1] + fn_cam[1] * 0.008, fc_cam[2] + fn_cam[2] * 0.008)
                         s_verts = [
                             (sc_cam[0] + fu_cam[0] * (su * s_half) + fv_cam[0] * (sv * s_half),
@@ -3627,9 +6120,23 @@ if HAS_PYSIDE6:
                              sc_cam[2] + fu_cam[2] * (su * s_half) + fv_cam[2] * (sv * s_half))
                             for su, sv in ((-1, 1), (-1, -1), (1, -1), (1, 1))
                         ]
-                        r, g, b = hex_to_rgb(st["color"])
-                        solid_stickers.append(((r / 255.0, g / 255.0, b / 255.0), s_verts))
-                        outline_quads.append(s_verts)
+                        if skin_st is not None:
+                            if skin_st["has_alpha"]:
+                                r, g, b = hex_to_rgb(st["color"])
+                                solid_stickers.append(((r / 255.0, g / 255.0, b / 255.0), s_verts))
+                            uvs = self._sticker_uvs(st, n, skin_st["mode"])
+                            t_verts = s_verts if not skin_st["has_alpha"] else [
+                                (vx + fn_cam[0] * 0.004, vy + fn_cam[1] * 0.004, vz + fn_cam[2] * 0.004)
+                                for vx, vy, vz in s_verts
+                            ]
+                            textured_by_face.setdefault(of, []).append((t_verts, uvs))
+                            if use_gaps:
+                                outline_quads.append(s_verts)
+                        else:
+                            r, g, b = hex_to_rgb(st["color"])
+                            solid_stickers.append(((r / 255.0, g / 255.0, b / 255.0), s_verts))
+                            outline_quads.append(s_verts)
+
                         if st["letter"] and self.show_letters:
                             lpos_cam = sc_cam
                             if self.show_labels and not moving:
@@ -3640,7 +6147,9 @@ if HAS_PYSIDE6:
                             lx, ly = self._project_pt(lpos_cam, cx, cy, scale, is_persp)
                             letters.append((lx, ly, st["letter"]))
 
+            # Pass 1: Black cubie plastic base
             GL.glDisable(GL.GL_TEXTURE_2D)
+            GL.glDisable(GL.GL_BLEND)
             if base_quads:
                 GL.glColor3f(17.0 / 255.0, 17.0 / 255.0, 27.0 / 255.0)
                 GL.glBegin(GL.GL_QUADS)
@@ -3648,6 +6157,8 @@ if HAS_PYSIDE6:
                     for vx, vy, vz in verts:
                         GL.glVertex3f(vx, vy, vz)
                 GL.glEnd()
+
+            # Pass 2: Solid colored stickers (and colored backing beneath alpha textures)
             if solid_stickers:
                 GL.glBegin(GL.GL_QUADS)
                 for (r, g, b), verts in solid_stickers:
@@ -3655,6 +6166,30 @@ if HAS_PYSIDE6:
                     for vx, vy, vz in verts:
                         GL.glVertex3f(vx, vy, vz)
                 GL.glEnd()
+
+            # Pass 3: Textured Cube Skin stickers (grouped per face texture)
+            if textured_by_face and sm is not None:
+                GL.glEnable(GL.GL_TEXTURE_2D)
+                GL.glEnable(GL.GL_BLEND)
+                GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+                GL.glColor4f(1.0, 1.0, 1.0, 1.0)
+                for of, quads in textured_by_face.items():
+                    skin_st = sm.get_face_render(of)
+                    if skin_st is None:
+                        continue
+                    tid = self._sync_face_texture_gl(of, skin_st)
+                    GL.glBindTexture(GL.GL_TEXTURE_2D, tid)
+                    GL.glBegin(GL.GL_QUADS)
+                    for verts, uvs in quads:
+                        for (vx, vy, vz), (tu, tv) in zip(verts, uvs):
+                            GL.glTexCoord2f(tu, tv)
+                            GL.glVertex3f(vx, vy, vz)
+                    GL.glEnd()
+                GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+                GL.glDisable(GL.GL_BLEND)
+                GL.glDisable(GL.GL_TEXTURE_2D)
+
+            # Pass 4: Sticker outlines (skipped for seamless skin faces)
             if outline_quads:
                 GL.glLineWidth(1.0)
                 GL.glColor3f(24.0 / 255.0, 25.0 / 255.0, 38.0 / 255.0)
@@ -3679,6 +6214,7 @@ if HAS_PYSIDE6:
             }
             v_F = FACE_DEFS[self.trans_f]["normal"]
             v_U = FACE_DEFS[self.trans_t]["normal"]
+            sm = self.skin_manager
 
             items = []
             for cubie in self.cube_state.cubies:
@@ -3723,7 +6259,10 @@ if HAS_PYSIDE6:
                     ])
                     st_info = None
                     if st is not None:
-                        s_half = half_c * 0.86
+                        of = st["orig_face"]
+                        skin_st = sm.get_face_render(of) if sm is not None else None
+                        use_gaps = sm.face_uses_gaps(of) if (sm is not None and skin_st is not None) else True
+                        s_half = half_c * (0.86 if use_gaps else 1.004)
                         sc_cam = (fc_cam[0] + fn_cam[0] * 0.002, fc_cam[1] + fn_cam[1] * 0.002, fc_cam[2] + fn_cam[2] * 0.002)
                         s_poly = QPolygonF([
                             QPointF(*self._project_pt(
@@ -3743,7 +6282,7 @@ if HAS_PYSIDE6:
                                 elif norm == v_U:
                                     lpos_cam = mat_vec(rot_mat, vec_add(vec_add(c_pos, vec_scale(norm, half_c + 0.002)), vec_scale(v_F, -0.58)))
                             lpos = self._project_pt(lpos_cam, cx, cy, scale, is_persp)
-                        st_info = (s_poly, st["color"], st["letter"], lpos)
+                        st_info = (s_poly, st, skin_st, use_gaps, lpos)
                     items.append((depth_key, b_poly, st_info))
 
             items.sort(key=lambda x: x[0])
@@ -3756,12 +6295,36 @@ if HAS_PYSIDE6:
                 painter.setBrush(base_brush)
                 painter.drawPolygon(b_poly)
                 if st_info is not None:
-                    s_poly, col, letter, lpos = st_info
-                    painter.setPen(st_pen)
-                    painter.setBrush(QBrush(QColor(col)))
-                    painter.drawPolygon(s_poly)
-                    if letter and lpos is not None:
-                        letters.append((lpos[0], lpos[1], letter))
+                    s_poly, st, skin_st, use_gaps, lpos = st_info
+                    if skin_st is not None:
+                        if skin_st["has_alpha"]:
+                            painter.setPen(Qt.PenStyle.NoPen)
+                            painter.setBrush(QBrush(QColor(st["color"])))
+                            painter.drawPolygon(s_poly)
+                        img = skin_st["qimage"]
+                        iw, ih = float(img.width()), float(img.height())
+                        uvs = self._sticker_uvs(st, n, skin_st["mode"])
+                        src_quad = QPolygonF([QPointF(u * iw, v * ih) for u, v in uvs])
+                        tf = QTransform()
+                        if QTransform.quadToQuad(src_quad, s_poly, tf):
+                            painter.save()
+                            clip = QPainterPath()
+                            clip.addPolygon(s_poly)
+                            painter.setClipPath(clip)
+                            painter.setTransform(tf, True)
+                            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                            painter.drawImage(0, 0, img)
+                            painter.restore()
+                        if use_gaps:
+                            painter.setPen(st_pen)
+                            painter.setBrush(Qt.BrushStyle.NoBrush)
+                            painter.drawPolygon(s_poly)
+                    else:
+                        painter.setPen(st_pen)
+                        painter.setBrush(QBrush(QColor(st["color"])))
+                        painter.drawPolygon(s_poly)
+                    if st["letter"] and lpos is not None:
+                        letters.append((lpos[0], lpos[1], st["letter"]))
             return letters
 
         @staticmethod
@@ -3863,7 +6426,7 @@ if HAS_PYSIDE6:
 
 
     class CubeNet2DWidget(QWidget):
-        """Flattened 6-face 2D net (+ with Back on right) for instant full-cube inspection."""
+        """Flattened 6-face 2D net (+ with Back on right) with full Cube Skin rendering."""
 
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -3873,13 +6436,16 @@ if HAS_PYSIDE6:
             self.bg_hex = "#161822"
             self.fg_hex = "#E6EAF2"
             self.border_hex = "#3A4058"
+            self.skin_manager = None
 
-        def set_state(self, cube_state, show_letters, bg_hex, fg_hex, border_hex):
+        def set_state(self, cube_state, show_letters, bg_hex, fg_hex, border_hex, skin_manager=None):
             self.cube_state = cube_state
             self.show_letters = bool(show_letters)
             self.bg_hex = bg_hex
             self.fg_hex = fg_hex
             self.border_hex = border_hex
+            if skin_manager is not None:
+                self.skin_manager = skin_manager
             self.update()
 
         def paintEvent(self, event):
@@ -3910,6 +6476,7 @@ if HAS_PYSIDE6:
             base_brush = QBrush(QColor("#11111B"))
             st_pen = QPen(QColor("#181926"), 1.0)
             l_font = cached_font("Segoe UI", max(6, min(12, int(cell * 0.45))), True)
+            sm = self.skin_manager
 
             for fkey, (gc, gr) in NET_FACE_GRID.items():
                 fx = ox + gc * (face_px + gap)
@@ -3923,11 +6490,37 @@ if HAS_PYSIDE6:
                         st = fg[r][c]
                         if not st:
                             continue
-                        p = max(0.8, cell * 0.07)
+                        of = st["orig_face"]
+                        skin_st = sm.get_face_render(of) if sm is not None else None
+                        use_gaps = sm.face_uses_gaps(of) if (sm is not None and skin_st is not None) else True
+                        p = max(0.8, cell * 0.07) if use_gaps else 0.0
                         sr = QRectF(fx + c * cell + p, fy + r * cell + p, max(1.0, cell - 2 * p), max(1.0, cell - 2 * p))
-                        painter.setPen(st_pen)
-                        painter.setBrush(QBrush(QColor(st["color"])))
-                        painter.drawRect(sr)
+                        if skin_st is not None:
+                            if skin_st["has_alpha"]:
+                                painter.setPen(Qt.PenStyle.NoPen)
+                                painter.setBrush(QBrush(QColor(st["color"])))
+                                painter.drawRect(sr)
+                            img = skin_st["qimage"]
+                            iw, ih = float(img.width()), float(img.height())
+                            uvs = CubeGLViewport._sticker_uvs(st, n, skin_st["mode"])
+                            src_quad = QPolygonF([QPointF(u * iw, v * ih) for u, v in uvs])
+                            dst_quad = QPolygonF([sr.topLeft(), sr.bottomLeft(), sr.bottomRight(), sr.topRight()])
+                            tf = QTransform()
+                            if QTransform.quadToQuad(src_quad, dst_quad, tf):
+                                painter.save()
+                                painter.setClipRect(sr)
+                                painter.setTransform(tf, True)
+                                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                                painter.drawImage(0, 0, img)
+                                painter.restore()
+                            if use_gaps:
+                                painter.setPen(st_pen)
+                                painter.setBrush(Qt.BrushStyle.NoBrush)
+                                painter.drawRect(sr)
+                        else:
+                            painter.setPen(st_pen)
+                            painter.setBrush(QBrush(QColor(st["color"])))
+                            painter.drawRect(sr)
                         if self.show_letters and st.get("letter"):
                             CubeGLViewport._draw_shadow_text(painter, sr.center().x(), sr.center().y(), st["letter"], l_font)
             painter.end()
@@ -4202,6 +6795,343 @@ if HAS_PYSIDE6:
             self.accept()
 
 
+    class SkinsDialog(QDialog):
+        """Interactive Cube Skins manager (images, animated GIF/WebP, looping videos, folder load/save, drag-and-drop)."""
+
+        def __init__(self, parent, skin_manager, on_changed_cb):
+            super().__init__(parent)
+            self.setWindowTitle("Cube Skins — Custom Face Images, GIFs & Videos")
+            self.skins = skin_manager
+            self.on_changed_cb = on_changed_cb
+            self.setAcceptDrops(True)
+
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(14, 14, 14, 14)
+            lay.setSpacing(10)
+
+            tip = QLabel(
+                "Assign images, animated GIF/WebP, or looping muted videos to any face of the cube.\n"
+                "Tip: Drag & drop a media file onto a face row below (or drop a skin folder anywhere on this window!).\n"
+                f"Supported: {skin_format_summary_text()}"
+            )
+            tip.setWordWrap(True)
+            tip.setFont(QFont("Segoe UI", 9))
+            lay.addWidget(tip)
+
+            # Global options box
+            gbox = QGroupBox("Global Skin Display Options")
+            glay = QGridLayout(gbox)
+            glay.setHorizontalSpacing(14)
+            glay.setVerticalSpacing(6)
+
+            glay.addWidget(QLabel("Sticker Gaps:"), 0, 0)
+            self.rb_gaps = QRadioButton("With Cube Gaps (Black Plastic Borders)")
+            self.rb_seamless = QRadioButton("Span Cube Gaps (Seamless Picture)")
+            self.bg_gaps = QButtonGroup(self)
+            self.bg_gaps.addButton(self.rb_gaps)
+            self.bg_gaps.addButton(self.rb_seamless)
+            self.rb_gaps.setChecked(self.skins.global_gaps)
+            self.rb_seamless.setChecked(not self.skins.global_gaps)
+            self.rb_gaps.toggled.connect(self._on_global_changed)
+            glay.addWidget(self.rb_gaps, 0, 1)
+            glay.addWidget(self.rb_seamless, 0, 2)
+
+            glay.addWidget(QLabel("Aspect Fit:"), 1, 0)
+            self.rb_crop = QRadioButton("Center-Crop to Square (No Distortion)")
+            self.rb_stretch = QRadioButton("Stretch to Fit Square")
+            self.bg_crop = QButtonGroup(self)
+            self.bg_crop.addButton(self.rb_crop)
+            self.bg_crop.addButton(self.rb_stretch)
+            self.rb_crop.setChecked(self.skins.crop_mode == "crop")
+            self.rb_stretch.setChecked(self.skins.crop_mode == "stretch")
+            self.rb_crop.toggled.connect(self._on_global_changed)
+            glay.addWidget(self.rb_crop, 1, 1)
+            glay.addWidget(self.rb_stretch, 1, 2)
+            lay.addWidget(gbox)
+
+            # Action bar
+            abar = QHBoxLayout()
+            btn_load_folder = QPushButton("Load Skin Folder...")
+            btn_load_folder.setToolTip("Auto-load files named U/D/F/B/L/R or top/bottom/front/back/left/right from a folder")
+            btn_load_folder.clicked.connect(self._on_load_folder)
+            btn_save_folder = QPushButton("Save Custom Skin...")
+            btn_save_folder.setToolTip("Copy all assigned skin files into a folder as U.<ext>, D.<ext>, etc.")
+            btn_save_folder.clicked.connect(self._on_save_folder)
+            self.btn_pause_anim = QPushButton("Pause Animated Skins")
+            self.btn_pause_anim.clicked.connect(self._on_toggle_pause)
+            btn_clear_all = QPushButton("Clear All Skins")
+            btn_clear_all.clicked.connect(self._on_clear_all)
+            abar.addWidget(btn_load_folder)
+            abar.addWidget(btn_save_folder)
+            abar.addWidget(self.btn_pause_anim)
+            abar.addStretch()
+            abar.addWidget(btn_clear_all)
+            lay.addLayout(abar)
+
+            # Per-face rows
+            fbox = QGroupBox("Per-Face Skin Assignment")
+            flay = QGridLayout(fbox)
+            flay.setHorizontalSpacing(8)
+            flay.setVerticalSpacing(8)
+            flay.addWidget(QLabel("Face"), 0, 0)
+            flay.addWidget(QLabel("Preview"), 0, 1)
+            flay.addWidget(QLabel("File"), 0, 2)
+            flay.addWidget(QLabel("Layout"), 0, 3)
+            flay.addWidget(QLabel("Gaps Override"), 0, 4)
+            flay.addWidget(QLabel("Actions"), 0, 5)
+
+            self._row_widgets = {}
+            face_titles = {
+                "U": "U (Top / White)", "D": "D (Bottom / Yellow)",
+                "F": "F (Front / Green)", "B": "B (Back / Blue)",
+                "L": "L (Left / Orange)", "R": "R (Right / Red)",
+            }
+            for r_i, fc in enumerate(SKIN_FACE_ORDER, 1):
+                lbl_f = QLabel(face_titles[fc])
+                lbl_f.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+                flay.addWidget(lbl_f, r_i, 0)
+
+                thumb = QLabel()
+                thumb.setFixedSize(44, 44)
+                thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                thumb.setFrameShape(QFrame.Shape.Box)
+                flay.addWidget(thumb, r_i, 1)
+
+                file_lbl = QLabel("(Default Solid Color)")
+                file_lbl.setMinimumWidth(170)
+                flay.addWidget(file_lbl, r_i, 2)
+
+                cb_mode = QComboBox()
+                cb_mode.addItem("Picture Cube (3x3 Split)", "picture")
+                cb_mode.addItem("Repeat on Every Sticker", "repeat")
+                cb_mode.currentIndexChanged.connect(lambda _i, f=fc: self._on_face_mode_changed(f))
+                flay.addWidget(cb_mode, r_i, 3)
+
+                cb_gaps = QComboBox()
+                cb_gaps.addItem("Use Global", "default")
+                cb_gaps.addItem("With Gaps", "gaps")
+                cb_gaps.addItem("Seamless", "seamless")
+                cb_gaps.currentIndexChanged.connect(lambda _i, f=fc: self._on_face_gaps_changed(f))
+                flay.addWidget(cb_gaps, r_i, 4)
+
+                act_w = QWidget()
+                act_l = QHBoxLayout(act_w)
+                act_l.setContentsMargins(0, 0, 0, 0)
+                act_l.setSpacing(4)
+                b_sel = QPushButton("Browse...")
+                b_sel.setObjectName("compactBtn")
+                b_sel.clicked.connect(lambda _c=False, f=fc: self._on_browse_face(f))
+                b_clr = QPushButton("Clear")
+                b_clr.setObjectName("compactBtn")
+                b_clr.clicked.connect(lambda _c=False, f=fc: self._on_clear_face(f))
+                act_l.addWidget(b_sel)
+                act_l.addWidget(b_clr)
+                flay.addWidget(act_w, r_i, 5)
+
+                self._row_widgets[fc] = {
+                    "thumb": thumb, "file": file_lbl, "mode": cb_mode, "gaps": cb_gaps,
+                }
+            flay.setColumnStretch(2, 1)
+            lay.addWidget(fbox)
+
+            bot = QHBoxLayout()
+            bot.addStretch()
+            btn_close = QPushButton("Close")
+            btn_close.setMinimumWidth(100)
+            btn_close.setDefault(True)
+            btn_close.clicked.connect(self.accept)
+            bot.addWidget(btn_close)
+            lay.addLayout(bot)
+
+            self._refresh_ui()
+            self.resize(840, 520)
+
+        def _file_filter_string(self):
+            all_exts = " ".join(f"*{e}" for e in SKIN_MEDIA_EXTS)
+            img_exts = " ".join(f"*{e}" for e in SKIN_IMAGE_EXTS)
+            parts = [f"All Supported Skin Media ({all_exts})", f"Images & Animated ({img_exts})"]
+            if HAS_MULTIMEDIA:
+                vid_exts = " ".join(f"*{e}" for e in VIDEO_EXTS)
+                parts.append(f"Videos ({vid_exts})")
+            parts.append("All Files (*)")
+            return ";;".join(parts)
+
+        def _refresh_ui(self):
+            self.btn_pause_anim.setEnabled(self.skins.has_any_animated())
+            self.btn_pause_anim.setText(
+                "Resume Animated Skins" if self.skins.is_anim_paused() else "Pause Animated Skins"
+            )
+            for fc in SKIN_FACE_ORDER:
+                rw = self._row_widgets[fc]
+                cfg = self.skins.get_face_cfg(fc)
+                st = self.skins.get_face_render(fc)
+                p = cfg["path"]
+                rw["file"].setText(os.path.basename(p) if p else "(Default Solid Color)")
+                rw["file"].setToolTip(p or "")
+                rw["mode"].blockSignals(True)
+                idx_m = rw["mode"].findData(cfg["mode"])
+                if idx_m >= 0:
+                    rw["mode"].setCurrentIndex(idx_m)
+                rw["mode"].blockSignals(False)
+                rw["gaps"].blockSignals(True)
+                idx_g = rw["gaps"].findData(cfg["gaps"])
+                if idx_g >= 0:
+                    rw["gaps"].setCurrentIndex(idx_g)
+                rw["gaps"].blockSignals(False)
+                if st is not None and st["qimage"] is not None:
+                    pm = QPixmap.fromImage(st["qimage"]).scaled(
+                        42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                    )
+                    rw["thumb"].setPixmap(pm)
+                    rw["thumb"].setStyleSheet("")
+                else:
+                    rw["thumb"].setPixmap(QPixmap())
+                    rw["thumb"].setText(fc)
+                    col = FACE_DEFS[fc]["color"]
+                    rw["thumb"].setStyleSheet(f"background: {col}; color: {contrast_fg(col)}; font-weight: 700;")
+
+        def _notify(self):
+            self._refresh_ui()
+            if callable(self.on_changed_cb):
+                self.on_changed_cb()
+
+        def _on_global_changed(self):
+            self.skins.set_global_gaps(self.rb_gaps.isChecked())
+            self.skins.set_crop_mode("crop" if self.rb_crop.isChecked() else "stretch")
+            self._notify()
+
+        def _on_face_mode_changed(self, face):
+            self.skins.set_face_mode(face, self._row_widgets[face]["mode"].currentData())
+            self._notify()
+
+        def _on_face_gaps_changed(self, face):
+            self.skins.set_face_gaps(face, self._row_widgets[face]["gaps"].currentData())
+            self._notify()
+
+        def _on_browse_face(self, face):
+            path, _ = QFileDialog.getOpenFileName(
+                self, f"Select Skin Media for Face {face}", "", self._file_filter_string()
+            )
+            if not path:
+                return
+            ok, err = self.skins.set_face_media(face, path)
+            if not ok:
+                QMessageBox.warning(self, "Skin Load Error", err)
+            self._notify()
+
+        def _on_clear_face(self, face):
+            self.skins.clear_face(face)
+            self._notify()
+
+        def _on_clear_all(self):
+            self.skins.clear_all()
+            self._notify()
+
+        def _on_toggle_pause(self):
+            self.skins.set_anim_paused(not self.skins.is_anim_paused())
+            self._notify()
+
+        def _on_load_folder(self):
+            folder = QFileDialog.getExistingDirectory(self, "Select Cube Skin Folder")
+            if not folder:
+                return
+            loaded, errs = self.skins.load_from_folder(folder)
+            self._notify()
+            if loaded == 0:
+                QMessageBox.information(
+                    self, "Load Skin Folder",
+                    "No face files matched in that folder.\nName files U/D/F/B/L/R (or top/bottom/front/back/left/right)."
+                )
+            elif errs:
+                QMessageBox.warning(self, "Skin Folder Warnings", f"Loaded {loaded} face(s).\n\n" + "\n".join(errs))
+
+        def _on_save_folder(self):
+            if not self.skins.has_any_skin():
+                QMessageBox.information(self, "Save Custom Skin", "Assign at least one face skin before saving.")
+                return
+            folder = QFileDialog.getExistingDirectory(self, "Choose Destination Folder for Custom Skin")
+            if not folder:
+                return
+            try:
+                cnt = self.skins.save_to_folder(folder)
+                QMessageBox.information(self, "Save Custom Skin", f"Saved {cnt} skin file(s) to:\n{folder}")
+            except Exception as exc:
+                QMessageBox.warning(self, "Save Custom Skin Error", str(exc))
+
+        def dragEnterEvent(self, event):
+            if event.mimeData().hasUrls():
+                event.acceptProposedAction()
+            else:
+                super().dragEnterEvent(event)
+
+        def dropEvent(self, event):
+            urls = event.mimeData().urls()
+            paths = [u.toLocalFile() for u in urls if u.isLocalFile()]
+            if not paths:
+                return
+            if len(paths) == 1 and os.path.isdir(paths[0]):
+                loaded, _errs = self.skins.load_from_folder(paths[0])
+                self._notify()
+                if loaded == 0:
+                    QMessageBox.information(self, "Drop Skin Folder", "No U/D/F/B/L/R media files found in dropped folder.")
+                return
+            # Find closest face row by vertical coordinate of drop
+            drop_y = event.position().y()
+            best_fc = "F"
+            best_dist = 1e9
+            for fc in SKIN_FACE_ORDER:
+                w = self._row_widgets[fc]["thumb"]
+                cy = w.mapTo(self, w.rect().center()).y()
+                d = abs(drop_y - cy)
+                if d < best_dist:
+                    best_dist = d
+                    best_fc = fc
+            if len(paths) == 1:
+                ok, err = self.skins.set_face_media(best_fc, paths[0])
+                if not ok:
+                    QMessageBox.warning(self, "Skin Drop Error", err)
+            else:
+                for fc, p in zip(SKIN_FACE_ORDER, paths):
+                    if os.path.isfile(p):
+                        self.skins.set_face_media(fc, p)
+            self._notify()
+
+
+    class HelpDialog(QDialog):
+        """Tabbed in-app User Guide covering Quick Start, all 12 Methods, Custom Algs/JSON, Cube Skins, Benchmarking, and Shortcuts."""
+
+        def __init__(self, parent, theme_dict):
+            super().__init__(parent)
+            self.setWindowTitle(f"User Guide — {APP_NAME} (v{APP_VERSION})")
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(14, 14, 14, 12)
+            lay.setSpacing(10)
+
+            hdr = QLabel(f"{APP_NAME} — User Guide (v{APP_VERSION})")
+            hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+            hdr.setStyleSheet(f"color: {theme_dict['accent']};")
+            lay.addWidget(hdr)
+
+            tabs = QTabWidget()
+            for title, body in HELP_PAGES:
+                te = QPlainTextEdit()
+                te.setReadOnly(True)
+                te.setPlainText(body.strip())
+                te.setFont(QFont("Segoe UI", 9.5))
+                tabs.addTab(te, title)
+            lay.addWidget(tabs, 1)
+
+            row = QHBoxLayout()
+            row.addStretch()
+            btn_ok = QPushButton("Close")
+            btn_ok.setMinimumWidth(96)
+            btn_ok.clicked.connect(self.accept)
+            row.addWidget(btn_ok)
+            row.addStretch()
+            lay.addLayout(row)
+            self.resize(740, 520)
+
+
     class PatchNotesDialog(QDialog):
         def __init__(self, parent, theme_dict):
             super().__init__(parent)
@@ -4230,7 +7160,7 @@ if HAS_PYSIDE6:
             row.addStretch()
             lay.addLayout(row)
 
-            self.resize(620, 440)
+            self.resize(660, 480)
 
 
     class AboutDialog(QDialog):
@@ -4273,29 +7203,36 @@ if HAS_PYSIDE6:
 
             info = QLabel(
                 "Standalone 3x3x3 Rubik's Cube scramble generator & composable method solver.\n"
-                "Supports Beginner (LBL), CFOP, Roux, ZZ, and Custom / Hybrid pipelines with\n"
-                "selectable First-Face orientation (including Auto Color Neutral), custom move &\n"
-                "cube-rotation steps, user-defined algorithms at any stage, step-by-step pause\n"
-                "playback, and batch benchmarking with JSON/CSV/TXT/MD export.\n\n"
-                "Algorithm Credits:\n"
+                "Includes 12 built-in methods (Beginner LBL, Don Taylor 1980, CFOP, Roux, ZZ,\n"
+                "Petrus, Mehta-OS, Corners-First, Old Pochmann 3BLD + Speffz Memo) plus Custom/\n"
+                "Hybrid pipelines, First-Face & Top-First orientation, custom moves/rotations,\n"
+                "bundled JSON import/export, full Cube Skins (images/GIFs/videos), step-by-step\n"
+                "pause playback, and batch benchmarking (JSON/CSV/TXT/MD).\n\n"
+                "Method & Algorithm Credits:\n"
+                "• Don Taylor (1980) — Mastering Rubik's Cube\n"
                 "• OLL / PLL: Speedsolving.com Wiki, J Perm, CubeSkills\n"
-                "• Roux CMLL & LSE: Kian Mansour, Gilles Roux\n"
-                "• ZZ COLL & ZBLL: Phil Yu (asmallkitten), SpeedCubeDB"
+                "• Roux CMLL & LSE: Gilles Roux, Kian Mansour\n"
+                "• ZZ COLL / Petrus / Mehta / Corners-First / Old Pochmann:\n"
+                "  Zbigniew Zborowski, Phil Yu, Lars Petrus, Yash Mehta, Marc Waterman, Stefan Pochmann"
             )
             info.setAlignment(Qt.AlignmentFlag.AlignCenter)
             info.setWordWrap(True)
             info.setFont(QFont("Segoe UI", 9))
             lay.addWidget(info)
 
+            mm_str = "QtMultimedia OK" if HAS_MULTIMEDIA else "No QtMultimedia"
             env_lbl = QLabel(
-                f"Python {platform.python_version()}  •  PySide6 {PYSIDE6_VERSION}  •  PyOpenGL {PYOPENGL_VERSION}"
+                f"Python {platform.python_version()}  •  PySide6 {PYSIDE6_VERSION}  •  PyOpenGL {PYOPENGL_VERSION}  •  {mm_str}"
             )
-            env_lbl.setFont(QFont("Consolas", 9))
+            env_lbl.setFont(QFont("Consolas", 8.5))
             env_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lay.addWidget(env_lbl)
 
             row = QHBoxLayout()
             row.addStretch()
+            btn_ug = QPushButton("User Guide...")
+            btn_ug.setMinimumWidth(110)
+            btn_ug.clicked.connect(lambda: HelpDialog(self, theme_dict).exec())
             btn_pn = QPushButton("Patch Notes...")
             btn_pn.setMinimumWidth(110)
             btn_pn.clicked.connect(lambda: PatchNotesDialog(self, theme_dict).exec())
@@ -4303,11 +7240,12 @@ if HAS_PYSIDE6:
             btn_ok.setMinimumWidth(96)
             btn_ok.setDefault(True)
             btn_ok.clicked.connect(self.accept)
+            row.addWidget(btn_ug)
             row.addWidget(btn_pn)
             row.addWidget(btn_ok)
             row.addStretch()
             lay.addLayout(row)
-            self.setFixedWidth(560)
+            self.setFixedWidth(600)
 
 
 
@@ -4322,6 +7260,7 @@ if HAS_PYSIDE6:
             self.setWindowTitle(f"{APP_NAME} (v{APP_VERSION})")
             self.resize(1460, 900)
             self.setMinimumSize(1120, 700)
+            self.setAcceptDrops(True)
 
             self.settings = load_settings()
             self.theme_name = self.settings.get("theme", DEFAULT_THEME)
@@ -4337,6 +7276,13 @@ if HAS_PYSIDE6:
             if self.first_face not in FIRST_FACE_MAP:
                 self.first_face = DEFAULT_FIRST_FACE
             self.allow_override = bool(self.settings.get("allow_incompatible_override", False))
+            self.method_category_filter = self.settings.get("method_category_filter", "All Methods")
+            if self.method_category_filter not in METHOD_CATEGORIES:
+                self.method_category_filter = "All Methods"
+
+            # Cube Skins manager (images, animated GIF/WebP, optional looping video)
+            self.skins = SkinManager(self)
+            self.skins.apply_settings_dict(self.settings.get("skins", default_skins_settings()))
 
             # Merge built-in + custom algorithm sets and method profiles
             self.all_alg_sets = copy.deepcopy(BUILTIN_ALG_SETS)
@@ -4395,7 +7341,10 @@ if HAS_PYSIDE6:
 
             self._build_menu_bar()
             self._build_ui()
+            self.skins.frame_updated.connect(self._on_skin_frame_updated)
+            self._sync_skin_menu_state()
             self._refresh_method_combo()
+            self._refresh_first_face_hint()
             self._refresh_pipeline_tree()
             self._refresh_alg_sets_list()
             self._refresh_bench_methods_list()
@@ -4430,6 +7379,7 @@ if HAS_PYSIDE6:
             self.settings["first_face"] = self.first_face
             self.settings["allow_incompatible_override"] = self.allow_override
             self.settings["active_method_id"] = self.active_method.get("id", "cfop_full")
+            self.settings["method_category_filter"] = self.method_category_filter
             self.settings["custom_methods"] = list(self.custom_methods)
             self.settings["custom_alg_sets"] = {
                 sid: {
@@ -4442,12 +7392,66 @@ if HAS_PYSIDE6:
                 for sid, s in self.all_alg_sets.items()
                 if not s.get("locked")
             }
+            self.settings["skins"] = self.skins.export_settings_dict()
             save_settings(self.settings)
+
+        def changeEvent(self, event):
+            if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "skins"):
+                self.skins.set_minimized_paused(bool(self.windowState() & Qt.WindowState.WindowMinimized))
+            super().changeEvent(event)
+
+        def dragEnterEvent(self, event):
+            if event.mimeData().hasUrls():
+                event.acceptProposedAction()
+            else:
+                super().dragEnterEvent(event)
+
+        def dropEvent(self, event):
+            urls = event.mimeData().urls()
+            paths = [u.toLocalFile() for u in urls if u.isLocalFile()]
+            if not paths:
+                return
+            first = paths[0]
+            if len(paths) == 1 and os.path.isdir(first):
+                loaded, errs = self.skins.load_from_folder(first)
+                self._sync_skin_menu_state()
+                self._persist_all()
+                self._render_cubes()
+                if loaded == 0:
+                    QMessageBox.information(
+                        self, "Drop Skin Folder",
+                        "No U/D/F/B/L/R media files found in the dropped folder."
+                    )
+                elif errs:
+                    QMessageBox.warning(self, "Skin Folder Warnings", "\n".join(errs))
+                return
+            if len(paths) == 1 and os.path.splitext(first)[1].lower() == ".json":
+                self._import_method_json_from_path(first)
+                return
+            # Media file(s): apply single file to currently front-facing face, or multiple across faces
+            media_paths = [p for p in paths if os.path.isfile(p) and os.path.splitext(p)[1].lower() in SKIN_MEDIA_EXTS]
+            if not media_paths:
+                return
+            if len(media_paths) == 1:
+                tf, _tt = self._detect_view_faces()
+                ok, err = self.skins.set_face_media(tf, media_paths[0])
+                if not ok:
+                    QMessageBox.warning(self, "Skin Drop Error", err)
+            else:
+                for fc, mp in zip(SKIN_FACE_ORDER, media_paths):
+                    self.skins.set_face_media(fc, mp)
+            self._sync_skin_menu_state()
+            self._persist_all()
+            self._render_cubes()
 
         def closeEvent(self, event):
             self.anim_timer.stop()
             self.snap_timer.stop()
             self._persist_all()
+            if hasattr(self, "skins"):
+                self.skins.shutdown()
+            if hasattr(self, "viewport"):
+                self.viewport.cleanup_gl()
             super().closeEvent(event)
 
         # ------------------------------------------------------------------
@@ -4460,6 +7464,9 @@ if HAS_PYSIDE6:
             file_m = mb.addMenu("File")
             file_m.addAction("Import Method Profile (JSON)...", self._import_method_json)
             file_m.addAction("Export Active Method Profile (JSON)...", self._export_method_json)
+            file_m.addSeparator()
+            act_snap = file_m.addAction("Save Cube Snapshot (PNG)...", self._on_save_snapshot_png)
+            act_snap.setShortcut("F12")
             file_m.addSeparator()
             file_m.addAction("Export Last Benchmark...", lambda: self._export_benchmark_prompt("json"))
             file_m.addSeparator()
@@ -4476,6 +7483,17 @@ if HAS_PYSIDE6:
             act_reset = cube_m.addAction("Reset Cube (Solved + Default View)", self._reset_cube_and_view)
             act_reset.setShortcut("Ctrl+R")
 
+            skin_m = mb.addMenu("Cube Skin")
+            skin_m.addAction("Manage Cube Skins...", self._on_open_skins_dialog)
+            skin_m.addAction("Load Skin Folder...", self._on_load_skin_folder)
+            skin_m.addAction("Save Custom Skin...", self._on_save_skin_folder)
+            skin_m.addSeparator()
+            self.act_pause_skins = QAction("Pause Animated Skins", self, checkable=True)
+            self.act_pause_skins.triggered.connect(self._on_toggle_skin_pause)
+            skin_m.addAction(self.act_pause_skins)
+            skin_m.addSeparator()
+            skin_m.addAction("Clear All Skins", self._on_clear_all_skins)
+
             self.themes_menu = mb.addMenu("UI Themes")
             self.theme_group = QActionGroup(self)
             self.theme_group.setExclusive(True)
@@ -4489,9 +7507,90 @@ if HAS_PYSIDE6:
                 self.theme_actions[name] = act
 
             help_m = mb.addMenu("Help")
+            act_ug = help_m.addAction("User Guide...", lambda: HelpDialog(self, self.get_scheme()).exec())
+            act_ug.setShortcut("F1")
             help_m.addAction("Patch Notes...", lambda: PatchNotesDialog(self, self.get_scheme()).exec())
             help_m.addSeparator()
             help_m.addAction("About...", lambda: AboutDialog(self, self.get_scheme()).exec())
+
+        # ------------------------------------------------------------------
+        # Cube Skin Actions & PNG Snapshot
+        # ------------------------------------------------------------------
+
+        def _on_skin_frame_updated(self, _face):
+            self._render_cubes()
+
+        def _sync_skin_menu_state(self):
+            if hasattr(self, "act_pause_skins"):
+                self.act_pause_skins.setEnabled(self.skins.has_any_animated())
+                self.act_pause_skins.blockSignals(True)
+                self.act_pause_skins.setChecked(self.skins.is_anim_paused())
+                self.act_pause_skins.blockSignals(False)
+
+        def _on_skins_changed(self):
+            self._sync_skin_menu_state()
+            self._persist_all()
+            self._render_cubes()
+
+        def _on_open_skins_dialog(self):
+            dlg = SkinsDialog(self, self.skins, self._on_skins_changed)
+            dlg.exec()
+            self._on_skins_changed()
+
+        def _on_load_skin_folder(self):
+            folder = QFileDialog.getExistingDirectory(self, "Select Cube Skin Folder")
+            if not folder:
+                return
+            loaded, errs = self.skins.load_from_folder(folder)
+            self._on_skins_changed()
+            if loaded == 0:
+                QMessageBox.information(
+                    self, "Load Skin Folder",
+                    "No face files matched in that folder.\nName files U/D/F/B/L/R (or top/bottom/front/back/left/right)."
+                )
+            elif errs:
+                QMessageBox.warning(self, "Skin Folder Warnings", f"Loaded {loaded} face(s).\n\n" + "\n".join(errs))
+
+        def _on_save_skin_folder(self):
+            if not self.skins.has_any_skin():
+                QMessageBox.information(self, "Save Custom Skin", "Assign at least one face skin first (Cube Skin -> Manage Cube Skins...).")
+                return
+            folder = QFileDialog.getExistingDirectory(self, "Choose Destination Folder for Custom Skin")
+            if not folder:
+                return
+            try:
+                cnt = self.skins.save_to_folder(folder)
+                QMessageBox.information(self, "Save Custom Skin", f"Saved {cnt} skin file(s) to:\n{folder}")
+            except Exception as exc:
+                QMessageBox.warning(self, "Save Custom Skin Error", str(exc))
+
+        def _on_toggle_skin_pause(self, checked):
+            self.skins.set_anim_paused(bool(checked))
+            self._on_skins_changed()
+
+        def _on_clear_all_skins(self):
+            self.skins.clear_all()
+            self._on_skins_changed()
+
+        def _on_save_snapshot_png(self):
+            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save Cube Snapshot (PNG)", f"rubiks_cube_snapshot_{ts}.png", "PNG Image (*.png)"
+            )
+            if not path:
+                return
+            try:
+                if HAS_QT_OPENGL and isinstance(self.viewport, QOpenGLWidget):
+                    img = self.viewport.grabFramebuffer()
+                    ok = img.save(path, "PNG")
+                else:
+                    pm = self.viewport.grab()
+                    ok = pm.save(path, "PNG")
+                if not ok:
+                    raise RuntimeError("Qt could not write the PNG snapshot file.")
+                self.solve_summary_lbl.setText(f"Saved 3D cube snapshot to {os.path.basename(path)}")
+            except Exception as exc:
+                QMessageBox.warning(self, "Snapshot Error", str(exc))
 
         # ------------------------------------------------------------------
         # UI Construction
@@ -4679,6 +7778,17 @@ if HAS_PYSIDE6:
 
             r1 = QHBoxLayout()
             r1.setSpacing(6)
+            r1.addWidget(QLabel("Category:"))
+            self.category_combo = QComboBox()
+            self.category_combo.setMinimumWidth(130)
+            for cat in METHOD_CATEGORIES:
+                self.category_combo.addItem(cat, cat)
+            c_idx = self.category_combo.findData(self.method_category_filter)
+            if c_idx >= 0:
+                self.category_combo.setCurrentIndex(c_idx)
+            self.category_combo.currentIndexChanged.connect(self._on_category_changed)
+            r1.addWidget(self.category_combo)
+
             r1.addWidget(QLabel("Method:"))
             self.method_combo = QComboBox()
             self.method_combo.currentIndexChanged.connect(self._on_method_selected)
@@ -4692,10 +7802,11 @@ if HAS_PYSIDE6:
             r1.addWidget(self.btn_del_m)
             ml.addLayout(r1)
 
-            # First Face (Starting Orientation / Color Neutrality)
+            # First Face (Starting Orientation / Top-First / Color Neutrality)
             r_ff = QHBoxLayout()
             r_ff.setSpacing(6)
-            r_ff.addWidget(QLabel("First Face Solved (Bottom / D):"))
+            self.first_face_lbl = QLabel("First Face Solved (Bottom / D):")
+            r_ff.addWidget(self.first_face_lbl)
             self.first_face_combo = QComboBox()
             for fkey, flbl, frot in FIRST_FACE_OPTIONS:
                 hint = f" [{frot}]" if frot else (" [no rot]" if frot == "" else "")
@@ -4704,8 +7815,9 @@ if HAS_PYSIDE6:
             if ff_idx >= 0:
                 self.first_face_combo.setCurrentIndex(ff_idx)
             self.first_face_combo.setToolTip(
-                "Choose which face color is oriented to the bottom (D) and solved first, "
-                "or select Auto (Color Neutral) to test all 6 faces and pick the shortest solve."
+                "Choose which face color is solved first (placed on Bottom/D for most methods, "
+                "or on Top/U for Top-First methods like Don Taylor 1980), or choose Auto (Color Neutral) "
+                "to test all 6 faces and pick the shortest solve."
             )
             self.first_face_combo.currentIndexChanged.connect(self._on_first_face_changed)
             r_ff.addWidget(self.first_face_combo, 1)
@@ -4859,8 +7971,14 @@ if HAS_PYSIDE6:
             cov_row = QHBoxLayout()
             cov_row.addWidget(QLabel("Check coverage for stage:"))
             self.cov_stage_combo = QComboBox()
-            for sid in ["oll", "pll", "cmll", "coll", "ocll", "epll", "oll_eo", "f2l", "fl_corners", "ml_edges", "roux_lse", "custom_macro"]:
-                self.cov_stage_combo.addItem(STAGE_DEFS[sid]["name"], sid)
+            for sid in [
+                "oll", "pll", "cmll", "coll", "ocll", "epll", "oll_eo",
+                "ll_cpos", "ll_epos", "ll_ctwist", "ll_eflip",
+                "mehta_6co", "mehta_6cp", "mehta_l5ep",
+                "f2l", "fl_corners", "u_fl_corners", "ml_edges", "roux_lse", "custom_macro",
+            ]:
+                if sid in STAGE_DEFS:
+                    self.cov_stage_combo.addItem(STAGE_DEFS[sid]["name"], sid)
             self.cov_stage_combo.currentIndexChanged.connect(self._refresh_alg_set_coverage)
             cov_row.addWidget(self.cov_stage_combo)
             rcol.addLayout(cov_row)
@@ -5266,16 +8384,46 @@ if HAS_PYSIDE6:
         # Method Pipeline UI
         # ------------------------------------------------------------------
 
+        def _refresh_first_face_hint(self):
+            if not hasattr(self, "first_face_lbl"):
+                return
+            if _method_uses_top_first(self.active_method):
+                self.first_face_lbl.setText("First Face Solved (Top / U — Top-First):")
+            else:
+                self.first_face_lbl.setText("First Face Solved (Bottom / D):")
+
+        def _on_category_changed(self, idx):
+            if self._syncing_ui or idx < 0:
+                return
+            self.method_category_filter = self.category_combo.itemData(idx) or "All Methods"
+            self._refresh_method_combo()
+            self._persist_all()
+
         def _refresh_method_combo(self):
             self._syncing_ui = True
             self.method_combo.clear()
+            cat_filter = self.method_category_filter
+            shown = []
             for m in self._all_methods():
+                m_cat = m.get("category", "Custom / Hybrid")
+                is_custom = not m.get("locked", False) and not m.get("builtin", True)
+                if cat_filter == "All Methods":
+                    match = True
+                elif cat_filter == "Custom / Hybrid":
+                    match = is_custom or m_cat == "Custom / Hybrid"
+                else:
+                    match = (m_cat == cat_filter)
+                if match or m.get("id") == self.active_method.get("id"):
+                    shown.append(m)
+            for m in shown:
                 cat = m.get("category", "Custom")
                 tag = "[Custom] " if not m.get("locked") else f"[{cat}] "
                 self.method_combo.addItem(f"{tag}{m['name']}", m["id"])
             idx = self.method_combo.findData(self.active_method.get("id"))
             if idx >= 0:
                 self.method_combo.setCurrentIndex(idx)
+            elif self.method_combo.count() > 0:
+                self.method_combo.setCurrentIndex(0)
             self.btn_del_m.setEnabled(not self.active_method.get("locked", True))
             self._syncing_ui = False
 
@@ -5285,6 +8433,15 @@ if HAS_PYSIDE6:
             mid = self.method_combo.itemData(idx)
             self.active_method = copy.deepcopy(self._find_method_by_id(mid))
             self.btn_del_m.setEnabled(not self.active_method.get("locked", True))
+            dff = self.active_method.get("default_first_face")
+            if dff in FIRST_FACE_MAP and self.first_face != "auto":
+                self.first_face = dff
+                ff_idx = self.first_face_combo.findData(dff)
+                if ff_idx >= 0:
+                    self.first_face_combo.blockSignals(True)
+                    self.first_face_combo.setCurrentIndex(ff_idx)
+                    self.first_face_combo.blockSignals(False)
+            self._refresh_first_face_hint()
             self._refresh_pipeline_tree()
             self._persist_all()
 
@@ -5420,29 +8577,63 @@ if HAS_PYSIDE6:
             self._persist_all()
 
         def _export_method_json(self):
-            path, _ = QFileDialog.getSaveFileName(self, "Export Method Profile", "custom_method.json", "JSON (*.json)")
-            if path:
-                _atomic_write(path, lambda f: json.dump(self.active_method, f, indent=2))
-
-        def _import_method_json(self):
-            path, _ = QFileDialog.getOpenFileName(self, "Import Method Profile", "", "JSON (*.json)")
+            default_fn = re.sub(r"[^a-zA-Z0-9_\-]+", "_", self.active_method.get("name", "custom_method")).strip("_").lower() or "custom_method"
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Export Method Profile (Bundled JSON v1)", f"{default_fn}.json", "JSON (*.json)"
+            )
             if not path:
                 return
             try:
+                bundle = build_method_export_bundle(self.active_method, self.all_alg_sets)
+                _atomic_write(path, lambda f: json.dump(bundle, f, indent=2))
+                n_sets = len(bundle.get("alg_sets", {}))
+                QMessageBox.information(
+                    self, "Method Exported",
+                    f"Exported '{self.active_method.get('name')}' with {len(bundle['stages'])} stage(s) "
+                    f"and {n_sets} bundled algorithm set(s) to:\n{path}"
+                )
+            except Exception as exc:
+                QMessageBox.critical(self, "Export Error", str(exc))
+
+        def _import_method_json(self):
+            path, _ = QFileDialog.getOpenFileName(self, "Import Method Profile (JSON)", "", "JSON (*.json)")
+            if not path:
+                return
+            self._import_method_json_from_path(path)
+
+        def _import_method_json_from_path(self, path):
+            try:
                 with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if not isinstance(data, dict) or "stages" not in data:
-                    raise ValueError("Invalid method profile JSON (missing 'stages').")
-                data["id"] = f"custom_{int(time.time() * 1000)}"
-                data["locked"] = False
-                data.setdefault("name", os.path.splitext(os.path.basename(path))[0])
-                data.setdefault("category", "Custom / Hybrid")
-                self.custom_methods.append(data)
-                self.active_method = copy.deepcopy(data)
+                    raw = json.load(f)
+                fallback = os.path.splitext(os.path.basename(path))[0]
+                method_dict, new_sets, notes = unpack_method_import_bundle(raw, self.all_alg_sets, fallback_name=fallback)
+                method_dict["locked"] = False
+                for sid, sdata in new_sets.items():
+                    self.all_alg_sets[sid] = sdata
+                if new_sets:
+                    self.solver = MethodSolver(self.all_alg_sets)
+                self.custom_methods.append(method_dict)
+                self.active_method = copy.deepcopy(method_dict)
+                if method_dict.get("default_first_face") in FIRST_FACE_MAP:
+                    self.first_face = method_dict["default_first_face"]
+                    ff_idx = self.first_face_combo.findData(self.first_face)
+                    if ff_idx >= 0:
+                        self.first_face_combo.blockSignals(True)
+                        self.first_face_combo.setCurrentIndex(ff_idx)
+                        self.first_face_combo.blockSignals(False)
                 self._refresh_method_combo()
+                self._refresh_first_face_hint()
                 self._refresh_pipeline_tree()
+                self._refresh_alg_sets_list()
                 self._refresh_bench_methods_list()
                 self._persist_all()
+                msg = (
+                    f"Imported method '{method_dict['name']}' ({len(method_dict['stages'])} stages"
+                    f", {len(new_sets)} bundled custom alg set(s) unpacked)."
+                )
+                if notes:
+                    msg += "\n\nNotes:\n• " + "\n• ".join(notes)
+                QMessageBox.information(self, "Method Imported", msg)
             except Exception as exc:
                 QMessageBox.critical(self, "Import Error", str(exc))
 
@@ -6037,9 +9228,13 @@ if HAS_PYSIDE6:
             self.viewport.set_render_state(
                 self.nxn_cube, self.rot_matrix, tf, tt, self.projection,
                 self.show_labels, self.show_letters, self.anim_state, sc["panel"], sc["fg"],
+                skin_manager=self.skins,
             )
             if self.show_net:
-                self.net_2d.set_state(self.nxn_cube, self.show_letters, sc["bg"], sc["fg"], sc["border"])
+                self.net_2d.set_state(
+                    self.nxn_cube, self.show_letters, sc["bg"], sc["fg"], sc["border"],
+                    skin_manager=self.skins,
+                )
 
 
 def main():
@@ -6051,7 +9246,7 @@ def main():
         raise SystemExit(
             "PySide6 is required to run the desktop GUI.\n"
             "Install with: pip install PySide6 PyOpenGL\n"
-            "Or run the headless solver verification with: python3 rubiks_cube_method_v10.py --self-test"
+            "Or run the headless solver verification with: python3 rubiks_cube_method_v12.py --self-test"
         )
 
     fmt = QSurfaceFormat()
@@ -6063,6 +9258,7 @@ def main():
     app.setStyle("Fusion")
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
+    refresh_supported_media_formats()
 
     win = RubiksMethodApp()
     win.showMaximized()
