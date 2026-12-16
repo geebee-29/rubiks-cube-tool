@@ -1,33 +1,34 @@
-# rubiks_cube_tool_v91b.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.1b — Single-File PySide6 + OpenGL)
+# rubiks_cube_tool_v94.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.4 — Single-File PySide6 + OpenGL)
 #
-# Version 9.1b — revised by Claude Sonnet 5.5 (Anthropic) from v9.1.
+# Version 9.4 — Safer Cube Skins, Clean Startup, Exit Save Prompt, Help Menu & Patch Notes.
 # Target environment: PySide6 6.12.1 (also intended to run on other PySide6 6.x releases).
 #
-# Standalone single-file edition combining all 8 v9.1 modules and embedded default data
-# (629+ built-in algorithms, 15 UI themes, and all 6 Help pages).
+# Standalone single-file edition combining all 8 modules and embedded default data
+# (629+ built-in algorithms, 15 UI themes, and all 7 Help & Patch Notes pages).
 # If an optional data/ folder (data/themes.json, data/algorithms/*.json, data/help/*.txt)
 # is placed beside this script (or beside the .exe when packaged), those external files
 # automatically take priority and can be edited live (use UI Themes -> Reload Themes to reload
 # data/themes.json without restarting).
 #
-# What's new in 9.1b (revised by Claude Sonnet 5.5)
-#   * Cube Skins accept every image format the installed Qt can decode. The list is detected at
-#     startup from Qt's image plugins: JPEG/PNG/BMP/GIF/WebP always, plus (with the plugins that ship
-#     in the PySide6 wheels) TIFF, ICO/CUR, ICNS, SVG/SVGZ, TGA, WBMP, PBM/PGM/PPM/PNM, XBM and XPM,
-#     and AVIF, HEIC/HEIF, JP2, JXL, DDS, EXR, etc. whenever a matching Qt plugin is installed.
-#     Any animated format reported by Qt (GIF, WebP, ...) plays as an animated skin.
-#   * Photos honour EXIF orientation; SVG skins are rasterised sharply at skin resolution; Qt's default
-#     256 MB image allocation limit is raised so very large TIFF/PNG/JPEG skins can load.
-#   * Cube snapshots can be saved as PNG, JPEG, WebP, TIFF or BMP (whatever Qt can write).
-#   * Settings and algorithm-library files are saved atomically (temp file + replace), and a corrupt
-#     settings file is copied to "<name>.corrupt-<timestamp>" instead of being silently discarded.
-#   * Frozen-exe aware: the optional data/ folder is looked up beside the .exe when packaged.
-#   * Fixed the string-based settings version comparison; library import now reports unrecognised
-#     JSON files instead of silently "succeeding" with nothing; per-value validation of view angles.
-#   * Performance: PyOpenGL error-checking/logging disabled by default (set RUBIKS_GL_DEBUG=1 to turn it
-#     back on), animated-GIF frames throttled to the skin FPS setting, cached fonts and colour parsing.
-#   * About / Help / welcome text updated with the new version number and credits.
+# What's new in 9.4
+#   * Lowest-overhead animated/video Cube Skin defaults: 256 px at 24 FPS (with a one-time
+#     targeted settings reset on first launch from < v9.4 that lowers animated skin resolution/FPS
+#     and clears old persisted face paths while preserving timer solves, favorites, keybinds,
+#     UI theme, and algorithm library folder).
+#   * Always starts with standard WCA Rubik's Cube colors — custom skins are no longer auto-loaded
+#     on launch; reload any saved skin folder anytime via Cube Skin -> Load Skin Folder...
+#   * Save-on-exit prompt: if any cube face or skin setting was changed during the session,
+#     exiting prompts to save the changes as a new custom cube skin before closing.
+#   * Two-tier skin file-size guard across all skin media (images, GIF/WebP, and videos):
+#     warns with confirmation above 25 MB and hard-blocks files above 50 MB before decoding.
+#   * Restored all Help topics directly inside the main Help menu (alongside All Help and About...)
+#     and added a dedicated Patch Notes tab (with optional data/help/patch_notes.txt override).
+#
+# Previous highlights (v9.1b)
+#   * Dynamic Qt image-plugin format detection, EXIF auto-orientation, sharp SVG rasterization,
+#     multi-format snapshots (PNG/JPEG/WebP/TIFF/BMP), atomic settings/library saves with corrupt
+#     settings backup, frozen-exe data/ lookup, and OpenGL/GIF performance tuning.
 #
 # Dependencies:
 #   Required:  pip install PySide6
@@ -108,7 +109,7 @@ try:
     )
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 9.1b.\n"
+        "PySide6 is required to run Version 9.4.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
@@ -159,7 +160,231 @@ _EMBEDDED_THEMES = json.loads("{\"Classic Light\": {\"bg\": \"#ECEFF4\", \"panel
 
 _EMBEDDED_ALGORITHMS = json.loads("{\"basics.json\": [{\"name\": \"Sexy Move\", \"alg\": \"R U R' U'\"}, {\"name\": \"Sune\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"Sledgehammer\", \"alg\": \"R' F R F'\"}, {\"name\": \"Niklas\", \"alg\": \"U R U' L' U R' U' L\"}], \"cfop_2look_oll.json\": [{\"name\": \"2-Look: Line (OLL 45)\", \"alg\": \"F R U R' U' F'\"}, {\"name\": \"2-Look: Corner / L-Shape (OLL 44)\", \"alg\": \"f R U R' U' f'\"}, {\"name\": \"2-Look: Dot (Line + Corner)\", \"alg\": \"F R U R' U' F'\\nf R U R' U' f'\"}, {\"name\": \"OLL 27 \u2014 Sune\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"OLL 26 \u2014 Anti-Sune\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"OLL 21 \u2014 H (Double Sune)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"OLL 22 \u2014 Pi (Bruno)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"OLL 25 \u2014 L (Bowtie)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"OLL 24 \u2014 T (Chameleon)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"OLL 23 \u2014 U (Headlights)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}], \"cfop_oll.json\": [{\"group\": \"Dot Cases (1\u20134, 17\u201320)\", \"algorithms\": [{\"name\": \"OLL 1 \u2014 Runway\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}, {\"name\": \"OLL 2 \u2014 Zamboni\", \"alg\": \"F R U R' U' F' f R U R' U' f'\"}, {\"name\": \"OLL 3 \u2014 Anti-Mouse\", \"alg\": \"f R U R' U' f' U' F R U R' U' F'\"}, {\"name\": \"OLL 4 \u2014 Mouse\", \"alg\": \"f R U R' U' f' U F R U R' U' F'\"}, {\"name\": \"OLL 17 \u2014 Slash\", \"alg\": \"R U R' U R' F R F' U2 R' F R F'\"}, {\"name\": \"OLL 18 \u2014 Crown\", \"alg\": \"r U R' U R U2 r2 U' R U' R' U2 r\"}, {\"name\": \"OLL 19 \u2014 Bunny\", \"alg\": \"M U R U R' U' M' R' F R F'\"}, {\"name\": \"OLL 20 \u2014 X-Checkers\", \"alg\": \"r U R' U' M2 U R U' R' U' M'\"}]}, {\"group\": \"T, C & W Shapes\", \"algorithms\": [{\"name\": \"OLL 33 \u2014 T Key\", \"alg\": \"R U R' U' R' F R F'\"}, {\"name\": \"OLL 45 \u2014 T Suit Up\", \"alg\": \"F R U R' U' F'\"}, {\"name\": \"OLL 34 \u2014 C City\", \"alg\": \"R U R2 U' R' F R U R U' F'\"}, {\"name\": \"OLL 46 \u2014 C Seesaw\", \"alg\": \"R' U' R' F R F' U R\"}, {\"name\": \"OLL 36 \u2014 W Sea Weed\", \"alg\": \"L' U' L U' L' U L U L F' L' F\"}, {\"name\": \"OLL 38 \u2014 W Mario\", \"alg\": \"R U R' U R U' R' U' R' F R F'\"}]}, {\"group\": \"Squares & Lightning\", \"algorithms\": [{\"name\": \"OLL 5 \u2014 Lefty Square\", \"alg\": \"l' U2 L U L' U l\"}, {\"name\": \"OLL 6 \u2014 Righty Square\", \"alg\": \"r U2 R' U' R U' r'\"}, {\"name\": \"OLL 7 \u2014 Wide Sune\", \"alg\": \"r U R' U R U2 r'\"}, {\"name\": \"OLL 8 \u2014 Left Wide Sune\", \"alg\": \"l' U' L U' L' U2 l\"}, {\"name\": \"OLL 11 \u2014 Downstairs\", \"alg\": \"r U R' U R' F R F' R U2 r'\"}, {\"name\": \"OLL 12 \u2014 Upstairs\", \"alg\": \"M' R' U' R U' R' U2 R U' M\"}, {\"name\": \"OLL 39 \u2014 Fung\", \"alg\": \"L F' L' U' L U F U' L'\"}, {\"name\": \"OLL 40 \u2014 Anti-Fung\", \"alg\": \"R' F R U R' U' F' U R\"}]}, {\"group\": \"Fish & Knight Shapes\", \"algorithms\": [{\"name\": \"OLL 9 \u2014 Kite\", \"alg\": \"R U R' U' R' F R2 U R' U' F'\"}, {\"name\": \"OLL 10 \u2014 Anti-Kite\", \"alg\": \"R U R' U R' F R F' R U2 R'\"}, {\"name\": \"OLL 35 \u2014 Fish Salad\", \"alg\": \"R U2 R2 F R F' R U2 R'\"}, {\"name\": \"OLL 37 \u2014 Mounted Fish\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"OLL 13 \u2014 Gun\", \"alg\": \"r U' r' U' r U r' F' U F\"}, {\"name\": \"OLL 14 \u2014 Anti-Gun\", \"alg\": \"R' F R U R' F' R F U' F'\"}, {\"name\": \"OLL 15 \u2014 Squeegee\", \"alg\": \"r' U' r R' U' R U r' U r\"}, {\"name\": \"OLL 16 \u2014 Anti-Squeegee\", \"alg\": \"r U r' R U R' U' r U' r'\"}]}, {\"group\": \"P & Awkward Shapes\", \"algorithms\": [{\"name\": \"OLL 31 \u2014 Couch\", \"alg\": \"R' U' F U R U' R' F' R\"}, {\"name\": \"OLL 32 \u2014 Anti-Couch\", \"alg\": \"S R U R' U' R' F R f'\"}, {\"name\": \"OLL 43 \u2014 Anti-P\", \"alg\": \"f' L' U' L U f\"}, {\"name\": \"OLL 44 \u2014 P Shape\", \"alg\": \"f R U R' U' f'\"}, {\"name\": \"OLL 29 \u2014 Awkward 1\", \"alg\": \"M U R U R' U' R' F R F' M'\"}, {\"name\": \"OLL 30 \u2014 Awkward 2\", \"alg\": \"F U R U2 R' U' R U2 R' U' F'\"}, {\"name\": \"OLL 41 \u2014 Awkward 3\", \"alg\": \"R U R' U R U2 R' F R U R' U' F'\"}, {\"name\": \"OLL 42 \u2014 Awkward 4\", \"alg\": \"R' U' R U' R' U2 R F R U R' U' F'\"}]}, {\"group\": \"Line & L Shapes\", \"algorithms\": [{\"name\": \"OLL 51 \u2014 Bottlecap\", \"alg\": \"f R U R' U' R U R' U' f'\"}, {\"name\": \"OLL 52 \u2014 Rice Cooker\", \"alg\": \"R' F' U' F U' R U R' U R\"}, {\"name\": \"OLL 55 \u2014 Highway\", \"alg\": \"R U2 R2 U' R U' R' U2 F R F'\"}, {\"name\": \"OLL 56 \u2014 Streetlights\", \"alg\": \"r' U' r U' R' U R U' R' U R r' U r\"}, {\"name\": \"OLL 47 \u2014 Anti-Breakneck\", \"alg\": \"F' L' U' L U L' U' L U F\"}, {\"name\": \"OLL 48 \u2014 Breakneck\", \"alg\": \"F R U R' U' R U R' U' F'\"}, {\"name\": \"OLL 49 \u2014 Right Squeezy\", \"alg\": \"r U' r2 U r2 U r2 U' r\"}, {\"name\": \"OLL 50 \u2014 Left Squeezy\", \"alg\": \"r' U r2 U' r2 U' r2 U r'\"}, {\"name\": \"OLL 53 \u2014 Frying Pan\", \"alg\": \"r' U' R U' R' U R U' R' U2 r\"}, {\"name\": \"OLL 54 \u2014 Anti-Frying Pan\", \"alg\": \"r U R' U R U' R' U R U2 r'\"}]}, {\"group\": \"All Corners Oriented\", \"algorithms\": [{\"name\": \"OLL 28 \u2014 Stealth\", \"alg\": \"r U R' U' M U R U' R'\"}, {\"name\": \"OLL 57 \u2014 Mummy (H-EO)\", \"alg\": \"R U R' U' M' U R U' r'\"}]}], \"cfop_pll.json\": {\"AI Searched (Standard)\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"Ub Perm\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U M2 U2 M2 U M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U M2 U M2 U M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"x R2 F R F' R U2 r' U r U2 x'\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 U' D R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"R' U' R U D' R2 U R' U R U' R U' R2 D\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 U' R U' R U R' U R2 U D' R U' R' D\"}, {\"name\": \"Gd Perm\", \"alg\": \"R U R' U' D R2 U' R U' R' U R' U R2 D'\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' F R' F' R U' R\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}], \"J Perm\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"Ub Perm\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U' M2 U2 M2 U' M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U' M2 U' M2 U' M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"l' U R' D2 R U' R' D2 R2\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"x R2 F R F' R U2 r' U r U2 x'\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R2 D' R U R' D R U' R U' R' U R U R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 U' D R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"R' U' R U D' R2 U R' U R U' R U' R2 D\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 U' R U' R U R' U R2 U D' R U' R' D\"}, {\"name\": \"Gd Perm\", \"alg\": \"R U R' U' D R2 U' R U' R' U R' U R2 D'\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' F R' F' R U' R\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}], \"CubeHead\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U R' U R' U' R2 U' R' U R' U R\"}, {\"name\": \"Ub Perm\", \"alg\": \"R' U R' U' R' U' R' U R U R2\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U' M2 U2 M2 U' M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U' M2 U' M2 U' M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"x R2 F R F' R U2 r' U r U2 x'\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 D U' R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"R' U' R U D' R2 U R' U R U' R U' R2 D\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 F2 R U2 R U2 R' F R U R' U' R' F R2\"}, {\"name\": \"Gd Perm\", \"alg\": \"D' R U R' U' D R2 U' R U' R' U R' U R2\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' U' R U' f R f'\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}], \"CubeSkills (Feliks Zemdegs)\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"Ub Perm\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U M2 U2 M2 U M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U M2 U M2 U M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"R' U L' U2 R U' R' U2 R L\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 u R' U R' U' R u' R2 y' R' U R\"}, {\"name\": \"Gb Perm\", \"alg\": \"F' U' F R2 u R' U R U' R u' R2\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 U' R U' R U R' U R2 D' U R U' R' D\"}, {\"name\": \"Gd Perm\", \"alg\": \"R U R' y' R2 u' R U' R' U R' u R2\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U L' U2 R U' L R' U L' U2 R U' L\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' y R' F' R2 U' R' U R' F R F\"}], \"Yiheng Wang (Modern Pro)\": [{\"name\": \"T Perm\", \"alg\": \"R U R' U'\\nR' F R2 U'\\nR' U' R U R' F'\"}, {\"name\": \"Y Perm\", \"alg\": \"F R U' R' U'\\nR U R' F'\\nR U R' U'\\nR' F R F'\"}, {\"name\": \"Ua Perm\", \"alg\": \"R U R' U R' U' R2 U' R' U R' U R\"}, {\"name\": \"Ub Perm\", \"alg\": \"R' U R' U' R' U' R' U R U R2\"}, {\"name\": \"H Perm\", \"alg\": \"M2 U2 M2 U M2 U2 M2\"}, {\"name\": \"Z Perm\", \"alg\": \"M' U M2 U M2 U M' U2 M2\"}, {\"name\": \"Aa Perm\", \"alg\": \"x R' U R' D2 R U' R' D2 R2 x'\"}, {\"name\": \"Ab Perm\", \"alg\": \"x R2 D2 R U R' D2 R U' R x'\"}, {\"name\": \"F Perm\", \"alg\": \"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R\"}, {\"name\": \"Ja Perm\", \"alg\": \"L' U' L F L' U' L U L F' L2 U L\"}, {\"name\": \"Jb Perm\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"Ra Perm\", \"alg\": \"R U' R' U' R U R D R' U' R D' R' U2 R'\"}, {\"name\": \"Rb Perm\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"Ga Perm\", \"alg\": \"R2 U R' U R' U' R U' R2 U' D R' U R D'\"}, {\"name\": \"Gb Perm\", \"alg\": \"F' U' F R2 u R' U R U' R u' R2\"}, {\"name\": \"Gc Perm\", \"alg\": \"R2 F2 R U2 R U2 R' F R U R' U' R' F R2\"}, {\"name\": \"Gd Perm\", \"alg\": \"D' R U R' U' D R2 U' R U' R' U R' U R2\"}, {\"name\": \"E Perm\", \"alg\": \"x' R U' R' D R U R' D' R U R' D R U' R' D' x\"}, {\"name\": \"Na Perm\", \"alg\": \"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'\"}, {\"name\": \"Nb Perm\", \"alg\": \"R' U R U' R' F' U' F R U R' U' R U' f R f'\"}, {\"name\": \"V Perm\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}]}, \"roux.json\": {\"twolook_cmll\": [{\"name\": \"1. Sune (OCLL)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"2. Anti-Sune (OCLL)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"3. H / Double Sune (OCLL)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"4. Pi / Bruno (OCLL)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"5. U / Headlights (OCLL)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"6. T / Chameleon (OCLL)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"7. L / Bowtie (OCLL)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"8. Adjacent Corner Swap (Jb)\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"9. Diagonal Corner Swap (Y)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}], \"lse_essentials\": [{\"name\": \"EO: Arrow (3U + 1D)\", \"alg\": \"M' U M'\"}, {\"name\": \"EO: Good Arrow (DF + 3U)\", \"alg\": \"M' U' M\"}, {\"name\": \"EO: 2-Flip Opposite\", \"alg\": \"M' U M' U2 M' U M'\"}, {\"name\": \"EO: 2-Flip Adjacent\", \"alg\": \"M' U M U' M' U M'\"}, {\"name\": \"EO: 4-Flip (All U Bad)\", \"alg\": \"M' U2 M' U2 M' U M'\"}, {\"name\": \"EO: 6-Flip (All LSE Bad)\", \"alg\": \"R U' r' U' M' U r U r'\"}, {\"name\": \"4b: UL/UR Insert (Top Pair)\", \"alg\": \"U2 M2 U2\"}, {\"name\": \"4c: 3-Cycle (Front / Back)\", \"alg\": \"M' U2 M U2\"}, {\"name\": \"4c: Opposite Bars (M2 U2 M2)\", \"alg\": \"U2 M2 U2 M2\"}, {\"name\": \"4c: Dots / 4-Edge Swap\", \"alg\": \"E2 M E2 M'\"}], \"cmll_sets\": {\"Kian Mansour\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R U R' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"r U' r2 U r2 U r2 U' r\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' F R U F U' R U R' U' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U2 R' F R2 U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U' R' U R U2 R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' F' U' F U' R U R' U R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U' F' U F R\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"F R2 D R' U R D' R2 U' F'\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"l' U' L U l F' L' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"r' U r U2 R2 F R F' R\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U2 R' U' R U' R2 U2 R U R' U R\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R2 D' R U' R' D R U' R U R' U R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"r U' r' U' r U r' F' U F\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R' U' R U' R' U2 R\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 R' F R F'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U2 R' F R' F' R U' R U' R'\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F R U' R' U' R U2 R' U' F'\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}]}], \"Sean Patrick Villanueva\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R' U2 R U2 R' F R U R' U' R' F' R2\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"R' U R' U' R D' R' D R' U D' R2 U' R2 D R2\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R' U' R U' R' U R U' R' U2 R\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R' F' R U2 R U2 R' F U' R U' R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 R' F R F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' U2 R U R' U' R U2 R f' U' f\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U R' U R U' B U' B' R'\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U' L' U R' U L U L' U L\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"F R2 D R' U R D' R2 U' F'\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R' U' R' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' U' R' D' R U R' D R2\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"F R' F R2 U' R' U' R U R' F2\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R U' R2 D' r U2 r' D R2 U R'\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"L' U2 L U L' U L\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"L' U2 L U2 L F' L' F\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"F R' U2 R F' R' F U2 F' R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R' U R U2 R' U R U2 R D R' U' R D' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 r' F R F' M'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R' U' R U' R' U R' D' R U R' D R2\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R' F' R U R' U' R' F R2 U' R' U2 R\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"R' U' R U R' F' R U R' U' R' F R2\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U2 R' U' R U R' U' R U R' U' R U' R'\"}]}], \"Alexander Lau (Alex Lau)\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R U R' U' R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R' F R2 U' R' U' R U R' F' R U R' U' F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"R' F2 R2 U2 R' F2 R U2 R2 F2 R\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"L' U' L U' L' U' R U' L U R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R' F R2 B' R2 F' R2 B R'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 r' F R F' M'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' F' U' F U' R U S' R' U R S\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U R' U F' R U2 R' U2 R' F R\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R U' R' U' R U R D R' U R D' R2\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R D R' U' R D' R2\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"F U R U2 R' U R U R' F'\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"L U' L' U2 L R U' L' U R'\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R' U2 R U R' U R2 U2 R' U' R U' R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"R U R' U' R U' R' F' U' F R U R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R' U2 R U2 R B' R' B\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R U R' U' R' F R F' R U R' U R U2 R'\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"L' U' L U' L' U2 L\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R' U' R U' R2 D' R U2 R' D R2\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"F' L U2 L' F L F' U2 F L'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R' U' R U' R' U2 R F' L' U' L U F\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"R' F R B' R' F' R B\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R U R' U' R' F R2 U' R' U R U R' F'\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U2 R U R' U' R U R' U' R U R' U R\"}]}], \"CriticalCubing\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"L' U' L F L' U' L U L F' L2 U L\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"F U R U' R' U R U' R' F'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' F R U F U' R U R' U' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F U R U' R' U R U' R2 F' R U R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R2 D' R U R' D R U R U' R' U' R\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U' R U' R' U2 R U' R' U2 R U R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R' F R U' R' U' R U R' F' R U R' U' R' F R F' R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' F' r U R U' r' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' F R U R' U' R' F' R2 U' R' U2 R\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"L' U' L U' L' U2 L R U R' U R U2 R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"F R' F' R U2 R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"r U R' U' r' F R F' R U R' U R U2 R'\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"r U' r' U' r U r' F' U F\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U2 R' F R' F' R U' R U' R'\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"R' U L U' R U L'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"F R U R' U' F' R U R' U R U2 R'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U2 R' U' R U' R' U2 R U R' U R U2 R'\"}]}], \"Gilles Roux (Classic)\": [{\"group\": \"O (2)\", \"algorithms\": [{\"name\": \"O1 (Adjacent Swap)\", \"alg\": \"R U R' U' R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"O2 (Diagonal Swap)\", \"alg\": \"F R U' R' U' R U R' F' R U R' U' R' F R F'\"}]}, {\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"R U2 R2 F R F' U2 R' F R F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R' U2 R2 U R2 U R2 U2 R'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 R' F R F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' U' R U' R' U F' U F R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"L' U' L U' L' U2 L U2 R U' L' U R' U' L\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R U R' U R U2 R' U2 L' U R U' L U R'\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"F R U R' U' F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"F R2 D R' U R D' R2 U' F'\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R' U' R' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R2 F2 R U2 R U2 R' F2 R U' R' U R\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U R' U R U2 R' L' U' L U' L' U2 L\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"L' U2 L U2 L F' L' F\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"R2 D' R U2 R' D R U2 R U R U R' U R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R U R' U R U' R D R' U' R D' R2\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"L U' R' U L' U' R\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R U' L' U R' U' L U R U R' U R U2 R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U2 R' F R' F' R U' R U' R'\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' R U R U' R'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"L' U R U' L U R' U R U R' U R U2 R'\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U' R U' R' U R U' R' U R U' R' U2 R\"}]}]}}, \"zz.json\": {\"ocll\": [{\"name\": \"OCLL: Sune\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"OCLL: Anti-Sune\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"OCLL: H (Double Sune)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"OCLL: Pi (Bruno)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"OCLL: U (Headlights)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"OCLL: T (Chameleon)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"OCLL: L (Bowtie)\", \"alg\": \"F' r U R' U' r' F R\"}], \"epll\": [{\"name\": \"EPLL: Ua Perm (2-Gen RU)\", \"alg\": \"R U' R U R U R U' R' U' R2\"}, {\"name\": \"EPLL: Ub Perm (2-Gen RU)\", \"alg\": \"R2 U R U R' U' R' U' R' U R'\"}, {\"name\": \"EPLL: H Perm (MU)\", \"alg\": \"M2 U M2 U2 M2 U M2\"}, {\"name\": \"EPLL: Z Perm (MU)\", \"alg\": \"M2 U M2 U M' U2 M2 U2 M' U2\"}], \"coll_sets\": {\"Phil Yu (asmallkitten)\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F U R U' R' U R U' R2 F' R U R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U R' U F' R U2 R' U2 R' F R\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R2 D' R U R' D R U R U' R' U' R\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"R U R D R' U' R D' R2\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' U' R' D' R U R' D R2\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"L U' L' U2 L R U' L' U R'\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R' U2 R U R' U R2 U2 R' U' R U' R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F R U' R' U' R U2 R' U' F'\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R2 D' R U' R' D R U' R U R' U R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R' U' R U' R' U2 R\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"Zbigniew Zborowski (Classic)\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R' U' R U' R' U R U' R' U2 R\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"R' F2 R2 U2 R' F2 R U2 R2 F2 R\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"L' U' L U' L' U' R U' L U R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R' U2 R2 U R2 U R2 U2 R'\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"R U' L' U R' U L U L' U L\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"L' U' L U' L' U2 L U2 R U' L' U R' U' L\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R U R' U R U2 R' U2 L' U R U' L U R'\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U' R U' R' U2 R U' R' U2 R U R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R2 F2 R U2 R U2 R' F2 R U' R' U R\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"L' U' L U' L' U2 L R U R' U R U2 R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R U' R2 D' r U2 r' D R2 U R'\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"R' F R B' R' F' R B\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"L' U R U' L U R' U R U R' U R U2 R'\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U' R U' R' U R U' R' U R U' R' U2 R\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"L' U2 L U L' U L\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"R2 D' R U2 R' D R U2 R U R U R' U R U2 R'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R U R' U R U' R D R' U' R D' R2\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"L U' R' U L' U' R\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"L' U' L U' L' U2 L\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 R' F R2 U' R' U' R U R' F'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R U' L' U R' U' L U R U R' U R U2 R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"R' U L U' R U L'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"Conrad Rider\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R' F' R U2 R U2 R' F U' R U' R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R2 U' R U' R' U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 r' F R F' M'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R' F' U' F U' R U S' R' U R S\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R U' R' U' R U R D R' U R D' R2\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R' F R U' R' U' R U R' F' R U R' U' R' F R F' R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"F U R U2 R' U R U R' F'\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' F R U R' U' R' F' R2 U' R' U2 R\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U R' U R U2 R' L' U' L U' L' U2 L\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R' F' R U R' U' R' F R2 U' R' U2 R\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"R' U' R U R' F' R U R' U' R' F R2\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R' U2 R U R' U' R U R' U' R U R' U R\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"F R' U2 R F' R' F U2 F' R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R' U R U2 R' U R U2 R D R' U' R D' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 r' F R F' M'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"F' L U2 L' F L F' U2 F L'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"Tao Yu\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R' F' R U2 R U2 R' F U' R U' R'\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"F U R U' R' U R U2 R' U' R U R' F'\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U2 R' U' R U R' U2 r' F R F' M'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"R' F2 R U2 R U2 R' F2 U' R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U R U R' U' R' D' R U' R' D R2\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' F' r U R U' r' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U2 R' U' R U' R2 U2 R U R' U R\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R U' R2 D' r U2 r' D R2 U R'\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F R U' R' U' R U2 R' U' F'\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U2 R' U' R U' R' U2 R U R' U R U2 R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"r U R' U' r' F R F' R U R' U R U2 R'\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R' U R U2 R' U R U2 R D R' U' R D' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U2 r' F R F' M'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R' U' R U' R' U R' D' R U R' D R2\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}], \"J Perm / CubeSkills (Feliks Zemdegs)\": [{\"group\": \"H (4)\", \"algorithms\": [{\"name\": \"H1 (Columns)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H2 (Rows)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H3 (Right Bar / Slash)\", \"alg\": \"R U R' U R U L' U R' U' L\"}, {\"name\": \"H4 (Back Bar / Backslash)\", \"alg\": \"F R U' R' U R U2 R' U' R U R' U' F'\"}]}, {\"group\": \"Pi (6)\", \"algorithms\": [{\"name\": \"Pi1 (Right Bar)\", \"alg\": \"R U2 R2 U' R2 U' R2 U2 R\"}, {\"name\": \"Pi2 (Backslash)\", \"alg\": \"R' U' F' R U R' U' R' F R2 U2 R' U2 R\"}, {\"name\": \"Pi3 (X-Checker)\", \"alg\": \"R U R' U' R' F R2 U R' U' R U R' U' F'\"}, {\"name\": \"Pi4 (Forward Slash)\", \"alg\": \"F U R U' R' U R U' R2 F' R U R U' R'\"}, {\"name\": \"Pi5 (Columns)\", \"alg\": \"R U D' R U R' D R2 U' R' U' R2 U2 R\"}, {\"name\": \"Pi6 (Left Bar)\", \"alg\": \"L' U R U' L U' R' U' R U' R'\"}]}, {\"group\": \"U (6)\", \"algorithms\": [{\"name\": \"U1 (Forward Slash)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U2 (Backslash)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U3 (Front Row)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}, {\"name\": \"U4 (Rows)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U5 (X-Checker)\", \"alg\": \"R2 F' R U R' U' R' F R2 U' R' U2 R2 U R' U R\"}, {\"name\": \"U6 (Back Row)\", \"alg\": \"F R U' R' U R U R' U R U' R' F'\"}]}, {\"group\": \"T (6)\", \"algorithms\": [{\"name\": \"T1 (Left Bar)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T2 (Right Bar)\", \"alg\": \"R' F' r U R U' r' F\"}, {\"name\": \"T3 (Rows)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}, {\"name\": \"T4 (Front Row)\", \"alg\": \"R U R' U R U2 R' U' R U2 R' U' R U' R'\"}, {\"name\": \"T5 (Back Row)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T6 (Columns)\", \"alg\": \"F R U R' U' R U' R' U' R U R' F'\"}]}, {\"group\": \"L (6)\", \"algorithms\": [{\"name\": \"L1 (Best / Pure)\", \"alg\": \"F R' F' r U R U' r'\"}, {\"name\": \"L2 (Good)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L3 (Pure Diagonal)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L4 (Front Comm)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}, {\"name\": \"L5 (Back Comm)\", \"alg\": \"r U2 R2 F R F' R U2 r'\"}, {\"name\": \"L6 (Diagonal)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}]}, {\"group\": \"Sune (6)\", \"algorithms\": [{\"name\": \"S1 (Left Bar)\", \"alg\": \"R U R' U R U2 R'\"}, {\"name\": \"S2 (X-Checker)\", \"alg\": \"R U R' U R2 D R' U2 R D' R2\"}, {\"name\": \"S3 (Forward Slash)\", \"alg\": \"f R' F' R U2 R U2 R' U2 S'\"}, {\"name\": \"S4 (Columns)\", \"alg\": \"R2 D' R U' R' D R U' R U R' U R\"}, {\"name\": \"S5 (Right Bar)\", \"alg\": \"R U' L' U R' U' L\"}, {\"name\": \"S6 (Backslash)\", \"alg\": \"R U R' F' R U R' U R U2 R' F R U' R'\"}]}, {\"group\": \"Anti-Sune (6)\", \"algorithms\": [{\"name\": \"AS1 (Right Bar)\", \"alg\": \"R U2 R' U' R U' R'\"}, {\"name\": \"AS2 (Columns)\", \"alg\": \"R U2 R' U' F' R U R' U' R' F R2 U' R'\"}, {\"name\": \"AS3 (Backslash)\", \"alg\": \"R2 D R' U R D' R' U R' U' R U' R'\"}, {\"name\": \"AS4 (X-Checker)\", \"alg\": \"R U' R' U2 R U' R' U2 R' D' R U R' D R\"}, {\"name\": \"AS5 (Forward Slash)\", \"alg\": \"L' U R U' L U R'\"}, {\"name\": \"AS6 (Left Bar)\", \"alg\": \"F' r U R' U' r' F R U' R U2 R' U' R U' R'\"}]}]}, \"zbll_starter\": [{\"group\": \"H-ZBLL (5)\", \"algorithms\": [{\"name\": \"H-ZBLL 1 (2-Gen Double Sune)\", \"alg\": \"R U R' U R U' R' U R U2 R'\"}, {\"name\": \"H-ZBLL 2 (2-Gen Anti-Double Sune)\", \"alg\": \"R U2 R' U' R U R' U' R U' R'\"}, {\"name\": \"H-ZBLL 3 (2-Gen Back Double Sune)\", \"alg\": \"R' U' R U' R' U R U' R' U2 R\"}, {\"name\": \"H-ZBLL 4 (Triple Sexy F-Trigger)\", \"alg\": \"F R U R' U' R U R' U' R U R' U' F'\"}, {\"name\": \"H-ZBLL 5 (RUL Sune-Niklas)\", \"alg\": \"R U R' U R U L' U R' U' L\"}]}, {\"group\": \"T-ZBLL (5)\", \"algorithms\": [{\"name\": \"T-ZBLL 1 (2-Gen Sune-AntiSune)\", \"alg\": \"R U2 R' U' R U' R2 U2 R U R' U R\"}, {\"name\": \"T-ZBLL 2 (2-Gen Back Sune-AntiSune)\", \"alg\": \"R' U2 R U R' U R2 U2 R' U' R U' R'\"}, {\"name\": \"T-ZBLL 3 (Fat Sledge / Chameleon)\", \"alg\": \"r U R' U' r' F R F'\"}, {\"name\": \"T-ZBLL 4 (RUD Wide-r Commutator)\", \"alg\": \"R' U R2 D r' U2 r D' R2 U' R\"}, {\"name\": \"T-ZBLL 5 (RUL Niklas T)\", \"alg\": \"R' U R U2 R' L' U R U' L\"}]}, {\"group\": \"U-ZBLL (5)\", \"algorithms\": [{\"name\": \"U-ZBLL 1 (2-Gen Back-Sune Combo)\", \"alg\": \"R' U' R U' R' U2 R2 U R' U R U2 R'\"}, {\"name\": \"U-ZBLL 2 (2-Gen Front-Sune Combo)\", \"alg\": \"R U R' U R U2 R2 U' R U' R' U2 R\"}, {\"name\": \"U-ZBLL 3 (RUD Headlights Front)\", \"alg\": \"R2 D R' U2 R D' R' U2 R'\"}, {\"name\": \"U-ZBLL 4 (RUD Headlights Back)\", \"alg\": \"R2 D' R U2 R' D R U2 R\"}, {\"name\": \"U-ZBLL 5 (RUF Antisune-F)\", \"alg\": \"R' U2 R F U' R' U' R U F'\"}]}, {\"group\": \"L-ZBLL (5)\", \"algorithms\": [{\"name\": \"L-ZBLL 1 (2-Gen Triple Sune)\", \"alg\": \"R U R' U R U' R' U R U' R' U R U2 R'\"}, {\"name\": \"L-ZBLL 2 (2-Gen Double-U L-Combo)\", \"alg\": \"R U2 R' U' R U' R' U2 R U R' U R U2 R'\"}, {\"name\": \"L-ZBLL 3 (Inverse Fat Sledge)\", \"alg\": \"F' r U R' U' r' F R\"}, {\"name\": \"L-ZBLL 4 (RUD Bowtie Front)\", \"alg\": \"R U2 R D R' U2 R D' R2\"}, {\"name\": \"L-ZBLL 5 (RUD Bowtie Back)\", \"alg\": \"R' U2 R' D' R U2 R' D R2\"}]}]}}")
 
-_EMBEDDED_HELP = json.loads("{\"controls\": \"3D MAIN CUBE DRAG CONTROLS (1 Axis at a Time, Smooth Snap on Release)\\n--------------------------------------------------------------------\\nDrag directly on the Main 3D Cube with the LEFT mouse button:\\n  \\u2022 Drag LEFT / RIGHT anywhere   ->  Spin horizontally around the vertical Y axis\\n  \\u2022 Drag UP / DOWN on LEFT half  ->  Tilt forward / backward around the X axis\\n  \\u2022 Drag UP / DOWN on RIGHT half ->  Roll clockwise / counter-clockwise around Z\\n\\nWhen you release the mouse button, the cube smoothly snaps to the nearest exact\\n90\\u00b0 face-aligned orientation.\\n\\nTHREE DEDICATED WORKING MODES (Mode menu or Ctrl+1 / Ctrl+2 / Ctrl+3)\\n---------------------------------------------------------------------\\n  1. Translation Mode (Ctrl+1)\\n     Full 3-column workspace with the 3D Main Cube, optional Original Position\\n     inset cube, live Face Mapping, Original Algorithm editor (with built-in\\n     Generate Random Scramble), and all 5 Translated Algorithm outputs.\\n     Use Cube View..., Reset View, FRONT / TOP Labels, Center Letters, and\\n     Show Original Position Cube directly inside the Puzzle & View card.\\n\\n  2. Playback Mode (Ctrl+2)\\n     Hides the Translated Algorithms column so the 3D Cube and Playback Studio\\n     have maximum room. Includes a clickable Move Timeline, Timeline Scrubber\\n     slider, stepped TPS slider + 1-click TPS presets (0.5\\u201316 TPS), Real Pace\\n     elapsed solve clock, multi-solve csTimer dropdown, Setup Case, and Loop.\\n\\n  3. Timer / Stopwatch Mode (Ctrl+3)\\n     Dedicated WCA-style speedcubing stage:\\n     \\u2022 Extra-large auto-scaling Timer Digits fill the main left viewport with\\n       a large Current Scramble banner above and OK / +2 / DNF / Delete Last\\n       controls right underneath.\\n     \\u2022 Side-by-side 2D Flattened 6-Face Net (+ with Back on the right) and\\n       Mini 3D Scrambled Cube docked along the bottom\\u2014both reflect any custom\\n       Cube Skin applied and can be individually shown or hidden.\\n     \\u2022 Hold Spacebar (~0.30s) until digits turn green, release to start, and\\n       press any key to stop. Supports optional 15s WCA Inspection (+2 / DNF),\\n       custom or file-loaded scrambles, live Best / Mean / Ao5 / Ao12 stats,\\n       and csTimer JSON / CSV session export.\\n\\nMENU BAR OVERVIEW\\n-----------------\\n  File       \\u2014 Preferences (Files, Performance, Custom Keybinds), Load Playback\\n               File, Save Cube Snapshot (PNG/JPEG/WebP/TIFF/BMP), Import / Export / Reset Algorithms\\n  Mode       \\u2014 Switch between Translation, Playback, and Timer / Stopwatch Modes,\\n               plus Toggle Full Screen\\n  Puzzle     \\u2014 Choose 2x2x2 through 7x7x7, Random Scramble, Inverse Setup, Reset\\n  UI Themes  \\u2014 15 editable themes loaded from data/themes.json, Reset to Default,\\n               and Reload Themes for live editing without restarting\\n  Cube Skin  \\u2014 Apply any supported image, animated GIF/WebP, or video to any cube face\\n  Help       \\u2014 All Help (6 tabs loaded from data/help/*.txt) and About\\n\\nDRAG-AND-DROP SUPPORT\\n---------------------\\n  \\u2022 Drop a csTimer .json or algorithm file (.txt / .csv / .md) -> loads into Playback\\n  \\u2022 Drop an image, GIF, or video onto the window -> applies it as a Cube Skin\\n  \\u2022 Drop a folder containing face media files -> loads the entire Cube Skin\\n\\nABOUT THIS BUILD\\n----------------\\n  Version 9.1b \\u2014 revised by Claude Sonnet 5.5 (Anthropic). Target: PySide6 6.12.1.\\n  \\u2022 Cube Skins accept all Qt-supported image formats (detected at startup), honour photo EXIF\\n    orientation and render SVG sharply.\\n  \\u2022 Snapshots can be saved as PNG, JPEG, WebP, TIFF or BMP.\\n  \\u2022 Safer saving (atomic writes + corrupt-settings recovery), exe-friendly data folder and\\n    performance tuning.\", \"translation\": \"ORIGINAL POSITION vs TRANSLATED POSITION\\n\\u2022 Original Position (shown in the top-right corner inset cube) defines the starting orientation for your Original Algorithm. Changing it updates the inset cube and recalculates translations\\u2014it does not rotate the Main Cube.\\n\\u2022 Rotating the Main Cube selects the Translated Position (for example, turning the cube upside down or rotating to any of the 24 orientations). As Current View updates during rotation, Translated Position and Translated Algorithms update live.\\n\\u2022 Dedicated Translated Algorithms Column (in Translation Mode):\\n  - Translated Position (Current View):\\n    1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.\\n    2. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.\\n    3. True Undo / Inverse (Translated Position): Reverses order AND inverts every turn in the Main Cube's view.\\n  - Original Position:\\n    4. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.\\n    5. True Undo / Inverse (Original Position): Reverses order AND inverts every turn in Original Position.\\n\\u2022 Click the \\u25b6 button next to any Translated Algorithm to switch Play Source and play it immediately.\", \"notation\": \"2x2x2 TO 7x7x7 MOVE NOTATION\\n\\u2022 Face Turns: R, L, U, D, F, B (clockwise 90\\u00b0 looking directly at that face).\\n\\u2022 Modifiers: ' = counter-clockwise 90\\u00b0 | 2 = 180\\u00b0 double turn.\\n\\u2022 Wide Turns (2 outer layers): Rw, Lw, Uw, Dw, Fw, Bw (or lowercase r, l, u, d, f, b).\\n\\u2022 Big Cube Layered Turns (4x4\\u20137x7):\\n  - Numbered inner slice: 2R, 3R (turns ONLY the 2nd or 3rd slice from the R face).\\n  - Numbered wide turns: 2Rw, 3Rw (turns the outer 2 or 3 layers together).\\n\\u2022 Middle Slices (3x3, 5x5, 7x7): M (follows L), E (follows D), S (follows F).\\n\\u2022 Whole-Cube Rotations: x (follows R), y (follows U), z (follows F).\", \"library_playback\": \"LIBRARY & 5-FIELD SEARCH\\n\\u2022 Built-in Basics, OLL (with 2-Look OLL listed first), PLL (5 sets), Roux (2-Look CMLL, LSE Essentials, and 5 Full CMLL sets), and ZZ (OCLL + EPLL, ZBLL Starter, and 5 Full COLL sets) are locked references. Click 'Save Copy to Custom' to save variations.\\n\\u2022 Click the Original Algorithm selector (or press Ctrl+K) to open the Popup Algorithm Browser with 5 simultaneous filters (Case/Name, Category, Cuber Set, Moves, and Algorithm) plus \\u2605 Favorites.\\n\\u2022 Generate Random Scramble lives right inside the Original Algorithm card (and inside Playback & Timer Modes), producing clean WCA-style non-redundant scrambles for 2x2x2\\u20137x7x7.\\n\\nPLAYBACK SPEED (TPS), TIMELINE & FILES\\n\\u2022 Playback speed is measured directly in Turns Per Second (0.25 TPS to 20.0 TPS, default 3.0 TPS).\\n\\u2022 Playback Mode adds a scrubbable timeline slider, clickable move tokens, 1-click TPS presets, and multi-solve csTimer switching.\\n\\u2022 Real Pace plays timestamped csTimer Bluetooth solves at their actual recorded pace.\\n\\u2022 Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so pressing Play visibly solves the case.\\n\\u2022 File -> Load Playback File (or Drag-and-Drop) supports csTimer JSON exports plus JSON/TXT/CSV/MD move files.\\n\\u2022 File -> Save Cube Snapshot (PNG)... exports a timestamped screenshot of the current 3D cube view.\\n\\nTIMER / STOPWATCH MODE\\n\\u2022 Hold the Timer key (Space by default) until the display turns green, then release to start; press any key to stop.\\n\\u2022 Optional 15-second WCA Inspection tracks +2 / DNF automatically; use Load / Paste Own Scramble or Random Scramble and export your session to csTimer JSON or CSV.\\n\\nEXTERNAL DATA FILES (v9.1b)\\n--------------------------\\n  \\u2022 Built-in algorithms live as 6 method JSON files under data/algorithms/.\\n  \\u2022 Your personal Custom & user Basics stay separate in rubiks_algorithms.json\\n    (stored in your Preferences folder so updates never overwrite them).\\n  \\u2022 UI Themes live in data/themes.json \\u2014 edit names or hex colors anytime and\\n    click UI Themes -> Reload Themes to apply them immediately.\\n  \\u2022 All 6 Help pages live as plain text files under data/help/.\\n  \\u2022 In a packaged .exe the optional data/ folder is looked up beside the .exe.\\n  \\u2022 Settings and algorithm files are saved atomically. If your settings file ever fails to parse,\\n    it is copied to <settings file>.corrupt-<timestamp> before defaults are loaded.\", \"cube_skins\": \"CUBE SKIN MENU (All Qt-Supported Images, Animated GIFs & Looping Videos)\\n\\u2022 Cube Skin -> Select Cube Skin... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.\\n\\u2022 Supported media types:\\n  - Static images: every format your Qt installation can decode (1024\\u00d71024 skin resolution).\\n    Always available: .jpg, .jpeg, .png, .bmp. The plugins that ship with the PySide6 wheels add\\n    .tif/.tiff, .ico, .cur, .icns, .svg/.svgz, .tga, .wbmp, .ppm/.pgm/.pbm/.pnm, .xbm and .xpm.\\n    Formats such as .avif, .heic/.heif, .jp2, .jxl, .dds and .exr appear automatically when the\\n    matching Qt image plugin (for example KImageFormats) is installed.\\n  - Animated images: .gif, .webp (full animation with true per-frame timing & disposal), plus any\\n    other animated format that a Qt plugin reports (for example animated PNG/AVIF).\\n  - Videos (muted, looping): .mp4, .webm, .mov, .mkv, .avi, .m4v\\n\\u2022 Photos are auto-rotated using their EXIF orientation. SVG skins are rasterised sharply at skin\\n  resolution. Multi-page TIFFs use their first page. Very large images are allowed.\\n\\u2022 Any file can also be chosen with the 'All Files' filter: if Qt recognises its contents it loads\\n  even when the file extension is unusual.\\n\\u2022 Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png), or drag-and-drop media files / skin folders directly onto the Skins dialog or Main Window.\\n\\u2022 Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.\\n\\u2022 Picture Cube spans one image/video across the NxN face; Repeat Sticker repeats it on every sticker.\\n\\u2022 Use Cube Skin -> Pause / Resume Animated Skins (or the dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.\\n\\nGPU RENDERING ACCELERATION (Preferences -> Animation & Performance)\\n\\u2022 Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) for smooth 60 FPS animated skins on up to 7\\u00d77\\u00d77 scrambled cubes, with automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.\\n\\nTIMER MODE 2D NET & SKINS\\n-------------------------\\n  \\u2022 The flattened 6-face 2D net in Timer Mode reflects any active Cube Skin\\n    (static images, animated GIFs/WebP, videos, Picture Cube tile rotation,\\n    and gapped/gapless borders) alongside the Mini 3D Scrambled Cube.\\n  \\u2022 Use Cube Skin -> Clear All Skins anytime to return to standard WCA colors.\\n\\nPACKAGING NOTE (.exe builds)\\n----------------------------\\n  \\u2022 Formats are detected from the Qt image plugins present at startup. If you package the app\\n    with PyInstaller, keep PySide6's 'imageformats' plugin folder (the default hook does) -\\n    formats missing from the detected list below are simply unavailable in that build.\", \"shortcuts\": \"KEYBOARD SHORTCUTS (Customizable in File -> Preferences -> Keybinds)\\n--------------------------------------------------------------------\\nAll shortcuts below reflect your currently configured keybinds. You can click\\nany action inside File -> Preferences -> Keybinds to assign your own keys or\\nreset individual / all bindings to defaults.\\n\\n{keybind_table}\\n\\nFIXED / CONTEXTUAL KEYS\\n-----------------------\\n  Escape                  Cancel active Timer hold/inspection, or exit Full Screen\\n  Any Key (Timer running) Immediately stops the running Timer and records solve\\n  Ctrl+Shift+Z            Alternate Redo Cube Action shortcut\\n  Enter / Double-click    Load highlighted item in Algorithm Browser or csTimer\\n\\nCLICKABLE MOVE TIMELINE\\n-----------------------\\n  \\u2022 Click any move token in the Playback strip (Translation or Playback Mode)\\n    to jump the 3D cube straight to that step.\\n  \\u2022 Drag the Timeline Scrubber in Playback Mode to scrub smoothly through solves.\"}")
+_EMBEDDED_HELP = {
+    "controls": (
+        "3D MAIN CUBE DRAG CONTROLS (1 Axis at a Time, Smooth Snap on Release)\n"
+        "--------------------------------------------------------------------\n"
+        "Drag directly on the Main 3D Cube with the LEFT mouse button:\n"
+        "  • Drag LEFT / RIGHT anywhere   ->  Spin horizontally around the vertical Y axis\n"
+        "  • Drag UP / DOWN on LEFT half  ->  Tilt forward / backward around the X axis\n"
+        "  • Drag UP / DOWN on RIGHT half ->  Roll clockwise / counter-clockwise around Z\n\n"
+        "When you release the mouse button, the cube smoothly snaps to the nearest exact\n"
+        "90° face-aligned orientation.\n\n"
+        "THREE DEDICATED WORKING MODES (Mode menu or Ctrl+1 / Ctrl+2 / Ctrl+3)\n"
+        "---------------------------------------------------------------------\n"
+        "  1. Translation Mode (Ctrl+1)\n"
+        "     Full 3-column workspace with the 3D Main Cube, optional Original Position\n"
+        "     inset cube, live Face Mapping, Original Algorithm editor (with built-in\n"
+        "     Generate Random Scramble), and all 5 Translated Algorithm outputs.\n"
+        "     Use Cube View..., Reset View, FRONT / TOP Labels, Center Letters, and\n"
+        "     Show Original Position Cube directly inside the Puzzle & View card.\n\n"
+        "  2. Playback Mode (Ctrl+2)\n"
+        "     Hides the Translated Algorithms column so the 3D Cube and Playback Studio\n"
+        "     have maximum room. Includes a clickable Move Timeline, Timeline Scrubber\n"
+        "     slider, stepped TPS slider + 1-click TPS presets (0.5–16 TPS), Real Pace\n"
+        "     elapsed solve clock, multi-solve csTimer dropdown, Setup Case, and Loop.\n\n"
+        "  3. Timer / Stopwatch Mode (Ctrl+3)\n"
+        "     Dedicated WCA-style speedcubing stage:\n"
+        "     • Extra-large auto-scaling Timer Digits fill the main left viewport with\n"
+        "       a large Current Scramble banner above and OK / +2 / DNF / Delete Last\n"
+        "       controls right underneath.\n"
+        "     • Side-by-side 2D Flattened 6-Face Net (+ with Back on the right) and\n"
+        "       Mini 3D Scrambled Cube docked along the bottom—both reflect any custom\n"
+        "       Cube Skin applied and can be individually shown or hidden.\n"
+        "     • Hold Spacebar (~0.30s) until digits turn green, release to start, and\n"
+        "       press any key to stop. Supports optional 15s WCA Inspection (+2 / DNF),\n"
+        "       custom or file-loaded scrambles, live Best / Mean / Ao5 / Ao12 stats,\n"
+        "       and csTimer JSON / CSV session export.\n\n"
+        "MENU BAR OVERVIEW\n"
+        "-----------------\n"
+        "  File       — Preferences (Files, Performance, Custom Keybinds), Load Playback\n"
+        "               File, Save Cube Snapshot (PNG/JPEG/WebP/TIFF/BMP), Import / Export / Reset Algorithms\n"
+        "  Mode       — Switch between Translation, Playback, and Timer / Stopwatch Modes,\n"
+        "               plus Toggle Full Screen\n"
+        "  Puzzle     — Choose 2x2x2 through 7x7x7, Random Scramble, Inverse Setup, Reset\n"
+        "  UI Themes  — 15 editable themes loaded from data/themes.json, Reset to Default,\n"
+        "               and Reload Themes for live editing without restarting\n"
+        "  Cube Skin  — Apply any supported image, animated GIF/WebP, or video to any cube face\n"
+        "  Help       — All Help plus direct entries for all 7 Help & Patch Notes pages, and About\n\n"
+        "DRAG-AND-DROP SUPPORT\n"
+        "---------------------\n"
+        "  • Drop a csTimer .json or algorithm file (.txt / .csv / .md) -> loads into Playback\n"
+        "  • Drop an image, GIF, or video onto the window -> applies it as a Cube Skin (25 MB warn / 50 MB max)\n"
+        "  • Drop a folder containing face media files -> loads the entire Cube Skin\n\n"
+        "ABOUT THIS BUILD\n"
+        "----------------\n"
+        "  Version 9.4 — Target: PySide6 6.12.1 (compatible with PySide6 6.x).\n"
+        "  • Animated/video Cube Skins default to 256 px at 24 FPS, always launch with standard\n"
+        "    WCA colors, enforce a 25 MB warning / 50 MB hard limit, and prompt to save unsaved\n"
+        "    skin changes on exit.\n"
+        "  • See Help -> Patch Notes for the full changelog."
+    ),
+    "translation": (
+        "ORIGINAL POSITION vs TRANSLATED POSITION\n"
+        "• Original Position (shown in the top-right corner inset cube) defines the starting orientation for your Original Algorithm. Changing it updates the inset cube and recalculates translations—it does not rotate the Main Cube.\n"
+        "• Rotating the Main Cube selects the Translated Position (for example, turning the cube upside down or rotating to any of the 24 orientations). As Current View updates during rotation, Translated Position and Translated Algorithms update live.\n"
+        "• Dedicated Translated Algorithms Column (in Translation Mode):\n"
+        "  - Translated Position (Current View):\n"
+        "    1. Re-oriented (Translated Position): Exact same physical turns from the Main Cube's current Front & Top.\n"
+        "    2. Swapped L/R (Translated Position): Mirrors Left and Right sides in the Main Cube's view.\n"
+        "    3. True Undo / Inverse (Translated Position): Reverses order AND inverts every turn in the Main Cube's view.\n"
+        "  - Original Position:\n"
+        "    4. Swapped L/R (Original Position): Mirrors Left and Right sides in Original Position.\n"
+        "    5. True Undo / Inverse (Original Position): Reverses order AND inverts every turn in Original Position.\n"
+        "• Click the ▶ button next to any Translated Algorithm to switch Play Source and play it immediately."
+    ),
+    "notation": (
+        "2x2x2 TO 7x7x7 MOVE NOTATION\n"
+        "• Face Turns: R, L, U, D, F, B (clockwise 90° looking directly at that face).\n"
+        "• Modifiers: ' = counter-clockwise 90° | 2 = 180° double turn.\n"
+        "• Wide Turns (2 outer layers): Rw, Lw, Uw, Dw, Fw, Bw (or lowercase r, l, u, d, f, b).\n"
+        "• Big Cube Layered Turns (4x4–7x7):\n"
+        "  - Numbered inner slice: 2R, 3R (turns ONLY the 2nd or 3rd slice from the R face).\n"
+        "  - Numbered wide turns: 2Rw, 3Rw (turns the outer 2 or 3 layers together).\n"
+        "• Middle Slices (3x3, 5x5, 7x7): M (follows L), E (follows D), S (follows F).\n"
+        "• Whole-Cube Rotations: x (follows R), y (follows U), z (follows F)."
+    ),
+    "library_playback": (
+        "LIBRARY & 5-FIELD SEARCH\n"
+        "• Built-in Basics, OLL (with 2-Look OLL listed first), PLL (5 sets), Roux (2-Look CMLL, LSE Essentials, and 5 Full CMLL sets), and ZZ (OCLL + EPLL, ZBLL Starter, and 5 Full COLL sets) are locked references. Click 'Save Copy to Custom' to save variations.\n"
+        "• Click the Original Algorithm selector (or press Ctrl+K) to open the Popup Algorithm Browser with 5 simultaneous filters (Case/Name, Category, Cuber Set, Moves, and Algorithm) plus ★ Favorites.\n"
+        "• Generate Random Scramble lives right inside the Original Algorithm card (and inside Playback & Timer Modes), producing clean WCA-style non-redundant scrambles for 2x2x2–7x7x7.\n\n"
+        "PLAYBACK SPEED (TPS), TIMELINE & FILES\n"
+        "• Playback speed is measured directly in Turns Per Second (0.25 TPS to 20.0 TPS, default 3.0 TPS).\n"
+        "• Playback Mode adds a scrubbable timeline slider, clickable move tokens, 1-click TPS presets, and multi-solve csTimer switching.\n"
+        "• Real Pace plays timestamped csTimer Bluetooth solves at their actual recorded pace.\n"
+        "• Setup Case (Apply Inverse): Scrambles the cube to the inverse of the active algorithm so pressing Play visibly solves the case.\n"
+        "• File -> Load Playback File (or Drag-and-Drop) supports csTimer JSON exports plus JSON/TXT/CSV/MD move files.\n"
+        "• File -> Save Cube Snapshot... exports a timestamped screenshot of the current 3D cube view (PNG, JPEG, WebP, TIFF, or BMP).\n\n"
+        "TIMER / STOPWATCH MODE\n"
+        "• Hold the Timer key (Space by default) until the display turns green, then release to start; press any key to stop.\n"
+        "• Optional 15-second WCA Inspection tracks +2 / DNF automatically; use Load / Paste Own Scramble or Random Scramble and export your session to csTimer JSON or CSV.\n\n"
+        "EXTERNAL DATA FILES (v9.4)\n"
+        "--------------------------\n"
+        "  • Built-in algorithms live as 6 method JSON files under data/algorithms/.\n"
+        "  • Your personal Custom & user Basics stay separate in rubiks_algorithms.json\n"
+        "    (stored in your Preferences folder so updates never overwrite them).\n"
+        "  • UI Themes live in data/themes.json — edit names or hex colors anytime and\n"
+        "    click UI Themes -> Reload Themes to apply them immediately.\n"
+        "  • All 7 Help & Patch Notes pages live as plain text files under data/help/.\n"
+        "  • In a packaged .exe the optional data/ folder is looked up beside the .exe.\n"
+        "  • Settings and algorithm files are saved atomically. On first launch from versions\n"
+        "    earlier than v9.4, a targeted reset lowers animated skin defaults to 256 px / 24 FPS\n"
+        "    and clears persisted skin paths while keeping your timer solves, favorites, keybinds,\n"
+        "    UI theme, and algorithm folder intact."
+    ),
+    "cube_skins": (
+        "CUBE SKIN MENU (All Qt-Supported Images, Animated GIFs & Looping Videos)\n"
+        "• Cube Skin -> Select Cube Skin... lets you apply images, animated GIFs/WebPs, and looping video files to any face of the Main Cube.\n"
+        "• Supported media types:\n"
+        "  - Static images: every format your Qt installation can decode (1024×1024 skin resolution).\n"
+        "    Always available: .jpg, .jpeg, .png, .bmp. The plugins that ship with the PySide6 wheels add\n"
+        "    .tif/.tiff, .ico, .cur, .icns, .svg/.svgz, .tga, .wbmp, .ppm/.pgm/.pbm/.pnm, .xbm and .xpm.\n"
+        "    Formats such as .avif, .heic/.heif, .jp2, .jxl, .dds and .exr appear automatically when the\n"
+        "    matching Qt image plugin (for example KImageFormats) is installed.\n"
+        "  - Animated images: .gif, .webp (full animation with true per-frame timing & disposal), plus any\n"
+        "    other animated format that a Qt plugin reports (for example animated PNG/AVIF).\n"
+        "  - Videos (muted, looping): .mp4, .webm, .mov, .mkv, .avi, .m4v\n"
+        "• Photos are auto-rotated using their EXIF orientation. SVG skins are rasterised sharply at skin\n"
+        "  resolution. Multi-page TIFFs use their first page.\n"
+        "• Any file can also be chosen with the 'All Files' filter: if Qt recognises its contents it loads\n"
+        "  even when the file extension is unusual.\n"
+        "• Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png), or drag-and-drop media files / skin folders directly onto the Skins dialog or Main Window.\n"
+        "• Save Custom Cube Skin exports applied faces as White, Yellow, Green, Blue, Orange, Red plus skin_config.json.\n"
+        "• Picture Cube spans one image/video across the NxN face; Repeat Sticker repeats it on every sticker.\n"
+        "• Use Cube Skin -> Pause / Resume Animated Skins (or the dialog toggle) to pause live media at any time; media automatically pauses while the window is minimized.\n\n"
+        "CLEAN STARTUP, EXIT SAVE PROMPT & FILE-SIZE SAFETY GUARD (v9.4)\n"
+        "---------------------------------------------------------------\n"
+        "• Standard Startup Colors: The app always launches with standard WCA Rubik's Cube colors.\n"
+        "  Custom skins are not auto-reloaded on startup—reload any saved skin anytime via\n"
+        "  Cube Skin -> Load Skin Folder... (or by dropping a skin folder onto the window).\n"
+        "• Exit Save Prompt: If you change any cube face media or skin settings during a session,\n"
+        "  closing the app prompts you to save your changes as a new custom cube skin before exiting.\n"
+        "• Two-Tier File-Size Guard (applies to ALL skin files — images, GIF/WebP, and videos):\n"
+        "  - Over 25 MB (up to 50 MB): Displays a performance/RAM warning and asks for confirmation.\n"
+        "  - Over 50 MB: Hard-blocked before decoding to prevent system memory exhaustion or freezes.\n"
+        "  (Tip: A 10-second 768×768 H.264 MP4 clip is typically only 2–10 MB.)\n\n"
+        "ANIMATED SKIN DEFAULTS & GPU RENDERING (Preferences -> Animation & Performance)\n"
+        "-----------------------------------------------------------------------------\n"
+        "• Animated / video skins default to the lowest-overhead settings: 256 px at 24 FPS.\n"
+        "  You can raise resolution (256 / 512 / 768 px) or FPS cap (24 / 30 / 60 FPS) anytime in Preferences.\n"
+        "• Auto (Best Available) uses OpenGL GPU texture mapping (QOpenGLWidget + PyOpenGL) with\n"
+        "  automatic fallback to Qt QPainter (CPU) if PyOpenGL is not installed.\n\n"
+        "TIMER MODE 2D NET & SKINS\n"
+        "-------------------------\n"
+        "  • The flattened 6-face 2D net in Timer Mode reflects any active Cube Skin\n"
+        "    (static images, animated GIFs/WebP, videos, Picture Cube tile rotation,\n"
+        "    and gapped/gapless borders) alongside the Mini 3D Scrambled Cube.\n"
+        "  • Use Cube Skin -> Clear All Skins anytime to return to standard WCA colors.\n\n"
+        "PACKAGING NOTE (.exe builds)\n"
+        "----------------------------\n"
+        "  • Formats are detected from the Qt image plugins present at startup. If you package the app\n"
+        "    with PyInstaller, keep PySide6's 'imageformats' plugin folder (the default hook does) -\n"
+        "    formats missing from the detected list below are simply unavailable in that build."
+    ),
+    "shortcuts": (
+        "KEYBOARD SHORTCUTS (Customizable in File -> Preferences -> Keybinds)\n"
+        "--------------------------------------------------------------------\n"
+        "All shortcuts below reflect your currently configured keybinds. You can click\n"
+        "any action inside File -> Preferences -> Keybinds to assign your own keys or\n"
+        "reset individual / all bindings to defaults.\n\n"
+        "{keybind_table}\n\n"
+        "FIXED / CONTEXTUAL KEYS\n"
+        "-----------------------\n"
+        "  Escape                  Cancel active Timer hold/inspection, or exit Full Screen\n"
+        "  Any Key (Timer running) Immediately stops the running Timer and records solve\n"
+        "  Ctrl+Shift+Z            Alternate Redo Cube Action shortcut\n"
+        "  Enter / Double-click    Load highlighted item in Algorithm Browser or csTimer\n\n"
+        "CLICKABLE MOVE TIMELINE\n"
+        "-----------------------\n"
+        "  • Click any move token in the Playback strip (Translation or Playback Mode)\n"
+        "    to jump the 3D cube straight to that step.\n"
+        "  • Drag the Timeline Scrubber in Playback Mode to scrub smoothly through solves."
+    ),
+    "patch_notes": (
+        "PATCH NOTES — VERSION HISTORY\n"
+        "=============================\n\n"
+        "Version 9.4\n"
+        "-----------\n"
+        "  • Lowest-Overhead Animated Skin Defaults: Changed default animated/video Cube Skin\n"
+        "    preferences from 512 px / 30 FPS down to 256 px / 24 FPS for smoother playback and\n"
+        "    much lower CPU/RAM usage across multi-face animated cubes.\n"
+        "  • First-Launch Targeted Settings Reset: Upgrading from any version earlier than 9.4\n"
+        "    automatically resets animated skin resolution/FPS to 256 px / 24 FPS and clears\n"
+        "    previously persisted skin paths, while preserving your Timer solves, Favorites,\n"
+        "    Custom Keybinds, UI Theme, and Algorithm Library folder.\n"
+        "  • Clean Default Cube on Startup: The app now always opens with standard WCA Rubik's\n"
+        "    Cube colors instead of auto-reloading previous face media. Reload any saved skin\n"
+        "    folder anytime via Cube Skin -> Load Skin Folder...\n"
+        "  • Save Cube Skin Prompt on Exit: Changing any cube face media or skin option marks\n"
+        "    the skin as modified; exiting now prompts to Save as New Skin, Exit Without Saving,\n"
+        "    or Cancel so custom skin setups aren't accidentally lost.\n"
+        "  • Two-Tier Skin File-Size Guard (All Skin Files): Added pre-load size checks across\n"
+        "    File Select, Drag-and-Drop, and Load Skin Folder — files over 25 MB show a warning\n"
+        "    confirmation dialog and files over 50 MB are hard-blocked before decoding.\n"
+        "  • Restored Main Help Menu & Added Patch Notes: Brought all individual help pages back\n"
+        "    into the top-level Help menu alongside All Help and About..., and added this\n"
+        "    dedicated Patch Notes tab (with optional data/help/patch_notes.txt override).\n\n"
+        "Version 9.1b\n"
+        "------------\n"
+        "  • Universal Qt Image Format Support: Auto-detects all installed Qt image plugins at\n"
+        "    startup (TIFF, ICO, SVG/SVGZ, TGA, PNM, AVIF/HEIF/JXL when plugins are present).\n"
+        "  • EXIF Photo Orientation & Sharp SVG Rendering: Auto-rotates photos by EXIF metadata\n"
+        "    and rasterises vector SVGs cleanly at skin resolution.\n"
+        "  • Multi-Format Cube Snapshots: Save cube screenshots as PNG, JPEG, WebP, TIFF, or BMP.\n"
+        "  • Atomic File Writes & Corrupt Settings Recovery: Writes settings and libraries via\n"
+        "    temp-file replacement and backs up unreadable settings files before resetting.\n"
+        "  • Performance & Packaging Polish: Disabled PyOpenGL per-call error checking by default,\n"
+        "    throttled GIF/WebP frames to the configured skin FPS, cached fonts/colors, and added\n"
+        "    frozen .exe data/ folder detection.\n\n"
+        "Version 9.0 / 9.1\n"
+        "-----------------\n"
+        "  • Single-file PySide6 + OpenGL GPU desktop edition with 3 dedicated working modes\n"
+        "    (Translation, Playback, and WCA Timer / Stopwatch with 2D Net + Mini 3D Cube),\n"
+        "    629+ built-in algorithms across Basics, CFOP (OLL/PLL), Roux, and ZZ, 15 live-editable\n"
+        "    UI themes, stepped TPS playback (0.25–20.0 TPS), and customizable keybinds."
+    ),
+}
 
 
 # ==============================================================================
@@ -167,8 +392,8 @@ _EMBEDDED_HELP = json.loads("{\"controls\": \"3D MAIN CUBE DRAG CONTROLS (1 Axis
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "9.1b"
-APP_REVISION_CREDIT = "Revised for v9.1b by: Claude Sonnet 5.5 (Anthropic)"
+APP_VERSION = "9.4"
+APP_REVISION_CREDIT = "Version 9.4 — Safer Cube Skins, Clean Startup, Help Menu & Patch Notes"
 
 if getattr(sys, "frozen", False):
     # PyInstaller & friends: __file__ points into a temp/_internal folder, so look beside the .exe instead.
@@ -253,6 +478,42 @@ ZOOM_MULT = 1.20
 DEFAULT_ALG_FONT = 15
 MIN_ALG_FONT = 9
 MAX_ALG_FONT = 21
+
+# --- Animated skin defaults & two-tier file-size guard (all skin media) -------------------
+DEFAULT_ANIM_SKIN_RES = 256
+DEFAULT_ANIM_SKIN_FPS = 24
+SKIN_WARN_MB = 25
+SKIN_MAX_MB = 50
+SKIN_WARN_BYTES = SKIN_WARN_MB * 1024 * 1024
+SKIN_MAX_BYTES = SKIN_MAX_MB * 1024 * 1024
+
+
+def inspect_skin_file_size(path):
+    """Inspect a skin file against the two-tier size guard (25 MB warn / 50 MB hard block).
+    Returns (status, size_mb, message) where status is 'ok', 'warn', 'block', or 'missing'.
+    """
+    if not path or not os.path.exists(path):
+        return "missing", 0.0, "File not found."
+    try:
+        size_bytes = os.path.getsize(path)
+    except OSError as exc:
+        return "missing", 0.0, f"Could not read file size: {exc}"
+    size_mb = size_bytes / (1024.0 * 1024.0)
+    fname = os.path.basename(path)
+    if size_bytes > SKIN_MAX_BYTES:
+        return (
+            "block",
+            size_mb,
+            f"'{fname}' is {size_mb:.1f} MB, which exceeds the {SKIN_MAX_MB} MB maximum cube skin file size limit.",
+        )
+    if size_bytes > SKIN_WARN_BYTES:
+        return (
+            "warn",
+            size_mb,
+            f"'{fname}' is {size_mb:.1f} MB (exceeds the recommended {SKIN_WARN_MB} MB threshold).",
+        )
+    return "ok", size_mb, ""
+
 
 # --- Skin media formats -------------------------------------------------------------------
 # These are the guaranteed baseline. refresh_supported_media_formats() (called from main() once the
@@ -406,7 +667,7 @@ OUTPUT_GROUPS = [
 OUTPUT_META = [item for _, items in OUTPUT_GROUPS for item in items]
 
 # ==============================================================================
-# External JSON / Text Data Loaders (Themes, 6 Method Alg Files, 6 Help Files)
+# External JSON / Text Data Loaders (Themes, 6 Method Alg Files, 7 Help Files)
 # ==============================================================================
 
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
@@ -437,7 +698,7 @@ def _sanitize_theme_dict(raw_entry):
 
 
 def reload_themes(path=THEMES_FILE):
-    """Load/reload UI themes from external data/themes.json if present, else embedded v9.1b themes.
+    """Load/reload UI themes from external data/themes.json if present, else embedded v9.4 themes.
     Updates BUILTIN_SCHEMES in-place and returns (theme_count, error_message_or_None).
     """
     err = None
@@ -561,7 +822,7 @@ ZZ_ZBLL_STARTER = _dicts_to_groups(_raw_zz.get("zbll_starter", [])) if isinstanc
 
 
 def load_help_text(name, fallback="Help file not found."):
-    """Read a help text file live from data/help/<name>.txt if present, else use embedded v9.1b help."""
+    """Read a help text file live from data/help/<name>.txt if present, else use embedded v9.4 help."""
     path = os.path.join(HELP_DATA_DIR, f"{name}.txt")
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -579,6 +840,17 @@ HELP_OUTPUTS = HELP_TRANSLATION
 HELP_NOTATION = load_help_text("notation", "Notation help file missing (data/help/notation.txt).")
 HELP_LIBRARY_PLAYBACK = load_help_text("library_playback", "Library & Playback help file missing (data/help/library_playback.txt).")
 HELP_SKINS = load_help_text("cube_skins", "Cube Skins help file missing (data/help/cube_skins.txt).")
+HELP_PATCH_NOTES = load_help_text("patch_notes", "Patch Notes help file missing (data/help/patch_notes.txt).")
+
+HELP_TABS_META = [
+    ("controls", "Cube Control and View"),
+    ("notation", "Move Notation (2x2–7x7)"),
+    ("translation", "Translation Explanation"),
+    ("library_playback", "Custom Algorithms and Playback"),
+    ("cube_skins", "Cube Skin"),
+    ("shortcuts", "Keyboard Shortcuts"),
+    ("patch_notes", "Patch Notes"),
+]
 
 
 def get_skins_help_text():
@@ -1193,8 +1465,8 @@ def default_settings_dict():
         "view_yaw_deg": DEFAULT_VIEW_YAW,
         "anim_mode": "smooth",
         "render_backend": "auto",
-        "anim_skin_res": 512,
-        "anim_skin_fps": 30,
+        "anim_skin_res": DEFAULT_ANIM_SKIN_RES,
+        "anim_skin_fps": DEFAULT_ANIM_SKIN_FPS,
         "skins_paused": False,
         "mouse_sens": 1.0,
         "settings_version": APP_VERSION,
@@ -1265,9 +1537,9 @@ def load_settings_file(path=SETTINGS_FILE):
             if d.get("render_backend") not in ("auto", "opengl", "qpainter"):
                 d["render_backend"] = "auto"
             if d.get("anim_skin_res") not in (256, 512, 768):
-                d["anim_skin_res"] = 512
+                d["anim_skin_res"] = DEFAULT_ANIM_SKIN_RES
             if d.get("anim_skin_fps") not in (24, 30, 60):
-                d["anim_skin_fps"] = 30
+                d["anim_skin_fps"] = DEFAULT_ANIM_SKIN_FPS
             d["skins_paused"] = bool(d.get("skins_paused", False))
             d["show_ref_cube"] = bool(d.get("show_ref_cube", True))
             try:
@@ -1277,6 +1549,34 @@ def load_settings_file(path=SETTINGS_FILE):
             prev_ver = str(loaded.get("settings_version", ""))
             if (not prev_ver or _version_tuple(prev_ver) < (7, 2)) and fsize == 12:
                 fsize = DEFAULT_ALG_FONT
+            # v9.4 targeted first-launch migration: reset animated skin playback preferences
+            # to 256 px / 24 FPS and clear persisted skin paths while preserving user solves,
+            # favorites, keybinds, theme, and algorithm library preferences.
+            migrated_v94 = (not prev_ver) or (_version_tuple(prev_ver) < (9, 4))
+            if migrated_v94:
+                d["anim_skin_res"] = DEFAULT_ANIM_SKIN_RES
+                d["anim_skin_fps"] = DEFAULT_ANIM_SKIN_FPS
+                d["skins"] = default_settings_dict()["skins"]
+            else:
+                # Always start with clean WCA colors; never auto-load persisted face file paths.
+                sk = d.get("skins")
+                if not isinstance(sk, dict):
+                    d["skins"] = default_settings_dict()["skins"]
+                else:
+                    faces_in = sk.get("faces") if isinstance(sk.get("faces"), dict) else {}
+                    cleaned_faces = {}
+                    for fkey in SKIN_FACE_ORDER:
+                        fentry = faces_in.get(fkey) if isinstance(faces_in.get(fkey), dict) else {}
+                        cleaned_faces[fkey] = {
+                            "path": "",
+                            "mode": fentry.get("mode", "Picture Cube") if fentry.get("mode") in ("Picture Cube", "Repeat Sticker") else "Picture Cube",
+                            "gaps": fentry.get("gaps", "inherit") if fentry.get("gaps") in ("inherit", "gapped", "seamless") else "inherit",
+                        }
+                    d["skins"] = {
+                        "global_gaps": sk.get("global_gaps", "gapped") if sk.get("global_gaps") in ("gapped", "seamless") else "gapped",
+                        "crop_mode": sk.get("crop_mode", "crop") if sk.get("crop_mode") in ("crop", "stretch") else "crop",
+                        "faces": cleaned_faces,
+                    }
             d["settings_version"] = APP_VERSION
             d["alg_font_size"] = max(MIN_ALG_FONT, min(MAX_ALG_FONT, fsize))
             valid_modes = {m for m, _ in APP_MODES}
@@ -1328,6 +1628,8 @@ def load_settings_file(path=SETTINGS_FILE):
                     d[_key] = _val if _lo <= _val <= _hi else _dflt
                 except (TypeError, ValueError):
                     d[_key] = _dflt
+            if migrated_v94:
+                save_settings_file(d, path)
         except Exception:
             pass
     return d
@@ -1663,8 +1965,8 @@ class SkinManager(QObject):
         self.global_gaps = "gapped"
         self.crop_mode = "crop"
         self.static_res = 1024
-        self.anim_res = 512
-        self.anim_fps = 30
+        self.anim_res = DEFAULT_ANIM_SKIN_RES
+        self.anim_fps = DEFAULT_ANIM_SKIN_FPS
         self.user_paused = False
         self.window_paused = False
 
@@ -1692,7 +1994,22 @@ class SkinManager(QObject):
             return False
         return self.global_gaps == "seamless"
 
-    def set_anim_settings(self, anim_res=512, anim_fps=30):
+    def has_non_default_config(self):
+        if self.global_gaps != "gapped" or self.crop_mode != "crop":
+            return True
+        return any(
+            self.faces[f]["mode"] != "Picture Cube" or self.faces[f]["gaps"] != "inherit"
+            for f in SKIN_FACE_ORDER
+        )
+
+    def reset_config_to_defaults(self):
+        self.global_gaps = "gapped"
+        self.crop_mode = "crop"
+        for f in SKIN_FACE_ORDER:
+            self.faces[f]["mode"] = "Picture Cube"
+            self.faces[f]["gaps"] = "inherit"
+
+    def set_anim_settings(self, anim_res=DEFAULT_ANIM_SKIN_RES, anim_fps=DEFAULT_ANIM_SKIN_FPS):
         res_changed = (self.anim_res != anim_res)
         self.anim_res = anim_res
         self.anim_fps = max(1, int(anim_fps))
@@ -1794,9 +2111,14 @@ class SkinManager(QObject):
         info["pause_after_first_frame"] = False
 
     def load_face_file(self, fkey, path):
-        if not path or not os.path.exists(path):
+        status, _size_mb, size_msg = inspect_skin_file_size(path)
+        if status == "missing":
             self.clear_face(fkey)
-            return False, "File not found."
+            return False, size_msg or "File not found."
+        if status == "block":
+            # Hard-block oversized files before any Qt image/video decoder opens them,
+            # preserving whatever skin is currently applied to this face.
+            return False, size_msg
 
         ext = os.path.splitext(path)[1].lower()
         self._stop_face_media(fkey)
@@ -1959,37 +2281,76 @@ class SkinManager(QObject):
             if p:
                 self.load_face_file(fkey, p)
 
-    def load_from_folder(self, folder):
+    def scan_folder_files(self, folder):
+        """Return {fkey: filepath} for matched White/Yellow/Green/Blue/Orange/Red media files in folder."""
+        files_by_stem = {}
+        try:
+            entries = sorted(os.listdir(folder))
+        except OSError:
+            entries = []
+        for fn in entries:
+            stem, ext = os.path.splitext(fn)
+            if ext.lower() in SKIN_MEDIA_EXTS:
+                files_by_stem[stem.lower()] = os.path.join(folder, fn)
+
+        matched = {}
+        for fkey in SKIN_FACE_ORDER:
+            name_low = FACE_DEFS[fkey]["label"].lower()
+            if name_low in files_by_stem:
+                matched[fkey] = files_by_stem[name_low]
+        return matched
+
+    def load_from_folder_detailed(self, folder, skip_faces=None):
+        skip_set = set(skip_faces or ())
+        self.reset_config_to_defaults()
         cfg_path = os.path.join(folder, "skin_config.json")
         if os.path.exists(cfg_path):
             try:
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-                self.global_gaps = cfg.get("global_gaps", self.global_gaps)
-                self.crop_mode = cfg.get("crop_mode", self.crop_mode)
+                if cfg.get("global_gaps") in ("gapped", "seamless"):
+                    self.global_gaps = cfg["global_gaps"]
+                if cfg.get("crop_mode") in ("crop", "stretch"):
+                    self.crop_mode = cfg["crop_mode"]
                 for fkey, fdata in cfg.get("faces", {}).items():
-                    if fkey in self.faces:
-                        self.faces[fkey]["mode"] = fdata.get("mode", "Picture Cube")
-                        self.faces[fkey]["gaps"] = fdata.get("gaps", "inherit")
+                    if fkey in self.faces and isinstance(fdata, dict):
+                        if fdata.get("mode") in ("Picture Cube", "Repeat Sticker"):
+                            self.faces[fkey]["mode"] = fdata["mode"]
+                        if fdata.get("gaps") in ("inherit", "gapped", "seamless"):
+                            self.faces[fkey]["gaps"] = fdata["gaps"]
             except Exception:
                 pass
 
-        files = {}
-        for fn in os.listdir(folder):
-            stem, ext = os.path.splitext(fn)
-            if ext.lower() in SKIN_MEDIA_EXTS:
-                files[stem.lower()] = os.path.join(folder, fn)
-
-        loaded, missing = [], []
+        matched = self.scan_folder_files(folder)
+        loaded, missing, blocked, skipped = [], [], [], []
         for fkey in SKIN_FACE_ORDER:
-            name_low = FACE_DEFS[fkey]["label"].lower()
-            if name_low in files:
-                ok, _ = self.load_face_file(fkey, files[name_low])
-                (loaded if ok else missing).append(FACE_DEFS[fkey]["label"])
+            label = FACE_DEFS[fkey]["label"]
+            if fkey in skip_set:
+                self.clear_face(fkey)
+                skipped.append(label)
+                continue
+            if fkey in matched:
+                fpath = matched[fkey]
+                status, size_mb, _msg = inspect_skin_file_size(fpath)
+                if status == "block":
+                    self.clear_face(fkey)
+                    blocked.append((label, os.path.basename(fpath), size_mb))
+                    continue
+                ok, _ = self.load_face_file(fkey, fpath)
+                (loaded if ok else missing).append(label)
             else:
                 self.clear_face(fkey)
-                missing.append(FACE_DEFS[fkey]["label"])
-        return loaded, missing
+                missing.append(label)
+        return {
+            "loaded": loaded,
+            "missing": missing,
+            "blocked": blocked,
+            "skipped": skipped,
+        }
+
+    def load_from_folder(self, folder, skip_faces=None):
+        res = self.load_from_folder_detailed(folder, skip_faces=skip_faces)
+        return res["loaded"], res["missing"]
 
     def save_to_folder(self, folder):
         saved_faces = []
@@ -3551,6 +3912,7 @@ class SkinsDialog(QDialog):
         self.setWindowTitle("Select Cube Skin (Static Images, Animated GIFs & Videos)")
         self.setAcceptDrops(True)
         self.app = app
+        self._syncing_ui = False
         sm = app.skins
 
         layout = QVBoxLayout(self)
@@ -3601,6 +3963,8 @@ class SkinsDialog(QDialog):
             skin_format_summary_text(compact=True) + "\n"
             "Formats can be mixed freely across sides (e.g., White.mp4, Yellow.gif, Green.png). "
             "For Skin Folders, name files: White, Yellow, Green, Blue, Orange, Red.\n"
+            f"File-size guard (all formats): warns above {SKIN_WARN_MB} MB and blocks files above {SKIN_MAX_MB} MB. "
+            "The app always starts with standard Rubik's Cube colors — save your custom skin to reload anytime.\n"
             "Tip: Drag-and-drop a skin folder or image/GIF/video files straight onto this dialog."
         )
         info_lbl.setWordWrap(True)
@@ -3687,7 +4051,9 @@ class SkinsDialog(QDialog):
         return f"{base}  [{tag}]" if tag else base
 
     def _refresh_btn_states(self):
-        self.save_skin_btn.setEnabled(self.app.skins.has_any_skin())
+        self.save_skin_btn.setEnabled(
+            self.app.skins.has_any_skin() or self.app.skins.has_non_default_config()
+        )
         has_anim = self.app.skins.has_any_animated_skin()
         self.pause_anim_btn.setEnabled(has_anim)
         self.pause_anim_btn.setText(
@@ -3699,23 +4065,36 @@ class SkinsDialog(QDialog):
         self._refresh_btn_states()
 
     def _save_custom_skin(self):
-        self.app.save_custom_skin_prompt(parent_win=self)
+        self.app.save_custom_skin_prompt(parent_win=self, allow_config_only=True)
+        self._refresh_btn_states()
 
     def _apply_skin_opts(self):
+        if self._syncing_ui:
+            return
+        new_gaps = "seamless" if self.rb_seamless.isChecked() else "gapped"
         new_crop = "stretch" if self.rb_stretch.isChecked() else "crop"
+        if new_gaps == self.app.skins.global_gaps and new_crop == self.app.skins.crop_mode:
+            return
         need_reload = self.app.skins.crop_mode != new_crop
-        self.app.skins.global_gaps = "seamless" if self.rb_seamless.isChecked() else "gapped"
+        self.app.skins.global_gaps = new_gaps
         self.app.skins.crop_mode = new_crop
         if need_reload:
             self.app.skins.reload_all()
-        self.app.save_skin_settings()
-        self.app._render_cubes()
+        self.app.on_skins_updated(mark_dirty=True)
+        self._refresh_btn_states()
 
     def _on_face_mode_gap(self, fkey):
-        self.app.skins.faces[fkey]["mode"] = self.face_mode_combos[fkey].currentText()
-        self.app.skins.faces[fkey]["gaps"] = self.face_gap_combos[fkey].currentText()
-        self.app.save_skin_settings()
-        self.app._render_cubes()
+        if self._syncing_ui:
+            return
+        new_mode = self.face_mode_combos[fkey].currentText()
+        new_gaps = self.face_gap_combos[fkey].currentText()
+        info = self.app.skins.faces[fkey]
+        if info["mode"] == new_mode and info["gaps"] == new_gaps:
+            return
+        info["mode"] = new_mode
+        info["gaps"] = new_gaps
+        self.app.on_skins_updated(mark_dirty=True)
+        self._refresh_btn_states()
 
     def _pick_face_file(self, fkey):
         all_pat = " ".join(f"*{e}" for e in SKIN_MEDIA_EXTS)
@@ -3727,46 +4106,45 @@ class SkinsDialog(QDialog):
             "",
             f"All Skin Media ({all_pat});;Images & GIFs ({img_pat});;Videos ({vid_pat});;All Files (*)",
         )
-        if path:
-            ok, msg = self.app.skins.load_face_file(fkey, path)
-            if ok:
-                self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
-                self.app.on_skins_updated()
-                self._refresh_btn_states()
-            else:
-                QMessageBox.critical(self, "Skin Load Error", f"Could not load media:\n{msg}")
+        if not path:
+            return
+        if not self.app.confirm_skin_file_for_ui(path, parent_win=self):
+            return
+        ok, msg = self.app.skins.load_face_file(fkey, path)
+        if ok:
+            self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
+            self.app.on_skins_updated(mark_dirty=True)
+            self._refresh_btn_states()
+        else:
+            QMessageBox.critical(self, "Skin Load Error", f"Could not load media:\n{msg}")
 
     def _clear_face(self, fkey):
+        had_skin = bool(self.app.skins.faces[fkey]["path"])
         self.app.skins.clear_face(fkey)
         self.face_file_lbls[fkey].setText("(Solid Color)")
-        self.app.on_skins_updated()
+        self.app.on_skins_updated(mark_dirty=had_skin)
         self._refresh_btn_states()
 
     def _load_skin_folder(self):
         self.app.load_skin_folder_prompt(parent_win=self)
-        sm = self.app.skins
-        (self.rb_seamless if sm.global_gaps == "seamless" else self.rb_gapped).setChecked(True)
-        (self.rb_stretch if sm.crop_mode == "stretch" else self.rb_crop).setChecked(True)
-        for fkey in SKIN_FACE_ORDER:
-            self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
-            self.face_mode_combos[fkey].setCurrentText(sm.faces[fkey]["mode"])
-            self.face_gap_combos[fkey].setCurrentText(sm.faces[fkey]["gaps"])
-        self._refresh_btn_states()
+        self._refresh_all_rows()
 
     def _clear_all_skins(self):
         self.app.clear_all_skins()
-        for fkey in SKIN_FACE_ORDER:
-            self.face_file_lbls[fkey].setText("(Solid Color)")
-        self._refresh_btn_states()
+        self._refresh_all_rows()
 
     def _refresh_all_rows(self):
         sm = self.app.skins
-        (self.rb_seamless if sm.global_gaps == "seamless" else self.rb_gapped).setChecked(True)
-        (self.rb_stretch if sm.crop_mode == "stretch" else self.rb_crop).setChecked(True)
-        for fkey in SKIN_FACE_ORDER:
-            self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
-            self.face_mode_combos[fkey].setCurrentText(sm.faces[fkey]["mode"])
-            self.face_gap_combos[fkey].setCurrentText(sm.faces[fkey]["gaps"])
+        self._syncing_ui = True
+        try:
+            (self.rb_seamless if sm.global_gaps == "seamless" else self.rb_gapped).setChecked(True)
+            (self.rb_stretch if sm.crop_mode == "stretch" else self.rb_crop).setChecked(True)
+            for fkey in SKIN_FACE_ORDER:
+                self.face_file_lbls[fkey].setText(self._format_face_label(fkey))
+                self.face_mode_combos[fkey].setCurrentText(sm.faces[fkey]["mode"])
+                self.face_gap_combos[fkey].setCurrentText(sm.faces[fkey]["gaps"])
+        finally:
+            self._syncing_ui = False
         self._refresh_btn_states()
 
     def dragEnterEvent(self, event):
@@ -3783,16 +4161,15 @@ class SkinsDialog(QDialog):
         urls = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
         if not urls:
             return
-        changed = False
+        file_changed = False
+        folder_loaded = False
         for p in urls:
             if os.path.isdir(p):
-                loaded, missing = self.app.skins.load_from_folder(p)
-                changed = True
-                msg = f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"
-                if missing:
-                    msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
-                QMessageBox.information(self, "Skin Folder Dropped", msg)
+                self.app._load_skin_folder_with_guard(p, parent_win=self, title="Skin Folder Dropped")
+                folder_loaded = True
             elif os.path.splitext(p)[1].lower() in SKIN_MEDIA_EXTS:
+                if not self.app.confirm_skin_file_for_ui(p, parent_win=self):
+                    continue
                 stem = os.path.splitext(os.path.basename(p))[0].strip().lower()
                 face_map = {
                     "white": "U", "u": "U", "yellow": "D", "d": "D",
@@ -3815,11 +4192,12 @@ class SkinsDialog(QDialog):
                     fkey = sel[0]
                 ok, err = self.app.skins.load_face_file(fkey, p)
                 if ok:
-                    changed = True
+                    file_changed = True
                 else:
                     QMessageBox.critical(self, "Skin Load Error", f"Could not load media:\n{err}")
-        if changed:
-            self.app.on_skins_updated()
+        if file_changed:
+            self.app.on_skins_updated(mark_dirty=True)
+        if file_changed or folder_loaded:
             self._refresh_all_rows()
 
 
@@ -4131,22 +4509,28 @@ class PreferencesDialog(QDialog):
         r_media = QHBoxLayout()
         r_media.addWidget(QLabel("Animated Skin Resolution:"))
         self.anim_res_combo = QComboBox()
-        self.anim_res_combo.addItems(["256 px (Fastest)", "512 px (Recommended)", "768 px (High Detail)"])
+        self.anim_res_combo.addItems(["256 px (Default / Fastest)", "512 px (Balanced)", "768 px (High Detail)"])
         res_map = {256: 0, 512: 1, 768: 2}
-        self.anim_res_combo.setCurrentIndex(res_map.get(perf.get("anim_skin_res", 512), 1))
+        self.anim_res_combo.setCurrentIndex(res_map.get(perf.get("anim_skin_res", DEFAULT_ANIM_SKIN_RES), 0))
         self.anim_res_combo.currentIndexChanged.connect(self._save_perf)
         r_media.addWidget(self.anim_res_combo)
 
         r_media.addSpacing(14)
         r_media.addWidget(QLabel("Video FPS Cap:"))
         self.anim_fps_combo = QComboBox()
-        self.anim_fps_combo.addItems(["24 FPS", "30 FPS", "60 FPS"])
+        self.anim_fps_combo.addItems(["24 FPS (Default)", "30 FPS", "60 FPS"])
         fps_map = {24: 0, 30: 1, 60: 2}
-        self.anim_fps_combo.setCurrentIndex(fps_map.get(perf.get("anim_skin_fps", 30), 1))
+        self.anim_fps_combo.setCurrentIndex(fps_map.get(perf.get("anim_skin_fps", DEFAULT_ANIM_SKIN_FPS), 0))
         self.anim_fps_combo.currentIndexChanged.connect(self._save_perf)
         r_media.addWidget(self.anim_fps_combo)
         r_media.addStretch()
         skin_lay.addLayout(r_media)
+
+        skin_guard_lbl = QLabel(
+            f"Skin file-size safety guard: warns above {SKIN_WARN_MB} MB and blocks files above {SKIN_MAX_MB} MB (all formats)."
+        )
+        skin_guard_lbl.setWordWrap(True)
+        skin_lay.addWidget(skin_guard_lbl)
 
         self.active_be_lbl = QLabel("")
         skin_lay.addWidget(self.active_be_lbl)
@@ -5000,8 +5384,9 @@ class WelcomeDialog(QDialog):
             "while your personal Custom & Basics stay separate; search Case, Category, Cuber Set, Moves, and Algorithm simultaneously.",
             "• Stepped TPS Speed (0.25–20.0 TPS) & Custom Keybinds: Dial in exact Turns Per Second, "
             "or remap any keyboard shortcut in File -> Preferences -> Keybinds.",
-            "• Editable UI Themes, Custom Cube Skins & External Help: Edit data/themes.json and click UI Themes -> Reload Themes "
-            "to apply live, apply image/GIF/video Cube Skins across 3D & 2D Net views, and export PNG snapshots.",
+            "• Editable UI Themes, Safer Cube Skins & Patch Notes: Edit data/themes.json and reload live, "
+            "apply image/GIF/video Cube Skins (defaulting to lightweight 256 px / 24 FPS with a 25 MB / 50 MB size guard and clean standard-color startup), "
+            "and browse all documentation & Patch Notes directly from the Help menu.",
         ]
         for line in feats:
             lbl = QLabel(line)
@@ -5052,14 +5437,16 @@ class HelpDialog(QDialog):
             if app is not None
             else build_shortcuts_help_text()
         )
-        tabs = [
-            ("Cube Control and View", load_help_text("controls", HELP_CONTROLS)),
-            ("Move Notation (2x2–7x7)", load_help_text("notation", HELP_NOTATION)),
-            ("Translation Explanation", load_help_text("translation", HELP_TRANSLATION)),
-            ("Custom Algorithms and Playback", load_help_text("library_playback", HELP_LIBRARY_PLAYBACK)),
-            ("Cube Skin", get_skins_help_text()),
-            ("Keyboard Shortcuts", shortcuts_text),
-        ]
+        help_body_map = {
+            "controls": load_help_text("controls", HELP_CONTROLS),
+            "notation": load_help_text("notation", HELP_NOTATION),
+            "translation": load_help_text("translation", HELP_TRANSLATION),
+            "library_playback": load_help_text("library_playback", HELP_LIBRARY_PLAYBACK),
+            "cube_skins": get_skins_help_text(),
+            "shortcuts": shortcuts_text,
+            "patch_notes": load_help_text("patch_notes", HELP_PATCH_NOTES),
+        }
+        tabs = [(title, help_body_map.get(key, "")) for key, title in HELP_TABS_META]
         for title, body in tabs:
             txt = QTextEdit()
             txt.setReadOnly(True)
@@ -5081,12 +5468,15 @@ class HelpDialog(QDialog):
         foot.addStretch()
         layout.addLayout(foot)
 
-        # Size wide enough to fit all 6 tabs in one row with zero side scrolling
+        # Size wide enough to fit all 7 tabs in one row; enable tab scroll buttons only on narrow displays
         tab_bar_w = self.nb.tabBar().sizeHint().width() + 56
-        target_w = max(1080, tab_bar_w)
+        target_w = max(1120, tab_bar_w)
         screen = QApplication.primaryScreen()
         if screen is not None:
-            target_w = min(target_w, max(960, screen.availableGeometry().width() - 60))
+            max_avail_w = max(960, screen.availableGeometry().width() - 60)
+            if tab_bar_w > max_avail_w:
+                self.nb.setUsesScrollButtons(True)
+            target_w = min(target_w, max_avail_w)
         is_dark = is_color_dark(app.get_active_scheme()["bg"]) if app else True
         center_window_on_parent(self, parent, target_w, 560, is_dark)
 
@@ -6325,10 +6715,11 @@ class RubiksCubeApp(QMainWindow):
 
         self.skins = SkinManager(self)
         self.skins.set_anim_settings(
-            self.settings.get("anim_skin_res", 512),
-            self.settings.get("anim_skin_fps", 30),
+            self.settings.get("anim_skin_res", DEFAULT_ANIM_SKIN_RES),
+            self.settings.get("anim_skin_fps", DEFAULT_ANIM_SKIN_FPS),
         )
         self.skins.set_user_paused(self.settings.get("skins_paused", False))
+        self.skins_dirty = False
         self._restore_skin_settings()
         self.skins.frame_updated.connect(self._on_skin_frame_updated)
 
@@ -6459,6 +6850,32 @@ class RubiksCubeApp(QMainWindow):
         super().changeEvent(event)
 
     def closeEvent(self, event):
+        if getattr(self, "skins_dirty", False):
+            box = QMessageBox(self)
+            box.setWindowTitle("Unsaved Cube Skin Changes")
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setText("You have changed Cube Skin face settings in this session.")
+            box.setInformativeText(
+                "The app always opens with standard Rubik's Cube colors.\n"
+                "Would you like to save your Cube Skin changes as a new skin folder before exiting?"
+            )
+            btn_save = box.addButton("Save as New Skin...", QMessageBox.ButtonRole.AcceptRole)
+            btn_discard = box.addButton("Exit Without Saving", QMessageBox.ButtonRole.DestructiveRole)
+            btn_cancel = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(btn_save)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is btn_cancel or clicked is None:
+                event.ignore()
+                return
+            if clicked is btn_save:
+                saved = self.save_custom_skin_prompt(parent_win=self, allow_config_only=True)
+                if not saved:
+                    event.ignore()
+                    return
+            elif clicked is btn_discard:
+                pass
+
         self._render_timer.stop()
         self.anim_timer.stop()
         self.instant_autoplay_timer.stop()
@@ -6494,15 +6911,12 @@ class RubiksCubeApp(QMainWindow):
         for p in urls:
             ext = os.path.splitext(p)[1].lower()
             if os.path.isdir(p):
-                loaded, missing = self.skins.load_from_folder(p)
-                self.on_skins_updated()
-                msg = f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"
-                if missing:
-                    msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
-                QMessageBox.information(self, "Skin Folder Dropped", msg)
+                self._load_skin_folder_with_guard(p, parent_win=self, title="Skin Folder Dropped")
             elif ext in (".json", ".txt", ".csv", ".md"):
                 self._load_playback_file_from_path(p)
             elif ext in SKIN_MEDIA_EXTS:
+                if not self.confirm_skin_file_for_ui(p, parent_win=self):
+                    continue
                 stem = os.path.splitext(os.path.basename(p))[0].strip().lower()
                 face_map = {
                     "white": "U", "u": "U", "yellow": "D", "d": "D",
@@ -6525,7 +6939,7 @@ class RubiksCubeApp(QMainWindow):
                     fkey = sel[0]
                 ok, err = self.skins.load_face_file(fkey, p)
                 if ok:
-                    self.on_skins_updated()
+                    self.on_skins_updated(mark_dirty=True)
                     self._set_status_text(f"Applied '{os.path.basename(p)}' to {FACE_DEFS[fkey]['name']}.")
                 else:
                     QMessageBox.critical(self, "Skin Load Error", f"Could not load media:\n{err}")
@@ -6559,14 +6973,16 @@ class RubiksCubeApp(QMainWindow):
         save_settings_file(self.settings)
 
     def save_skin_settings(self):
+        # Never persist custom face media file paths across restarts so the app
+        # always opens cleanly with standard Rubik's Cube colors.
         self.settings["skins"] = {
-            "global_gaps": self.skins.global_gaps,
-            "crop_mode": self.skins.crop_mode,
+            "global_gaps": "gapped",
+            "crop_mode": "crop",
             "faces": {
                 f: {
-                    "path": self.skins.faces[f]["path"],
-                    "mode": self.skins.faces[f]["mode"],
-                    "gaps": self.skins.faces[f]["gaps"],
+                    "path": "",
+                    "mode": "Picture Cube",
+                    "gaps": "inherit",
                 }
                 for f in SKIN_FACE_ORDER
             },
@@ -6574,16 +6990,10 @@ class RubiksCubeApp(QMainWindow):
         self.save_settings()
 
     def _restore_skin_settings(self):
-        sk = self.settings.get("skins", {})
-        self.skins.global_gaps = sk.get("global_gaps", "gapped")
-        self.skins.crop_mode = sk.get("crop_mode", "crop")
-        for fkey, fdata in sk.get("faces", {}).items():
-            if fkey in self.skins.faces:
-                self.skins.faces[fkey]["mode"] = fdata.get("mode", "Picture Cube")
-                self.skins.faces[fkey]["gaps"] = fdata.get("gaps", "inherit")
-                p = fdata.get("path", "")
-                if p and os.path.exists(p):
-                    self.skins.load_face_file(fkey, p)
+        # v9.4: Always open with standard Rubik's Cube solid colors; users reload
+        # saved custom skins via Cube Skin -> Load Skin Folder... each session.
+        self.skins.reset_config_to_defaults()
+        self.skins_dirty = False
 
     def get_library_filepath(self):
         ext = self.settings.get("alg_format", "json")
@@ -7118,17 +7528,25 @@ class RubiksCubeApp(QMainWindow):
         self.cube_skin_menu.aboutToShow.connect(self._update_cube_skin_menu_state)
         self.cube_skin_menu.addAction("Select Cube Skin...", self._open_skins)
         self.cube_skin_menu.addAction("Load Skin Folder...", lambda: self.load_skin_folder_prompt(self))
-        self.act_save_skin = self.cube_skin_menu.addAction("Save Custom Cube Skin...", lambda: self.save_custom_skin_prompt(self))
+        self.act_save_skin = self.cube_skin_menu.addAction(
+            "Save Custom Cube Skin...", lambda: self.save_custom_skin_prompt(self, allow_config_only=True)
+        )
         self.act_pause_skins = self.cube_skin_menu.addAction("Pause Animated Skins", self.toggle_skins_paused)
         self.cube_skin_menu.addAction("Clear All Skins", self.clear_all_skins)
 
-        # 6. HELP (All Help + About only)
+        # 6. HELP (All Help, direct topic shortcuts including Patch Notes, and About)
         help_menu = mb.addMenu("Help")
         help_menu.addAction("All Help", self._open_all_help)
+        help_menu.addSeparator()
+        for idx, (_hkey, hlabel) in enumerate(HELP_TABS_META):
+            help_menu.addAction(hlabel, lambda _chk=False, i=idx: self._open_help_tab(i))
+        help_menu.addSeparator()
         help_menu.addAction("About...", lambda: AboutDialog(self, self.get_active_scheme()).exec())
 
     def _update_cube_skin_menu_state(self):
-        self.act_save_skin.setEnabled(self.skins.has_any_skin())
+        self.act_save_skin.setEnabled(
+            self.skins.has_any_skin() or self.skins.has_non_default_config()
+        )
         has_anim = self.skins.has_any_animated_skin()
         self.act_pause_skins.setEnabled(has_anim)
         self.act_pause_skins.setText(
@@ -8258,7 +8676,10 @@ class RubiksCubeApp(QMainWindow):
         WelcomeDialog(self, self).exec()
 
     def _open_all_help(self):
-        dlg = HelpDialog(self, self.last_help_tab, self)
+        self._open_help_tab(self.last_help_tab)
+
+    def _open_help_tab(self, tab_index=0):
+        dlg = HelpDialog(self, tab_index, self)
         dlg.exec()
         self.last_help_tab = dlg.last_tab_index
 
@@ -8279,6 +8700,84 @@ class RubiksCubeApp(QMainWindow):
     def _on_skin_frame_updated(self, _fkey):
         self._schedule_render()
 
+    def confirm_skin_file_for_ui(self, path, parent_win=None):
+        """Enforce the two-tier skin file-size guard (warn >25 MB, hard block >50 MB) for all skin files."""
+        parent = parent_win or self
+        status, _size_mb, msg = inspect_skin_file_size(path)
+        if status == "missing":
+            QMessageBox.critical(parent, "Skin File Not Found", msg or "File not found.")
+            return False
+        if status == "block":
+            QMessageBox.warning(
+                parent,
+                "Skin File Too Large (Blocked)",
+                f"{msg}\n\n"
+                f"To protect system memory and prevent crashes, files over {SKIN_MAX_MB} MB cannot be loaded as cube skins.\n"
+                f"Please compress or trim the file (under {SKIN_WARN_MB} MB is recommended).",
+            )
+            return False
+        if status == "warn":
+            ans = QMessageBox.warning(
+                parent,
+                "Large Skin File Warning",
+                f"{msg}\n\n"
+                "Loading large skin files (especially across multiple cube faces) can cause heavy RAM/CPU usage or stuttering.\n"
+                "Do you want to load this file anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            return ans == QMessageBox.StandardButton.Yes
+        return True
+
+    def _load_skin_folder_with_guard(self, folder, parent_win=None, title="Skin Folder Loaded"):
+        parent = parent_win or self
+        matched = self.skins.scan_folder_files(folder)
+        warn_items = []
+        for fkey in SKIN_FACE_ORDER:
+            if fkey not in matched:
+                continue
+            fpath = matched[fkey]
+            status, size_mb, _msg = inspect_skin_file_size(fpath)
+            if status == "warn":
+                warn_items.append((fkey, FACE_DEFS[fkey]["label"], os.path.basename(fpath), size_mb))
+
+        skip_faces = set()
+        if warn_items:
+            listing = "\n".join(
+                f"  • {label}: {fname} ({mb:.1f} MB)" for _k, label, fname, mb in warn_items
+            )
+            ans = QMessageBox.warning(
+                parent,
+                "Large Skin Files in Folder",
+                f"The following skin file(s) exceed the recommended {SKIN_WARN_MB} MB threshold:\n\n"
+                f"{listing}\n\n"
+                "Yes = Load these large files anyway\n"
+                "No = Skip these files and leave those faces solid",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                skip_faces = {fkey for fkey, _label, _fname, _mb in warn_items}
+
+        res = self.skins.load_from_folder_detailed(folder, skip_faces=skip_faces)
+        self.on_skins_updated(mark_dirty=False)
+
+        loaded = res["loaded"]
+        blocked = res["blocked"]
+        skipped = res["skipped"]
+        missing = res["missing"]
+
+        lines = [f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"]
+        if blocked:
+            b_str = ", ".join(f"{lbl} ({fname}, {mb:.1f} MB)" for lbl, fname, mb in blocked)
+            lines.append(f"Blocked — over {SKIN_MAX_MB} MB limit ({len(blocked)}): {b_str}")
+        if skipped:
+            lines.append(f"Skipped — over {SKIN_WARN_MB} MB ({len(skipped)}): {', '.join(skipped)}")
+        if missing:
+            lines.append(f"Missing / Solid ({len(missing)}): {', '.join(missing)}")
+        QMessageBox.information(parent, title, "\n".join(lines))
+        return res
+
     def load_skin_folder_prompt(self, parent_win):
         exts_text = ", ".join(SKIN_MEDIA_EXTS)
         QMessageBox.information(
@@ -8287,43 +8786,47 @@ class RubiksCubeApp(QMainWindow):
             "Select a folder containing media files named:\n"
             "White, Yellow, Green, Blue, Orange, Red\n\n"
             f"Supported file types (images, animated GIFs & videos can be mixed freely):\n{exts_text}\n\n"
-            "Any missing faces will keep their solid color.",
+            f"File-size guard (all formats): warns above {SKIN_WARN_MB} MB and blocks files above {SKIN_MAX_MB} MB.\n"
+            "Any missing, skipped, or blocked faces will keep their solid color.",
         )
         folder = QFileDialog.getExistingDirectory(parent_win, "Select Skin Folder")
         if not folder:
             return
-        loaded, missing = self.skins.load_from_folder(folder)
-        self.on_skins_updated()
-        msg = f"Loaded ({len(loaded)}): {', '.join(loaded) if loaded else 'None'}"
-        if missing:
-            msg += f"\nMissing / Solid ({len(missing)}): {', '.join(missing)}"
-        QMessageBox.information(parent_win, "Skin Folder Loaded", msg)
+        self._load_skin_folder_with_guard(folder, parent_win=parent_win, title="Skin Folder Loaded")
 
-    def save_custom_skin_prompt(self, parent_win):
-        if not self.skins.has_any_skin():
+    def save_custom_skin_prompt(self, parent_win, allow_config_only=False):
+        if not self.skins.has_any_skin() and not (allow_config_only and self.skins.has_non_default_config()):
             QMessageBox.information(parent_win, "No Skin Loaded", "Apply an image, GIF, or video to at least one cube face first.")
-            return
+            return False
 
         folder = QFileDialog.getExistingDirectory(parent_win, "Select Folder to Save Custom Cube Skin")
         if not folder:
-            return
+            return False
 
         ok, saved_faces, err = self.skins.save_to_folder(folder)
         if ok:
+            self.skins_dirty = False
+            faces_summary = f"{len(saved_faces)} face skin file(s) ({', '.join(saved_faces)}) and " if saved_faces else ""
             QMessageBox.information(
                 parent_win,
                 "Custom Skin Saved",
-                f"Saved {len(saved_faces)} face skin file(s) ({', '.join(saved_faces)}) and skin_config.json to:\n{folder}\n\n"
+                f"Saved {faces_summary}skin_config.json to:\n{folder}\n\n"
                 "Use 'Load Skin Folder...' anytime to reload this skin.",
             )
-        else:
-            QMessageBox.critical(parent_win, "Save Skin Error", f"Could not save custom skin:\n{err}")
+            return True
+        QMessageBox.critical(parent_win, "Save Skin Error", f"Could not save custom skin:\n{err}")
+        return False
 
     def clear_all_skins(self):
         self.skins.clear_all()
-        self.on_skins_updated()
+        self.skins.reset_config_to_defaults()
+        self.on_skins_updated(mark_dirty=False)
 
-    def on_skins_updated(self):
+    def on_skins_updated(self, mark_dirty=True):
+        if mark_dirty:
+            self.skins_dirty = self.skins.has_any_skin() or self.skins.has_non_default_config()
+        else:
+            self.skins_dirty = False
         self.save_skin_settings()
         self._render_cubes()
 
