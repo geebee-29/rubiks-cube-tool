@@ -1,7 +1,7 @@
-# rubiks_cube_tool_v96c.py
-# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.6c — Single-File PySide6 + OpenGL)
+# rubiks_cube_tool_v97.py
+# Rubik's Cube Algorithm Translator and Solve Playback Machine 9000 (v9.7 — Single-File PySide6 + OpenGL)
 #
-# Version 9.6c — Method Solver Mode (Rubik's Cube Method Solver & Algorithm Sandbox v1.2 merged in as Mode 4).
+# Version 9.7 — Movable & Resizable Columns, Clean Original Position Inset, Method Solver Mode.
 # Target environment: PySide6 6.12.1 (also intended to run on other PySide6 6.x releases).
 #
 # Standalone single-file edition combining all modules and embedded default data
@@ -12,7 +12,16 @@
 # automatically take priority and can be edited live (use UI Themes -> Reload Themes to reload
 # data/themes.json without restarting).
 #
-# What's new in 9.6c
+# What's new in 9.7
+#   * Movable columns in every mode: drag a column's title strip (⠿) to reorder it, or right-click it for
+#     Move Left / Move Right / Reset. Each mode remembers its own column order and widths; Mode -> Lock
+#     Column Layout hides the strips. Replaces "Place Workspace Controls on Left Side" (migrated once).
+#   * Translation Mode has 3 independently resizable columns. Every divider stops at the narrowest width that
+#     still shows the column's text without clipping (recalculated when text size or theme changes).
+#   * The Original Position inset never overlaps the main cube and now has a transparent background with its
+#     title and a faint outline; the main cube is fitted into the free space at your Cube View angles.
+#
+# Previously in 9.6c
 #   * Method Solver Mode (Mode menu / Ctrl+4): the complete Rubik's Cube Method Solver v1.2 with its own
 #     layout — scramble controls, 3D cube, 2D net, stage-aware playback, Method & Solve / Algorithm Sets /
 #     Batch Benchmark tabs, 12 built-in 3x3x3 methods, custom pipelines and method-profile JSON import/export.
@@ -31,7 +40,7 @@
 #   Required:  pip install PySide6
 #   Recommended (GPU 60 FPS OpenGL viewport): pip install PyOpenGL
 #   Optional (fast perspective fallback):     pip install numpy
-# Headless solver check: python rubiks_cube_tool_v96c.py --self-test
+# Headless solver check: python rubiks_cube_tool_v97.py --self-test
 
 import copy
 import csv
@@ -51,12 +60,13 @@ from collections import Counter, deque
 
 try:
     import PySide6
-    from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
+    from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
     from PySide6.QtGui import (
         QAction,
         QActionGroup,
         QBrush,
         QColor,
+        QDrag,
         QFont,
         QFontMetrics,
         QImage,
@@ -92,6 +102,7 @@ try:
         QListWidget,
         QListWidgetItem,
         QMainWindow,
+        QMenu,
         QMessageBox,
         QPlainTextEdit,
         QProgressBar,
@@ -102,7 +113,6 @@ try:
         QSlider,
         QSpinBox,
         QSplitter,
-        QStackedWidget,
         QTabWidget,
         QTextEdit,
         QTreeWidget,
@@ -112,7 +122,7 @@ try:
     )
 except ImportError as exc:
     raise SystemExit(
-        "PySide6 is required to run Version 9.6c.\n"
+        "PySide6 is required to run Version 9.7.\n"
         "Install with: py -m pip install PySide6 PyOpenGL"
     ) from exc
 
@@ -177,6 +187,8 @@ _EMBEDDED_HELP = {
         "----------------------------------------------\n"
         "  • Isometric checkbox: switches between True Perspective and Isometric projection. It is one shared\n"
         "    setting with Cube View... (Puzzle & View card), so every mode updates together.\n"
+        "  • Original Position inset (Translation & Playback): the main cube is always placed beside or below\n"
+        "    the inset so they never overlap; the inset shares the main background and keeps its title.\n"
         "  • Reset View: turns the cube back to its home orientation (Original Position in Translation,\n"
         "    Playback and Timer Modes; Green front / White top in Method Solver Mode).\n"
         "  • Reset Cube (|< Reset, Puzzle -> Reset Cube to Solved, or Method -> Reset Cube): returns the cube to\n"
@@ -214,15 +226,26 @@ _EMBEDDED_HELP = {
         "     Batch Benchmark & Export tabs. Solve any scramble with 12 built-in methods (Beginner,\n"
         "     Don Taylor 1980, CFOP, Roux, ZZ, Petrus, Mehta, Corners-First, Old Pochmann 3BLD) or your\n"
         "     own mix-and-match pipelines. See Help -> Method Solver for the full guide.\n\n"
-        "  'Place Workspace Controls on Left Side of 3D Cube' (File -> Preferences -> Files & Startup)\n"
-        "  swaps the two sides of the window in every mode, including Method Solver Mode.\n\n"
+        "MOVABLE & RESIZABLE COLUMNS (Every Mode)\n"
+        "----------------------------------------\n"
+        "  • Each column has a slim title strip with a grip (⠿). Drag the strip left or right onto another\n"
+        "    column — a highlighted edge shows where it will land — to build your preferred column order.\n"
+        "  • Right-click a title strip for Move Column Left / Move Column Right / Reset Column Layout.\n"
+        "  • Drag the dividers between columns to resize them. Each divider stops at the narrowest width that\n"
+        "    still shows that column's text without clipping (recalculated when the text size or theme changes).\n"
+        "    Translation Mode has three independently resizable columns.\n"
+        "  • Each mode remembers its own column order and widths. Mode -> Reset Column Layout (This Mode)\n"
+        "    restores the defaults; Cube View... -> Reset Column Widths resets widths only.\n"
+        "  • Mode -> Lock Column Layout hides the title strips once you're happy with the arrangement.\n"
+        "  • On a screen too small for every column's minimum, the middle Translation column scrolls\n"
+        "    horizontally instead of clipping.\n\n"
         "MENU BAR OVERVIEW\n"
         "-----------------\n"
         "  File       — Preferences (Files, Performance, Custom Keybinds), Load Playback File,\n"
         "               Save Cube Snapshot (PNG/JPEG/WebP/TIFF/BMP), Import / Export / Reset Algorithms,\n"
         "               Import / Export Method Profile (JSON) and Export Last Benchmark (Method Solver)\n"
         "  Mode       — Switch between Translation, Playback, Timer / Stopwatch and Method Solver Modes,\n"
-        "               plus Toggle Full Screen\n"
+        "               plus Toggle Full Screen, Lock Column Layout and Reset Column Layout (This Mode)\n"
         "  Puzzle     — Choose 2x2x2 through 7x7x7, Random Scramble, Inverse Setup, Reset\n"
         "               (puzzle size and setup are greyed out in Method Solver Mode, which is 3x3x3 only)\n"
         "  Method     — Random Scramble, Solve Cube, Play / Pause Solution, Reset Cube, Reset View and\n"
@@ -239,8 +262,9 @@ _EMBEDDED_HELP = {
         "  • Drop a folder containing face media files -> loads the entire Cube Skin\n\n"
         "ABOUT THIS BUILD\n"
         "----------------\n"
-        "  Version 9.6c — Target: PySide6 6.12.1 (compatible with PySide6 6.x).\n"
-        "  • Adds Method Solver Mode (Mode 4) with the Method Solver v1.2 layout and engine.\n"
+        "  Version 9.7 — Target: PySide6 6.12.1 (compatible with PySide6 6.x).\n"
+        "  • Movable, resizable columns in every mode with no-clipping minimum widths.\n"
+        "  • Method Solver Mode (Mode 4, added in 9.6c) with the Method Solver v1.2 layout and engine.\n"
         "  • Animated/video Cube Skins default to 256 px at 24 FPS, always launch with standard\n"
         "    WCA colors, enforce a 25 MB warning / 50 MB hard limit, and prompt to save unsaved\n"
         "    skin changes on exit.\n"
@@ -288,7 +312,7 @@ _EMBEDDED_HELP = {
         "TIMER / STOPWATCH MODE\n"
         "• Hold the Timer key (Space by default) until the display turns green, then release to start; press any key to stop.\n"
         "• Optional 15-second WCA Inspection tracks +2 / DNF automatically; use Load / Paste Own Scramble or Random Scramble and export your session to csTimer JSON or CSV.\n\n"
-        "EXTERNAL DATA FILES (v9.6c)\n"
+        "EXTERNAL DATA FILES (v9.7)\n"
         "--------------------------\n"
         "  • Built-in algorithms live as 6 method JSON files under data/algorithms/.\n"
         "  • Your personal Custom & user Basics stay separate in rubiks_algorithms.json\n"
@@ -381,7 +405,7 @@ _EMBEDDED_HELP = {
         "an optional 2D net and a stage-aware playback timeline on one side, and three workspace tabs\n"
         "(Method & Solve, Algorithm Sets, Batch Benchmark & Export) on the other. It has its own 3x3x3 cube,\n"
         "so your 2x2x2–7x7x7 cube in the other modes is untouched (the Puzzle menu is greyed out here).\n"
-        "File -> Preferences -> Files & Startup -> 'Place Workspace Controls on Left Side of 3D Cube' swaps the sides.\n\n"
+        "Drag a column's title strip (⠿) to swap the two sides; Mode -> Lock / Reset Column Layout.\n\n"
         "1. GENERATE OR ENTER A SCRAMBLE\n"
         "   • Random Scramble (default Ctrl+N) creates a WCA-style 20-move scramble; or type/paste any moves\n"
         "     (e.g. R U R' F2 D' L) and click Apply Scramble (or press Enter in the scramble box).\n"
@@ -458,6 +482,28 @@ _EMBEDDED_HELP = {
     "patch_notes": (
         "PATCH NOTES — VERSION HISTORY\n"
         "=============================\n\n"
+        "Version 9.7\n"
+        "-----------\n"
+        "  • Movable Columns (All Modes): every column has a slim title strip with a grip (⠿). Drag it onto\n"
+        "    another column to reorder (a highlighted edge shows the drop side), or right-click it for\n"
+        "    Move Column Left / Move Column Right / Reset Column Layout. Each mode remembers its own order.\n"
+        "    Mode -> Lock Column Layout hides the strips; Mode -> Reset Column Layout (This Mode) restores defaults.\n"
+        "    This replaces 'Place Workspace Controls on Left Side of 3D Cube' — an enabled setting is migrated\n"
+        "    once so every mode starts with its panels on the left.\n"
+        "  • Resizable Columns with No-Clipping Minimums: Translation Mode now has three independently\n"
+        "    resizable columns (cube | setup | translated). Every divider stops at the narrowest width that still\n"
+        "    shows the column's text without clipping; minimums are recalculated when the text size (A- / A+) or\n"
+        "    theme changes, the window minimum follows the visible columns, and each mode remembers its widths.\n"
+        "    On very small screens the middle column scrolls horizontally instead of clipping.\n"
+        "    Cube View... -> 'Reset Workspace Split' is now 'Reset Column Widths'.\n"
+        "  • Middle Column Fix: removed the fixed 336 px width that cut off Reset View, Isometric, Delete, ☆ and\n"
+        "    the move count; Isometric now sits beside Show Original Position Cube. Long card titles and the\n"
+        "    cube drag hint wrap instead of forcing width, and the Translation playback box uses shorter rows so\n"
+        "    the cube column can be narrower.\n"
+        "  • Original Position Inset: the main cube is now fitted into the free space beside or below the inset,\n"
+        "    sized from its outline at your Cube View angles so it stays steady while you rotate it — the two\n"
+        "    cubes never overlap. The inset background is transparent (matches the main view) and keeps its\n"
+        "    'Original Position' title with a faint rounded outline. The Method Solver cube uses the same fitting.\n\n"
         "Version 9.6c\n"
         "------------\n"
         "  • Method Solver Mode (Mode 4, Ctrl+4): merged the Rubik's Cube Method Solver & Algorithm Sandbox\n"
@@ -537,8 +583,8 @@ _EMBEDDED_HELP = {
 # ==============================================================================
 
 APP_NAME = "Rubik's Cube Algorithm Translator and Solve Playback Machine 9000"
-APP_VERSION = "9.6c"
-APP_REVISION_CREDIT = "Version 9.6c — Method Solver Mode, by Claude Opus 5.5 (Anthropic)"
+APP_VERSION = "9.7"
+APP_REVISION_CREDIT = "Version 9.7 — Movable Columns & Clean Inset (9.6c Method Solver Mode), by Claude Opus 5.5 (Anthropic)"
 
 if getattr(sys, "frozen", False):
     # PyInstaller & friends: __file__ points into a temp/_internal folder, so look beside the .exe instead.
@@ -560,6 +606,31 @@ APP_MODES = [
     ("method", "Method Solver Mode"),
 ]
 DEFAULT_MODE = "translation"
+
+# --- Movable workspace columns (v9.7) ---------------------------------------------------
+COLUMN_TITLES = {
+    "cube": "3D Cube & Playback",
+    "setup": "Puzzle, Position & Original Algorithm",
+    "translated": "Translated Algorithms",
+    "playback_panel": "Playback Studio",
+    "timer_stage": "Timer Stage",
+    "timer_panel": "Timer Options, Stats & History",
+    "method_stage": "Method Solver Cube & Playback",
+    "method_panel": "Method Solver Workspace",
+}
+MODE_COLUMN_DEFAULTS = {
+    "translation": ["cube", "setup", "translated"],
+    "playback": ["cube", "playback_panel"],
+    "timer": ["timer_stage", "timer_panel"],
+    "method": ["method_stage", "method_panel"],
+}
+DEFAULT_COLUMN_SHARES = {
+    "translation": {"cube": 0.46, "setup": 0.24, "translated": 0.30},
+    "playback": {"cube": 0.56, "playback_panel": 0.44},
+    "timer": {"timer_stage": 0.58, "timer_panel": 0.42},
+    "method": {"method_stage": 0.47, "method_panel": 0.53},  # Method Solver v1.2 680:760 split
+}
+COLUMN_STRETCH = {"cube": 3, "timer_stage": 3, "method_stage": 3}
 
 TPS_STEPS = [
     0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
@@ -857,7 +928,7 @@ def _sanitize_theme_dict(raw_entry):
 
 
 def reload_themes(path=THEMES_FILE):
-    """Load/reload UI themes from external data/themes.json if present, else embedded v9.6c themes.
+    """Load/reload UI themes from external data/themes.json if present, else embedded v9.7 themes.
     Updates BUILTIN_SCHEMES in-place and returns (theme_count, error_message_or_None).
     """
     err = None
@@ -981,7 +1052,7 @@ ZZ_ZBLL_STARTER = _dicts_to_groups(_raw_zz.get("zbll_starter", [])) if isinstanc
 
 
 def load_help_text(name, fallback="Help file not found."):
-    """Read a help text file live from data/help/<name>.txt if present, else use embedded v9.6c help."""
+    """Read a help text file live from data/help/<name>.txt if present, else use embedded v9.7 help."""
     path = os.path.join(HELP_DATA_DIR, f"{name}.txt")
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -1655,6 +1726,9 @@ def default_settings_dict():
         "timer_show_net": True,
         "timer_show_mini_3d": True,
         "output_visible": {k: True for k, _ in OUTPUT_META},
+        "column_layouts": {},
+        "columns_locked": False,
+        "columns_migrated": False,
         "method": {
             "show_net": True,
             "pause_each_step": False,
@@ -1773,6 +1847,10 @@ def load_settings_file(path=SETTINGS_FILE):
             d["keybinds"] = merged_kb
             if not isinstance(d.get("method"), dict):
                 d["method"] = default_settings_dict()["method"]
+            if not isinstance(d.get("column_layouts"), dict):
+                d["column_layouts"] = {}
+            d["columns_locked"] = bool(d.get("columns_locked", False))
+            d["columns_migrated"] = bool(d.get("columns_migrated", False))
             if not isinstance(d.get("timer_solves"), list):
                 d["timer_solves"] = []
             d["timer_inspection"] = bool(d.get("timer_inspection", False))
@@ -7318,6 +7396,7 @@ class CubeGLViewport(QOpenGLWidget):
         self._tex_size = {}
         self._active_backend_label = "OpenGL GPU (Initializing)"
         self._gl_error = ""
+        self._last_main_cx = None
 
         # Render state supplied by RubiksCubeApp
         self.main_cube = None
@@ -7344,6 +7423,39 @@ class CubeGLViewport(QOpenGLWidget):
     @staticmethod
     def main_center_x(width, show_ref_cube=True):
         return width * (0.45 if show_ref_cube else 0.50)
+
+    def main_cube_center_x(self, width=None):
+        """X position (px) of the main cube's centre in the last rendered frame (used for drag-side detection)."""
+        if self._last_main_cx is None:
+            return (width if width is not None else self.width()) * 0.5
+        return self._last_main_cx
+
+    @staticmethod
+    def _cube_screen_extents(view_base_mat, is_persp):
+        """Projected bounding box (at scale 1) of the cube's 8 outer corners at the current Cube View angles.
+        The corner set is unchanged by any 90° cube rotation, so the fit is stable after every snap."""
+        xs, ys = [], []
+        for sx in (-1.0, 1.0):
+            for sy in (-1.0, 1.0):
+                for sz in (-1.0, 1.0):
+                    p = mat_vec(view_base_mat, (sx, sy, sz))
+                    f = 8.5 / (8.5 - p[2]) if is_persp else 1.0
+                    xs.append(p[0] * f)
+                    ys.append(-p[1] * f)
+        return min(xs), max(xs), min(ys), max(ys)
+
+    @staticmethod
+    def _fit_cube_in_region(ext, region, margin=1.12):
+        """Return (scale, cx, cy) placing the cube's projected box centred inside region (x0, y0, x1, y1)."""
+        x0, y0, x1, y1 = region
+        rw = max(1.0, float(x1 - x0))
+        rh = max(1.0, float(y1 - y0))
+        ew = max(1e-6, (ext[1] - ext[0]) * margin)
+        eh = max(1e-6, (ext[3] - ext[2]) * margin)
+        s = min(rw / ew, rh / eh)
+        cx = (x0 + x1) / 2.0 - (ext[0] + ext[1]) / 2.0 * s
+        cy = (y0 + y1) / 2.0 - (ext[2] + ext[3]) / 2.0 * s
+        return s, cx, cy
 
     def active_backend_label(self):
         return self._active_backend_label
@@ -8017,18 +8129,13 @@ class CubeGLViewport(QOpenGLWidget):
 
         dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
         is_persp = (self.projection == "persp")
-        base_factor = (0.30 if not is_persp else 0.275) * ZOOM_MULT
-        main_cx = self.main_center_x(w, self.show_ref_cube)
-        main_cy = h * 0.48 if self.show_ref_cube else h * 0.48
-        main_scale = min(w * (0.84 if self.show_ref_cube else 0.90), h * 0.82) * base_factor
-
         ref_mat = mat_mul(self.view_base_mat, flat_matrix_for(self.orig_f, self.orig_t))
         pip_box = None
         ref_cx = ref_cy = ref_scale = 0.0
+        pad = 12
         if self.show_ref_cube and w >= 240 and h >= 200:
-            pip_w = max(136, min(206, int(min(w * 0.30, h * 0.35))))
+            pip_w = max(116, min(206, int(min(w * 0.27, h * 0.33))))
             pip_h = int(pip_w * 1.06)
-            pad = 12
             x1 = w - pad
             y0 = pad
             x0 = x1 - pip_w
@@ -8037,6 +8144,27 @@ class CubeGLViewport(QOpenGLWidget):
             ref_cx = (x0 + x1) / 2.0
             ref_cy = y0 + 24 + (pip_h - 24) / 2.0
             ref_scale = min(pip_w, pip_h - 24) * (0.295 if not is_persp else 0.27)
+
+        # v9.7: fit the main cube into the free area (left of or below the inset) so the two never overlap
+        ext = self._cube_screen_extents(self.view_base_mat, is_persp)
+        if pip_box is None:
+            regions = [(pad, pad, w - pad, h - pad)]
+        else:
+            regions = [
+                (pad, pad, pip_box[0] - pad, h - pad),
+                (pad, pip_box[3] + pad, w - pad, h - pad),
+            ]
+        best = None
+        for reg in regions:
+            if reg[2] - reg[0] < 40 or reg[3] - reg[1] < 40:
+                continue
+            fit = self._fit_cube_in_region(ext, reg)
+            if best is None or fit[0] > best[0]:
+                best = fit
+        if best is None:
+            best = self._fit_cube_in_region(ext, (pad, pad, w - pad, h - pad))
+        main_scale, main_cx, main_cy = best
+        self._last_main_cx = main_cx
 
         use_skins = self.skins is not None and self.skins.has_any_skin()
         main_letters = []
@@ -8068,11 +8196,10 @@ class CubeGLViewport(QOpenGLWidget):
                     sy = int(round((h - y1) * dpr))
                     sw = max(1, int(round((x1 - x0) * dpr)))
                     sh = max(1, int(round((y1 - y0) * dpr)))
-                    pr, pg, pb = hex_to_rgb(self.pip_bg_hex)
                     GL.glEnable(GL.GL_SCISSOR_TEST)
                     GL.glScissor(sx, sy, sw, sh)
-                    GL.glClearColor(pr / 255.0, pg / 255.0, pb / 255.0, 1.0)
-                    GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
+                    # v9.7: transparent inset — only reset depth so the inset cube sits on the main background
+                    GL.glClear(GL.GL_DEPTH_BUFFER_BIT)
                     ref_letters = self._draw_cube_gl(
                         self.ref_cube, ref_mat, w, h, ref_cx, ref_cy, ref_scale,
                         self.orig_f, self.orig_t, is_persp, None, False,
@@ -8122,9 +8249,11 @@ class CubeGLViewport(QOpenGLWidget):
 
         if pip_box is not None:
             x0, y0, x1, y1 = pip_box
-            painter.setPen(QPen(QColor(self.border_hex), 1.0))
+            outline = QColor(self.border_hex)
+            outline.setAlpha(150)
+            painter.setPen(QPen(outline, 1.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(QRectF(x0 + 0.5, y0 + 0.5, (x1 - x0) - 1.0, (y1 - y0) - 1.0))
+            painter.drawRoundedRect(QRectF(x0 + 0.5, y0 + 0.5, (x1 - x0) - 1.0, (y1 - y0) - 1.0), 6.0, 6.0)
 
             ref_letter_font = cached_font("Segoe UI", max(6, int(ref_scale * 0.11)), True)
             for lx, ly, letter in ref_letters:
@@ -8153,7 +8282,6 @@ class CubeGLViewport(QOpenGLWidget):
         )
         if pip_box is not None:
             x0, y0, x1, y1 = pip_box
-            painter.fillRect(QRectF(x0, y0, x1 - x0, y1 - y0), QColor(self.pip_bg_hex))
             ref_letters_out.extend(
                 self._draw_cube_qpainter(
                     painter, self.ref_cube, ref_mat, ref_cx, ref_cy, ref_scale,
@@ -8684,8 +8812,8 @@ class CubeViewDialog(QDialog):
         btns = QHBoxLayout()
         btn_def = QPushButton("Reset to Default")
         btn_def.clicked.connect(self._on_default)
-        btn_split = QPushButton("Reset Workspace Split")
-        btn_split.setToolTip("Re-center the main splitter divider to default proportions")
+        btn_split = QPushButton("Reset Column Widths")
+        btn_split.setToolTip("Reset this mode's column widths to their default proportions")
         btn_split.clicked.connect(lambda: app._reset_workspace_layout() if hasattr(app, "_reset_workspace_layout") else None)
         btn_ok = QPushButton("OK")
         btn_ok.setMinimumWidth(88)
@@ -9291,12 +9419,13 @@ class PreferencesDialog(QDialog):
         self.chk_show_welcome.toggled.connect(self._on_toggle_show_welcome)
         lay.addWidget(self.chk_show_welcome)
 
-        self.chk_ctrl_left = QCheckBox("Place Workspace Controls on Left Side of 3D Cube")
-        self.chk_ctrl_left.setChecked(bool(self.app.settings.get("controls_on_left", False)))
-        self.chk_ctrl_left.toggled.connect(
-            lambda checked: self.app._on_toggle_controls_left(checked) if hasattr(self.app, "_on_toggle_controls_left") else None
+        col_hint = QLabel(
+            "Column layout: drag any column's title strip (⠿) to reorder columns in each mode, drag the dividers "
+            "to resize them, and use Mode -> Lock Column Layout / Reset Column Layout (This Mode)."
         )
-        lay.addWidget(self.chk_ctrl_left)
+        col_hint.setWordWrap(True)
+        col_hint.setObjectName("panelLabel")
+        lay.addWidget(col_hint)
         lay.addStretch()
 
     def _on_toggle_show_welcome(self, checked):
@@ -10627,6 +10756,7 @@ class PlaybackStudioPanel(QWidget):
         pick_row.setSpacing(4)
         self.alg_btn = QPushButton("Select Algorithm (Ctrl+K)  ▾")
         self.alg_btn.setObjectName("algMenuBtn")
+        self.alg_btn.setMinimumWidth(150)
         self.alg_btn.clicked.connect(app._open_alg_browser)
         pick_row.addWidget(self.alg_btn, 1)
 
@@ -11928,6 +12058,7 @@ class MethodStageWidget(QWidget):
         drag_lbl = QLabel("Drag cube to rotate (snaps to 90°)")
         drag_lbl.setFont(QFont("Segoe UI", 8))
         drag_lbl.setObjectName("panelLabel")
+        drag_lbl.setWordWrap(True)
         view_row.addWidget(drag_lbl)
         llay.addLayout(view_row)
 
@@ -12245,6 +12376,7 @@ class MethodSolverPanel(QWidget):
 
         r1.addWidget(QLabel("Method:"))
         self.method_combo = QComboBox()
+        self.method_combo.setMinimumWidth(180)
         self.method_combo.currentIndexChanged.connect(self._on_method_selected)
         r1.addWidget(self.method_combo, 1)
 
@@ -12272,6 +12404,7 @@ class MethodSolverPanel(QWidget):
             "or on Top/U for Top-First methods like Don Taylor 1980), or choose Auto (Color Neutral) "
             "to test all 6 faces and pick the shortest solve."
         )
+        self.first_face_combo.setMinimumWidth(160)
         self.first_face_combo.currentIndexChanged.connect(self._on_first_face_changed)
         r_ff.addWidget(self.first_face_combo, 1)
         ml.addLayout(r_ff)
@@ -12424,6 +12557,7 @@ class MethodSolverPanel(QWidget):
         ]:
             if sid in STAGE_DEFS:
                 self.cov_stage_combo.addItem(STAGE_DEFS[sid]["name"], sid)
+        self.cov_stage_combo.setMinimumWidth(150)
         self.cov_stage_combo.currentIndexChanged.connect(self._refresh_alg_set_coverage)
         cov_row.addWidget(self.cov_stage_combo)
         rcol.addLayout(cov_row)
@@ -13660,7 +13794,7 @@ class MethodSolverPanel(QWidget):
         self.drag_axis = None
         self.drag_angle = 0.0
         self.is_dragging = True
-        main_cx = CubeGLViewport.main_center_x(width, False)
+        main_cx = self.stage.viewport.main_cube_center_x(width)
         self.drag_side = "left" if x < main_cx else "right"
 
     def _on_mouse_drag(self, x, y):
@@ -13741,6 +13875,166 @@ class MethodSolverPanel(QWidget):
 
 
 # ==============================================================================
+# SECTION 6D: cube_columns (Movable, Resizable Workspace Columns — v9.7)
+# Every mode's columns live directly in one QSplitter. Columns that don't belong to the
+# current mode are hidden (never re-parented, so the OpenGL cube views keep their GPU state).
+# Drag a column's title strip (⠿) to reorder it; right-click for Move Left / Move Right / Reset.
+# ==============================================================================
+
+class ColumnHeader(QFrame):
+    """Slim title strip with a drag grip; drag to move the column, right-click for move/reset options."""
+
+    def __init__(self, frame, title):
+        super().__init__(frame)
+        self.frame = frame
+        self.setObjectName("columnHeader")
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip("Drag to move this column  •  Right-click for Move Left / Move Right / Reset Column Layout")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(6, 1, 6, 1)
+        lay.setSpacing(6)
+        grip = QLabel("⠿")
+        grip.setObjectName("columnGrip")
+        self.title_lbl = QLabel(title)
+        self.title_lbl.setObjectName("columnTitle")
+        lay.addWidget(grip)
+        lay.addWidget(self.title_lbl)
+        lay.addStretch()
+        self.setFixedHeight(22)
+        self._press_pos = None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._press_pos is None or not (event.buttons() & Qt.MouseButton.LeftButton):
+            super().mouseMoveEvent(event)
+            return
+        if (event.position().toPoint() - self._press_pos).manhattanLength() < QApplication.startDragDistance():
+            return
+        self._press_pos = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.frame.start_drag()
+
+    def mouseReleaseEvent(self, event):
+        self._press_pos = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event):
+        self.frame.show_context_menu(event.globalPos())
+
+
+class ColumnFrame(QFrame):
+    """One movable workspace column: title strip + content widget. Accepts column drops (left/right half)."""
+
+    MIME = "application/x-rubiks-column"
+
+    def __init__(self, app, col_id, title, content):
+        super().__init__()
+        self.app = app
+        self.col_id = col_id
+        self.setObjectName("columnFrame")
+        self.setProperty("dropSide", "")
+        self.setAcceptDrops(True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self.header = ColumnHeader(self, title)
+        lay.addWidget(self.header)
+        lay.addWidget(content, 1)
+        self.content = content
+        self._pos = (0, 1)
+
+    def set_header_visible(self, visible):
+        self.header.setVisible(bool(visible))
+
+    def set_position_info(self, idx, count):
+        self._pos = (idx, count)
+
+    def start_drag(self):
+        if self.app.settings.get("columns_locked", False):
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(self.MIME, self.col_id.encode("utf-8"))
+        drag.setMimeData(mime)
+        pm = self.header.grab()
+        drag.setPixmap(pm)
+        drag.setHotSpot(QPoint(min(30, max(1, pm.width() // 2)), max(1, pm.height() // 2)))
+        drag.exec(Qt.DropAction.MoveAction)
+
+    def show_context_menu(self, global_pos):
+        idx, count = self._pos
+        menu = QMenu(self)
+        act_left = menu.addAction("Move Column Left")
+        act_left.setEnabled(idx > 0)
+        act_right = menu.addAction("Move Column Right")
+        act_right.setEnabled(idx < count - 1)
+        menu.addSeparator()
+        act_reset = menu.addAction("Reset Column Layout (This Mode)")
+        act_lock = menu.addAction("Lock Column Layout")
+        chosen = menu.exec(global_pos)
+        if chosen is act_left:
+            self.app.move_column_by(self.col_id, -1)
+        elif chosen is act_right:
+            self.app.move_column_by(self.col_id, +1)
+        elif chosen is act_reset:
+            self.app.reset_column_layout()
+        elif chosen is act_lock:
+            self.app._on_toggle_lock_columns(True)
+
+    def _set_drop_side(self, side):
+        if self.property("dropSide") == side:
+            return
+        self.setProperty("dropSide", side)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def _source_id(self, event):
+        md = event.mimeData()
+        if md is None or not md.hasFormat(self.MIME):
+            return None
+        return bytes(md.data(self.MIME)).decode("utf-8", "ignore")
+
+    def dragEnterEvent(self, event):
+        src = self._source_id(event)
+        if src and src != self.col_id:
+            event.acceptProposedAction()
+            return
+        event.ignore()  # not a column drag (e.g. skin / playback files) -> let the main window handle it
+
+    def dragMoveEvent(self, event):
+        src = self._source_id(event)
+        if not src or src == self.col_id:
+            event.ignore()
+            return
+        self._set_drop_side("left" if event.position().x() < self.width() / 2.0 else "right")
+        event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self._set_drop_side("")
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        src = self._source_id(event)
+        side = "left" if event.position().x() < self.width() / 2.0 else "right"
+        self._set_drop_side("")
+        if src and src != self.col_id:
+            event.acceptProposedAction()
+            QTimer.singleShot(0, lambda s=src, t=self.col_id, sd=side: self.app.move_column(s, t, sd))
+            return
+        event.ignore()
+
+
+
+# ==============================================================================
 # SECTION 7: main (PySide6 Main Application Window & Event Coordinator)
 # ==============================================================================
 
@@ -13749,7 +14043,7 @@ class RubiksCubeApp(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} (v{APP_VERSION})")
         self.resize(1440, 880)
-        self.setMinimumSize(1120, 700)
+        self.setMinimumSize(960, 640)  # raised automatically to the visible columns' minimum widths
         self.setAcceptDrops(True)
 
         self.settings = load_settings_file()
@@ -13791,7 +14085,8 @@ class RubiksCubeApp(QMainWindow):
         self.show_labels = True
         self.show_letters = True
         self.show_ref_cube = bool(self.settings.get("show_ref_cube", True))
-        self.controls_on_left = bool(self.settings.get("controls_on_left", False))
+        self._columns_ready = False
+        self._migrate_controls_on_left()
 
         self.alg_font_size = int(self.settings.get("alg_font_size", DEFAULT_ALG_FONT))
         self.projection = self.settings.get("projection", DEFAULT_PROJECTION)
@@ -13881,7 +14176,8 @@ class RubiksCubeApp(QMainWindow):
         self.apply_active_theme()
         self._set_mode(self.app_mode, save=False)
 
-        QTimer.singleShot(60, self._restore_or_default_splitter_sizes)
+        QTimer.singleShot(60, self._apply_saved_or_default_sizes)
+        QTimer.singleShot(320, self._ensure_column_sizes)
         QTimer.singleShot(100, self._render_cubes)
         if self.settings.get("show_welcome", True):
             QTimer.singleShot(220, self._show_welcome_popup)
@@ -14008,7 +14304,6 @@ class RubiksCubeApp(QMainWindow):
         self.settings["puzzle"] = self.puzzle
         self.settings["app_mode"] = self.app_mode
         self.settings["play_tps"] = round(float(self.play_tps), 2)
-        self.settings["controls_on_left"] = self.controls_on_left
         self.settings["show_ref_cube"] = self.show_ref_cube
         self.settings["alg_font_size"] = self.alg_font_size
         self.settings["theme"] = self.theme_name
@@ -14018,10 +14313,7 @@ class RubiksCubeApp(QMainWindow):
         self.settings["orig_front"] = self.orig_front
         self.settings["orig_top"] = self.orig_top
         self.settings["loop_playback"] = self.loop_playback
-        if hasattr(self, "main_splitter") and self.app_mode == "translation":
-            sz = self.main_splitter.sizes()
-            if len(sz) == 2 and sz[0] > 100 and sz[1] > 100:
-                self.settings["splitter_sizes"] = sz
+        self._capture_column_sizes(save=False)
         ref = getattr(self, "active_alg_ref", None)
         if ref and ref[0] in ("custom", "user_basic", "locked"):
             self.settings["last_alg_ref"] = list(ref)
@@ -14201,6 +14493,8 @@ class RubiksCubeApp(QMainWindow):
         for key, tw in self.output_widgets.items():
             tw.setFont(mono_feat_fnt if key == "reoriented" else mono_out_fnt)
             self._auto_size_text_widget(tw, tw.toPlainText(), min_h=2, max_h=7)
+        if hasattr(self, "column_frames"):
+            QTimer.singleShot(0, self._refresh_column_minimums)
 
     def apply_active_theme(self):
         sc = self.get_active_scheme()
@@ -14476,6 +14770,33 @@ class RubiksCubeApp(QMainWindow):
             background-color: {panel};
             color: {fg};
         }}
+        QFrame#columnFrame {{
+            border-left: 3px solid transparent;
+            border-right: 3px solid transparent;
+            background: transparent;
+        }}
+        QFrame#columnFrame[dropSide="left"] {{
+            border-left: 3px solid {accent};
+        }}
+        QFrame#columnFrame[dropSide="right"] {{
+            border-right: 3px solid {accent};
+        }}
+        QFrame#columnHeader {{
+            background-color: {panel};
+            border: 1px solid {border};
+            border-radius: 3px;
+        }}
+        QLabel#columnGrip {{
+            color: {accent};
+            font-size: 11pt;
+            background: transparent;
+        }}
+        QLabel#columnTitle {{
+            color: {fg};
+            font-size: 8.5pt;
+            font-weight: bold;
+            background: transparent;
+        }}
         QHeaderView::section {{
             background-color: {panel};
             color: {fg};
@@ -14556,6 +14877,8 @@ class RubiksCubeApp(QMainWindow):
             self.timer_studio.sync_from_app()
         if hasattr(self, "method_panel"):
             self.method_panel.sync_from_app()
+        if hasattr(self, "column_frames"):
+            QTimer.singleShot(0, self._refresh_column_minimums)
         self._schedule_render()
 
     # --------------------------------------------------------------------------
@@ -14596,6 +14919,12 @@ class RubiksCubeApp(QMainWindow):
             self.mode_actions[mkey] = act
         mode_menu.addSeparator()
         self.act_fullscreen = mode_menu.addAction("Toggle Full Screen", self._toggle_fullscreen)
+        mode_menu.addSeparator()
+        self.act_lock_columns = QAction("Lock Column Layout", self, checkable=True)
+        self.act_lock_columns.setChecked(bool(self.settings.get("columns_locked", False)))
+        self.act_lock_columns.toggled.connect(self._on_toggle_lock_columns)
+        mode_menu.addAction(self.act_lock_columns)
+        mode_menu.addAction("Reset Column Layout (This Mode)", self.reset_column_layout)
 
         # 3. PUZZLE
         puzzle_menu = mb.addMenu("Puzzle")
@@ -14685,15 +15014,13 @@ class RubiksCubeApp(QMainWindow):
         self.main_splitter.setChildrenCollapsible(False)
         root_lay.addWidget(self.main_splitter, 1)
 
-        # --- VIEWPORT PANE (Stacked: 3D Cube Viewport OR Timer Stage + Playback Controls) ---
+        # --- CUBE COLUMN (3D OpenGL Cube Viewport + Playback Controls; Translation & Playback Modes) ---
         self.viewport_pane = QWidget()
         vp_lay = QVBoxLayout(self.viewport_pane)
         vp_lay.setContentsMargins(0, 0, 0, 0)
         vp_lay.setSpacing(6)
 
-        self.left_stack = QStackedWidget()
-
-        # Left Index 0: 3D OpenGL Cube Viewport + Drag Hint (Translation & Playback Modes)
+        # 3D OpenGL Cube Viewport + Drag Hint
         self.cube_vp_container = QWidget()
         cvp_lay = QVBoxLayout(self.cube_vp_container)
         cvp_lay.setContentsMargins(0, 0, 0, 0)
@@ -14715,24 +15042,23 @@ class RubiksCubeApp(QMainWindow):
             "Left-Half Up/Down = X Tilt  |  Right-Half Up/Down = Z Roll"
         )
         drag_hint.setFont(QFont("Segoe UI", 9))
+        drag_hint.setWordWrap(True)
         cvp_lay.addWidget(drag_hint)
 
-        # Left Index 1: Dedicated Timer Stage (Giant Digits + Hideable 2D Net & Mini 3D Cube)
+        # Timer Stage column (Giant Digits + Hideable 2D Net & Mini 3D Cube)
         self.timer_stage = TimerStageWidget(self)
 
-        # Left Index 2: Method Solver page (v1.2 layout: scramble, 3D cube, 2D net & stage playback)
+        # Method Solver cube column (v1.2 layout: scramble, 3D cube, 2D net & stage playback)
         self.method_stage = MethodStageWidget(self)
 
-        self.left_stack.addWidget(self.cube_vp_container)
-        self.left_stack.addWidget(self.timer_stage)
-        self.left_stack.addWidget(self.method_stage)
-        vp_lay.addWidget(self.left_stack, 1)
+        vp_lay.addWidget(self.cube_vp_container, 1)
 
         # Playback Box
         self.play_box = QGroupBox("Algorithm Playback && Step Controls")
         pb_lay = QVBoxLayout(self.play_box)
         pb_lay.setSpacing(6)
 
+        # Row 1: Play Source + Step counter
         src_row = QHBoxLayout()
         src_row.setSpacing(6)
         src_row.addWidget(QLabel("Play Source:"))
@@ -14740,32 +15066,35 @@ class RubiksCubeApp(QMainWindow):
         self.play_source_combo.addItems([lbl for lbl, _ in PLAY_SOURCES])
         self.play_source_combo.setMinimumWidth(230)
         self.play_source_combo.currentTextChanged.connect(self._on_play_source_changed)
-        src_row.addWidget(self.play_source_combo)
+        src_row.addWidget(self.play_source_combo, 1)
+        self.step_status_lbl = QLabel("Step 0 / 0")
+        self.step_status_lbl.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+        src_row.addWidget(self.step_status_lbl)
+        pb_lay.addLayout(src_row)
 
+        # Row 2: Load / Setup Case / Loop / Real Pace
+        opt_row = QHBoxLayout()
+        opt_row.setSpacing(6)
         btn_load_pb = QPushButton("Load Playback File...")
         btn_load_pb.clicked.connect(self._load_playback_file)
-        src_row.addWidget(btn_load_pb)
+        opt_row.addWidget(btn_load_pb)
 
         btn_setup_case = QPushButton("⟲ Setup Case")
         btn_setup_case.setToolTip("Apply inverse of current algorithm so Play visibly solves the case")
         btn_setup_case.clicked.connect(self._apply_inverse_setup)
-        src_row.addWidget(btn_setup_case)
+        opt_row.addWidget(btn_setup_case)
 
         self.chk_loop_playback = QCheckBox("Loop")
         self.chk_loop_playback.setToolTip("Automatically repeat playback after a brief pause")
         self.chk_loop_playback.setChecked(self.loop_playback)
         self.chk_loop_playback.toggled.connect(self._on_toggle_loop_playback)
-        src_row.addWidget(self.chk_loop_playback)
+        opt_row.addWidget(self.chk_loop_playback)
 
         self.chk_real_pace = QCheckBox("Real Pace")
         self.chk_real_pace.toggled.connect(self._on_toggle_real_pace)
-        src_row.addWidget(self.chk_real_pace)
-        src_row.addStretch()
-
-        self.step_status_lbl = QLabel("Step 0 / 0")
-        self.step_status_lbl.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
-        src_row.addWidget(self.step_status_lbl)
-        pb_lay.addLayout(src_row)
+        opt_row.addWidget(self.chk_real_pace)
+        opt_row.addStretch()
+        pb_lay.addLayout(opt_row)
 
         self.token_text = ClickableTokenView()
         self.token_text.setFixedHeight(56)
@@ -14773,6 +15102,7 @@ class RubiksCubeApp(QMainWindow):
         self.token_text.token_clicked.connect(self._seek_playback_step)
         pb_lay.addWidget(self.token_text)
 
+        # Row 3: Transport buttons
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(4)
         for text, cb in [
@@ -14786,47 +15116,42 @@ class RubiksCubeApp(QMainWindow):
             b = QPushButton(text)
             b.clicked.connect(cb)
             ctrl_row.addWidget(b)
+        ctrl_row.addStretch()
+        pb_lay.addLayout(ctrl_row)
 
-        ctrl_row.addSpacing(8)
-        ctrl_row.addWidget(QLabel("Speed:"))
+        # Row 4: Speed (TPS)
+        speed_row = QHBoxLayout()
+        speed_row.setSpacing(6)
+        speed_row.addWidget(QLabel("Speed:"))
         self.speed_slider = QSlider(Qt.Orientation.Horizontal)
         self.speed_slider.setRange(0, len(TPS_STEPS) - 1)
         self.speed_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.speed_slider.setTickInterval(2)
-        self.speed_slider.setMinimumWidth(210)
-        self.speed_slider.setMaximumWidth(300)
+        self.speed_slider.setMinimumWidth(160)
         self.speed_slider.setValue(nearest_tps_index(self.play_tps))
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
-        ctrl_row.addWidget(self.speed_slider, 1)
+        speed_row.addWidget(self.speed_slider, 1)
 
         self.speed_lbl = QLabel(format_tps_label(self.play_tps))
         self.speed_lbl.setFont(QFont("Consolas", 10, QFont.Weight.Bold))
         self.speed_lbl.setMinimumWidth(72)
-        ctrl_row.addWidget(self.speed_lbl)
-        pb_lay.addLayout(ctrl_row)
+        speed_row.addWidget(self.speed_lbl)
+        pb_lay.addLayout(speed_row)
 
         vp_lay.addWidget(self.play_box)
 
-        # --- RIGHT STACKED WORKSPACE (Mode 1: Translation | Mode 2: Playback | Mode 3: Timer) ---
-        self.right_stack = QStackedWidget()
-
-        # MODE 1: WORKSPACE PANE (Column 1: Setup | Column 2: Translated Algorithms)
-        self.workspace_pane = QWidget()
-        ws_lay = QHBoxLayout(self.workspace_pane)
-        ws_lay.setContentsMargins(6, 0, 0, 0)
-        ws_lay.setSpacing(8)
-
-        # COLUMN 1: Scrollable Setup & Original Algorithm
+        # --- TRANSLATION SETUP COLUMN: Scrollable Puzzle & View, Positions & Original Algorithm ---
+        # (No fixed width: its minimum comes from its content; horizontal scrolling is only a small-screen fallback.)
         setup_scroll = QScrollArea()
         setup_scroll.setWidgetResizable(True)
-        setup_scroll.setFixedWidth(336)
-        setup_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        setup_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setup_scroll = setup_scroll
         setup_container = QWidget()
+        self.setup_container = setup_container
         setup_lay = QVBoxLayout(setup_container)
         setup_lay.setContentsMargins(0, 0, 4, 0)
         setup_lay.setSpacing(8)
         setup_scroll.setWidget(setup_container)
-        ws_lay.addWidget(setup_scroll)
 
         # Puzzle & Cube View Box
         puz_box = QGroupBox("Puzzle && View")
@@ -14859,20 +15184,23 @@ class RubiksCubeApp(QMainWindow):
         self.chk_letters = QCheckBox("Center Letters")
         self.chk_letters.setChecked(self.show_letters)
         self.chk_letters.toggled.connect(self._on_toggle_letters)
+        chk_row.addWidget(self.chk_labels)
+        chk_row.addWidget(self.chk_letters)
+        chk_row.addStretch()
+        puz_lay.addLayout(chk_row)
+
+        chk_row2 = QHBoxLayout()
         self.chk_iso = QCheckBox("Isometric")
         self.chk_iso.setChecked(self.projection == "iso")
         self.chk_iso.setToolTip("Isometric projection (shared with Cube View... and every mode)")
         self.chk_iso.toggled.connect(self._on_toggle_iso)
-        chk_row.addWidget(self.chk_labels)
-        chk_row.addWidget(self.chk_letters)
-        chk_row.addWidget(self.chk_iso)
-        chk_row.addStretch()
-        puz_lay.addLayout(chk_row)
-
         self.chk_ref_cube = QCheckBox("Show Original Position Cube")
         self.chk_ref_cube.setChecked(self.show_ref_cube)
         self.chk_ref_cube.toggled.connect(self._on_toggle_ref_cube)
-        puz_lay.addWidget(self.chk_ref_cube)
+        chk_row2.addWidget(self.chk_iso)
+        chk_row2.addWidget(self.chk_ref_cube)
+        chk_row2.addStretch()
+        puz_lay.addLayout(chk_row2)
         setup_lay.addWidget(puz_box)
 
         # Original Position
@@ -14925,6 +15253,7 @@ class RubiksCubeApp(QMainWindow):
         alg_pick_row.setSpacing(4)
         self.alg_menu_btn = QPushButton("Basics ▸ Sexy Move  ▾")
         self.alg_menu_btn.setObjectName("algMenuBtn")
+        self.alg_menu_btn.setMinimumWidth(150)  # long algorithm names don't force the column wider
         self.alg_menu_btn.setToolTip("Open Popup Algorithm Browser")
         self.alg_menu_btn.clicked.connect(self._open_alg_browser)
         alg_pick_row.addWidget(self.alg_menu_btn, 1)
@@ -14987,7 +15316,7 @@ class RubiksCubeApp(QMainWindow):
         setup_lay.addWidget(alg_box)
         setup_lay.addStretch()
 
-        # COLUMN 2: Dedicated Translated Algorithms Column
+        # --- TRANSLATED ALGORITHMS COLUMN ---
         trans_shell = QFrame()
         trans_shell.setObjectName("transShell")
         ts_lay = QVBoxLayout(trans_shell)
@@ -14996,6 +15325,7 @@ class RubiksCubeApp(QMainWindow):
 
         # Pinned Header Bar with A- / A+ font sizing
         hdr_widget = QWidget()
+        self.trans_hdr_widget = hdr_widget
         hdr_row = QHBoxLayout(hdr_widget)
         hdr_row.setContentsMargins(10, 8, 10, 6)
         trans_heading = QLabel("Translated Algorithms")
@@ -15022,8 +15352,10 @@ class RubiksCubeApp(QMainWindow):
 
         trans_scroll = QScrollArea()
         trans_scroll.setWidgetResizable(True)
-        trans_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        trans_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.trans_scroll = trans_scroll
         trans_inner = QWidget()
+        self.trans_inner = trans_inner
         ti_lay = QVBoxLayout(trans_inner)
         ti_lay.setContentsMargins(10, 2, 8, 10)
         ti_lay.setSpacing(8)
@@ -15048,19 +15380,16 @@ class RubiksCubeApp(QMainWindow):
             ti_lay.addWidget(g_frame)
 
         ti_lay.addStretch()
-        ws_lay.addWidget(trans_shell, 1)
+        self.trans_shell = trans_shell
 
-        # Add all 4 working modes into right_stack
+        # Mode panels
         self.playback_studio = PlaybackStudioPanel(self)
         self.timer_studio = TimerStudioPanel(self, stage=self.timer_stage)
         self.method_panel = MethodSolverPanel(self, self.method_stage)
-        self.right_stack.addWidget(self.workspace_pane)   # index 0: Translation Mode
-        self.right_stack.addWidget(self.playback_studio)  # index 1: Playback Mode
-        self.right_stack.addWidget(self.timer_studio)     # index 2: Timer / Stopwatch Mode
-        self.right_stack.addWidget(self.method_panel)     # index 3: Method Solver Mode
 
+        # Every column of every mode lives directly in main_splitter (hidden when not in the current mode)
+        self._build_column_frames()
         self._refresh_output_visibility()
-        self._apply_workspace_side(save=False)
 
     def _build_collapsible_output(self, key, label):
         is_feat = (key == "reoriented")
@@ -15075,6 +15404,7 @@ class RubiksCubeApp(QMainWindow):
         lbl = QLabel(f"▾ {label}")
         lbl.setObjectName("cardHeaderFeatured" if is_feat else "cardHeader")
         lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+        lbl.setWordWrap(True)  # long card titles wrap instead of forcing the column wider
         lbl.mousePressEvent = lambda _e, k=key: self._toggle_output_collapse(k)
         self.output_headers[key] = lbl
         hdr.addWidget(lbl, 1)
@@ -15129,15 +15459,16 @@ class RubiksCubeApp(QMainWindow):
         if hasattr(self, "method_panel") and mode_key != "method":
             self.method_panel.pause_playback(snap_anim=True)
 
+        # Remember the outgoing mode's column widths before switching
+        self._capture_column_sizes(save=False)
+        self._columns_ready = False
+
         self.app_mode = mode_key
         if mode_key in self.mode_actions:
             self.mode_actions[mode_key].setChecked(True)
 
-        idx_map = {"translation": 0, "playback": 1, "timer": 2, "method": 3}
-        left_map = {"timer": 1, "method": 2}
-        self.left_stack.setCurrentIndex(left_map.get(mode_key, 0))
-        self.right_stack.setCurrentIndex(idx_map[mode_key])
         self.play_box.setVisible(mode_key == "translation")
+        self._apply_mode_columns(mode_key)
         self._update_mode_menu_state()
 
         if mode_key == "playback":
@@ -15151,86 +15482,208 @@ class RubiksCubeApp(QMainWindow):
         else:
             self._update_token_display()
 
-        QTimer.singleShot(25, self._apply_mode_splitter_sizes)
         self._render_cubes()
         if save:
             self.save_settings()
 
-    def _apply_mode_splitter_sizes(self):
-        w = self.main_splitter.width()
-        if w < 600:
+    # --- Movable / resizable columns (v9.7) ---
+    def _build_column_frames(self):
+        contents = {
+            "cube": self.viewport_pane,
+            "setup": self.setup_scroll,
+            "translated": self.trans_shell,
+            "playback_panel": self.playback_studio,
+            "timer_stage": self.timer_stage,
+            "timer_panel": self.timer_studio,
+            "method_stage": self.method_stage,
+            "method_panel": self.method_panel,
+        }
+        self.column_frames = {}
+        for cid, widget in contents.items():
+            frame = ColumnFrame(self, cid, COLUMN_TITLES[cid], widget)
+            frame.hide()
+            self.main_splitter.addWidget(frame)
+            self.column_frames[cid] = frame
+        self._col_save_timer = QTimer(self)
+        self._col_save_timer.setSingleShot(True)
+        self._col_save_timer.setInterval(400)
+        self._col_save_timer.timeout.connect(lambda: self._capture_column_sizes(save=True))
+        self.main_splitter.splitterMoved.connect(lambda _pos, _idx: self._col_save_timer.start())
+
+    def _column_layout_entry(self, mode=None):
+        mode = mode or self.app_mode
+        layouts = self.settings.get("column_layouts")
+        if not isinstance(layouts, dict):
+            layouts = {}
+            self.settings["column_layouts"] = layouts
+        entry = layouts.get(mode)
+        if not isinstance(entry, dict):
+            entry = {}
+            layouts[mode] = entry
+        return entry
+
+    def _column_order(self, mode=None):
+        mode = mode or self.app_mode
+        default = list(MODE_COLUMN_DEFAULTS.get(mode, MODE_COLUMN_DEFAULTS[DEFAULT_MODE]))
+        order = self._column_layout_entry(mode).get("order")
+        if isinstance(order, list) and sorted(str(c) for c in order) == sorted(default):
+            return [str(c) for c in order]
+        return default
+
+    def _migrate_controls_on_left(self):
+        """One-time migration of the old 'Controls on Left' option into per-mode column orders."""
+        if self.settings.get("columns_migrated"):
             return
+        if self.settings.get("controls_on_left"):
+            layouts = self.settings.setdefault("column_layouts", {})
+            for mode, cols in MODE_COLUMN_DEFAULTS.items():
+                left_first = [c for c in cols if COLUMN_STRETCH.get(c) != 3] + [c for c in cols if COLUMN_STRETCH.get(c) == 3]
+                layouts.setdefault(mode, {})["order"] = left_first
+        self.settings["controls_on_left"] = False
+        self.settings["columns_migrated"] = True
+
+    def _apply_mode_columns(self, mode):
+        if not hasattr(self, "column_frames"):
+            return
+        order = self._column_order(mode)
+        for cid, frame in self.column_frames.items():
+            if cid not in order:
+                frame.hide()
+        for i, cid in enumerate(order):
+            frame = self.column_frames[cid]
+            self.main_splitter.insertWidget(i, frame)  # moves within the same splitter (no re-parenting)
+            frame.show()
+        for i in range(self.main_splitter.count()):
+            w = self.main_splitter.widget(i)
+            self.main_splitter.setStretchFactor(i, COLUMN_STRETCH.get(getattr(w, "col_id", ""), 2))
+        self._update_column_headers()
+        QTimer.singleShot(0, self._refresh_column_minimums)
+        QTimer.singleShot(30, self._apply_saved_or_default_sizes)
+        QTimer.singleShot(60, self._schedule_render)
+
+    def _update_column_headers(self):
+        locked = bool(self.settings.get("columns_locked", False))
+        order = self._column_order()
+        for cid, frame in self.column_frames.items():
+            frame.set_header_visible(not locked)
+            if cid in order:
+                frame.set_position_info(order.index(cid), len(order))
+        if hasattr(self, "act_lock_columns") and self.act_lock_columns.isChecked() != locked:
+            self.act_lock_columns.blockSignals(True)
+            self.act_lock_columns.setChecked(locked)
+            self.act_lock_columns.blockSignals(False)
+
+    def _refresh_column_minimums(self):
+        """Set each column's minimum to the narrowest width that shows its text without clipping."""
+        if not hasattr(self, "column_frames"):
+            return
+        sbw = self.setup_scroll.verticalScrollBar().sizeHint().width()
+        setup_min = self.setup_container.minimumSizeHint().width() + sbw + 2 * self.setup_scroll.frameWidth() + 6
+        trans_inner_min = self.trans_inner.minimumSizeHint().width() + sbw + 2 * self.trans_scroll.frameWidth() + 6
+        self.trans_scroll.setMinimumWidth(max(trans_inner_min, self.trans_hdr_widget.minimumSizeHint().width()))
+        self.setup_scroll.setMinimumWidth(setup_min)
+
+        screen = self.screen() or QApplication.primaryScreen()
+        avail_w = (screen.availableGeometry().width() - 24) if screen is not None else 10_000
         if self.app_mode == "translation":
-            sz = self.settings.get("splitter_sizes", [])
-            if len(sz) == 2 and sz[0] > 200 and sz[1] > 200:
-                self.main_splitter.setSizes(sz)
-                return
-            self._apply_default_splitter_sizes()
+            need = self.main_splitter.minimumSizeHint().width() + 16
+            if need > avail_w:
+                # Small-screen fallback: let the middle column scroll horizontally instead of clipping
+                self.setup_scroll.setMinimumWidth(max(200, setup_min - (need - avail_w)))
+        central = self.centralWidget()
+        min_w = central.minimumSizeHint().width() if central is not None else 960
+        self.setMinimumSize(max(800, min(min_w, avail_w)), 640)
+
+    def _apply_saved_or_default_sizes(self):
+        if not hasattr(self, "column_frames"):
             return
-        # Dedicated Playback & Timer modes give the main stage a generous viewport share
-        share = {"timer": 0.58, "method": 0.47}.get(self.app_mode, 0.56)  # Method Solver keeps its v1.2 680:760 split
-        cube_w = max(560, int(w * share))
-        side_w = max(440, w - cube_w)
-        if self.controls_on_left:
-            self.main_splitter.setSizes([side_w, cube_w])
+        sp = self.main_splitter
+        total = sp.width()
+        if total < 400:
+            return
+        order = self._column_order()
+        saved = self._column_layout_entry().get("sizes")
+        if isinstance(saved, list) and len(saved) == len(order) and all(isinstance(v, (int, float)) and v > 0 for v in saved):
+            mapping = dict(zip(order, [int(v) for v in saved]))
         else:
-            self.main_splitter.setSizes([cube_w, side_w])
+            shares = DEFAULT_COLUMN_SHARES.get(self.app_mode, {})
+            mapping = {cid: max(1, int(total * shares.get(cid, 1.0 / len(order)))) for cid in order}
+        sizes = []
+        for i in range(sp.count()):
+            w = sp.widget(i)
+            sizes.append(0 if w.isHidden() else mapping.get(getattr(w, "col_id", ""), 0))
+        sp.setSizes(sizes)  # Qt clamps every column to its minimum width
+        self._columns_ready = True
         if self.app_mode == "timer" and hasattr(self, "timer_stage"):
             QTimer.singleShot(0, self.timer_stage.time_lbl._refit_font)
 
-    def _restore_or_default_splitter_sizes(self):
-        if self.app_mode != "translation":
-            self._apply_mode_splitter_sizes()
-            return
-        sz = getattr(self, "_saved_splitter_sizes", [])
-        if len(sz) == 2 and sz[0] > 200 and sz[1] > 200:
-            self.main_splitter.setSizes(sz)
-            self._saved_splitter_sizes = []
-            return
-        self._apply_default_splitter_sizes()
+    def _ensure_column_sizes(self):
+        if not self._columns_ready:
+            self._refresh_column_minimums()
+            self._apply_saved_or_default_sizes()
 
-    def _apply_default_splitter_sizes(self):
-        w = self.main_splitter.width()
-        if w < 600:
+    def _capture_column_sizes(self, save=False):
+        if not getattr(self, "_columns_ready", False) or not hasattr(self, "column_frames"):
             return
-        if self.app_mode != "translation":
-            self._apply_mode_splitter_sizes()
+        sp = self.main_splitter
+        if sp.width() < 400:
             return
-        if self.controls_on_left:
-            left_w = max(620, int(w * 0.48))
-            self.main_splitter.setSizes([left_w, max(420, w - left_w)])
-        else:
-            left_w = max(420, min(w - 640, int(w * 0.51)))
-            self.main_splitter.setSizes([left_w, max(620, w - left_w)])
+        all_sizes = sp.sizes()
+        sizes = []
+        for cid in self._column_order():
+            idx = sp.indexOf(self.column_frames[cid])
+            sizes.append(all_sizes[idx] if 0 <= idx < len(all_sizes) else 0)
+        if sizes and all(s > 50 for s in sizes):
+            self._column_layout_entry()["sizes"] = sizes
+            if save:
+                self.save_settings()
 
-    def _reset_workspace_layout(self):
-        self._saved_splitter_sizes = []
-        self.settings["splitter_sizes"] = []
-        self._apply_default_splitter_sizes()
+    def move_column(self, src_id, target_id, side):
+        """Move column src_id to the left or right of target_id in the current mode (widths are kept)."""
+        order = self._column_order()
+        if src_id not in order or target_id not in order or src_id == target_id:
+            return
+        self._capture_column_sizes(save=False)
+        entry = self._column_layout_entry()
+        old_sizes = entry.get("sizes")
+        size_map = dict(zip(order, old_sizes)) if isinstance(old_sizes, list) and len(old_sizes) == len(order) else {}
+        order.remove(src_id)
+        idx = order.index(target_id) + (1 if side == "right" else 0)
+        order.insert(idx, src_id)
+        entry["order"] = order
+        if size_map:
+            entry["sizes"] = [size_map[c] for c in order]
+        self._columns_ready = False
+        self._apply_mode_columns(self.app_mode)
         self.save_settings()
 
-    def _on_toggle_controls_left(self, checked):
-        self.controls_on_left = bool(checked)
-        self._apply_workspace_side(save=True)
+    def move_column_by(self, col_id, delta):
+        order = self._column_order()
+        if col_id not in order:
+            return
+        j = order.index(col_id) + delta
+        if 0 <= j < len(order):
+            self.move_column(col_id, order[j], "right" if delta > 0 else "left")
 
-    def _apply_workspace_side(self, save=True):
-        # Detach without destroying, then re-insert in desired order
-        self.viewport_pane.setParent(None)
-        self.right_stack.setParent(None)
-        if self.controls_on_left:
-            self.main_splitter.addWidget(self.right_stack)
-            self.main_splitter.addWidget(self.viewport_pane)
-            self.main_splitter.setStretchFactor(0, 2)
-            self.main_splitter.setStretchFactor(1, 3)
-        else:
-            self.main_splitter.addWidget(self.viewport_pane)
-            self.main_splitter.addWidget(self.right_stack)
-            self.main_splitter.setStretchFactor(0, 3)
-            self.main_splitter.setStretchFactor(1, 2)
-        if save:
-            self.save_settings()
-        QTimer.singleShot(30, self._apply_mode_splitter_sizes)
-        QTimer.singleShot(60, self._schedule_render)
+    def reset_column_layout(self):
+        """Mode -> Reset Column Layout (This Mode): default column order and widths."""
+        self.settings.setdefault("column_layouts", {})[self.app_mode] = {}
+        self._columns_ready = False
+        self._apply_mode_columns(self.app_mode)
+        self.save_settings()
+
+    def _reset_workspace_layout(self):
+        """Cube View... -> Reset Column Widths: default widths for the current mode (order kept)."""
+        self._column_layout_entry().pop("sizes", None)
+        self._columns_ready = False
+        self._apply_saved_or_default_sizes()
+        self.save_settings()
+
+    def _on_toggle_lock_columns(self, checked):
+        self.settings["columns_locked"] = bool(checked)
+        self._update_column_headers()
+        QTimer.singleShot(0, self._refresh_column_minimums)
+        self.save_settings()
 
     def _on_toggle_ref_cube(self, checked):
         self.show_ref_cube = bool(checked)
@@ -16781,7 +17234,7 @@ class RubiksCubeApp(QMainWindow):
         if self.app_mode == "timer":
             main_cx = width * 0.5
         else:
-            main_cx = self.viewport.main_center_x(width, self.show_ref_cube)
+            main_cx = self.viewport.main_cube_center_x(width)
         self.drag_side = "left" if x < main_cx else "right"
 
     def _on_mouse_drag(self, x, y):
